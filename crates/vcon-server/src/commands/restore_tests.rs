@@ -230,6 +230,78 @@ fn records(s: &Setup, config: &Config, action: &str) -> Vec<Value> {
         .collect()
 }
 
+/// A line of a log that says no more than which record it is.
+fn plain(seq: i64, action: &str, target: &str, version: &str) -> lines::Line {
+    lines::Line {
+        seq,
+        n: None,
+        leaf: None,
+        at: "2026-10-25T12:00:00Z".to_owned(),
+        actor: "cli".to_owned(),
+        action: action.to_owned(),
+        target: Some(target.to_owned()),
+        version: Some(version.to_owned()),
+        status: Some(200),
+        counted: false,
+        count: 1,
+        closes: None,
+        purpose: None,
+        signer: None,
+        fingerprint: None,
+    }
+}
+
+#[test]
+fn what_an_erasure_asked_for_is_told_by_the_later_records_of_its_version() {
+    let log = [
+        plain(1, "erase_subject", "a/0", "v2"),
+        plain(2, "erase_party", "a/0", "v2"),
+        plain(3, "coarsen_times", "a/0", "v2"),
+        plain(4, "erase_party", "a/0", "v3"),
+        plain(5, "erase_subject", "a/1", "v3"),
+        plain(6, "erase_party", "b/0", "v4"),
+        plain(7, "erase_subject", "b/0", "v4"),
+        plain(8, "coarsen_times", "b/0", "v4"),
+    ];
+    let beside = super::Beside::of(&log);
+    for (record, asked, why) in [
+        (1, [false, true], "an earlier record is not its own"),
+        (3, [false, false], "nor one of another version or party"),
+        (5, [true, true], "both"),
+    ] {
+        assert_eq!(beside.asked(&log[record]), asked, "{why}");
+    }
+}
+
+/// Every erasure once looked through the whole log twice: a log of this
+/// length then took minutes.
+#[test]
+fn a_log_of_many_erasures_is_looked_through_once() {
+    const ERASURES: i64 = 100_000;
+    let log: Vec<lines::Line> = (0..ERASURES)
+        .flat_map(|n| {
+            let version = format!("v{n}");
+            [
+                plain(2 * n, "erase_party", "a/0", &version),
+                plain(2 * n + 1, "erase_subject", "a/0", &version),
+            ]
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let beside = super::Beside::of(&log);
+    let found = log
+        .iter()
+        .filter(|record| record.action == "erase_party")
+        .filter(|record| beside.asked(record) == [true, false])
+        .count();
+    assert_eq!(found, 100_000, "each has its own");
+    assert!(
+        started.elapsed().as_secs() < 20,
+        "in {:?}",
+        started.elapsed()
+    );
+}
+
 /// A restore that lost one erasure, of Alice from `FIRST`.
 fn lost_one(s: &Setup) -> (Config, PathBuf) {
     let store = s.store(&s.config);
@@ -807,6 +879,101 @@ fn an_erasure_run_again_takes_the_subject_and_the_exact_times_too() {
         body["dialog"][0]["start"], "2026-10-23T00:00:00Z",
         "and the start is cut to its day"
     );
+}
+
+/// Replaces the vCon `FIRST`, whose current version is `version`, by one of
+/// an erased party, Bob and `subject`.
+fn written_again(store: &Store, version: VersionId, subject: &str) -> VersionId {
+    let body = serde_json::to_vec(&json!({
+        "vcon": "0.4.0", "uuid": FIRST, "created_at": "2026-10-23T12:00:00Z",
+        "subject": subject,
+        "parties": [{}, {"tel": "+15555550101", "name": "Bob"}],
+        "dialog": [], "analysis": [], "attachments": []
+    }))
+    .expect("JSON");
+    let found = inspect(&body, None, &Limits::new(LIMIT), &BTreeSet::new()).expect("a vCon");
+    store
+        .replace(&caller(), version, &found, &body)
+        .expect("replaced")
+}
+
+/// The subject of `FIRST` in the directory `config` names.
+fn subject(s: &Setup, config: &Config) -> Value {
+    let read = s.store(config).get(&caller(), uuid(FIRST)).expect("reads");
+    serde_json::from_slice::<Value>(&read.body).expect("JSON")["subject"].clone()
+}
+
+/// An erasure of party 0 with the subject.
+fn with_subject() -> crate::erasure::Request {
+    crate::erasure::Request {
+        subject: true,
+        ..asked(0, false)
+    }
+}
+
+/// With `--since` the command looks at erasures the backup has already. A
+/// caller that wrote the vCon again after one, with a subject of its own, has
+/// lost nothing, and loses nothing.
+#[test]
+fn a_subject_set_after_the_erasure_is_not_erased_again() {
+    let s = setup();
+    let store = s.store(&s.config);
+    let first = stored(&store, FIRST, &alice_and_bob(), false);
+    let erased = store
+        .erase_party(&caller(), uuid(FIRST), first, with_subject(), LIMIT)
+        .expect("erased")
+        .version;
+    written_again(&store, erased, "A new matter");
+    let restored = s.backup();
+    let mut request = s.request(&s.export());
+    request.since = Some("2020-01-01T00:00:00Z".to_owned());
+    request.apply = true;
+    let (lines, done) = missing(&restored, request);
+    assert!(done.is_ok(), "nothing is missing: {done:?} {lines:?}");
+    let e = of(&lines, "erase_party")[0];
+    assert_eq!(
+        (&e["party"], &e["missing"], e.get("applied")),
+        (&json!("erased"), &json!(false), None),
+        "the erasure is in the restored data: {e}"
+    );
+    assert_eq!(subject(&s, &restored), "A new matter", "it is kept");
+}
+
+/// A vCon that a caller wrote after the restore may hold the old subject or a
+/// new one, which no log tells: the operator has to look.
+#[test]
+fn a_subject_set_after_the_restore_is_erased_only_with_trust_index() {
+    let s = setup();
+    let store = s.store(&s.config);
+    let first = stored(&store, FIRST, &alice_and_bob(), false);
+    let second = erase(&store, uuid(FIRST), first, 0);
+    let third = written_again(&store, second, "The old matter");
+    let restored = s.backup();
+    store
+        .erase_party(&caller(), uuid(FIRST), third, with_subject(), LIMIT)
+        .expect("erased");
+    let mut request = s.request(&s.export());
+    request.apply = true;
+    written_again(&s.store(&restored), third, "Perhaps a new matter");
+    let (lines, done) = missing(&restored, request.clone());
+    assert!(done.is_err(), "it is reported: {lines:?}");
+    let e = of(&lines, "erase_party")[0];
+    assert_eq!(
+        (&e["missing"], &e["applied"]),
+        (&json!(true), &json!(false)),
+        "and not run: {e}"
+    );
+    assert!(
+        e["refused"]
+            .as_str()
+            .is_some_and(|why| why.contains("--trust-index")),
+        "it says how to go on: {e}"
+    );
+    assert_eq!(subject(&s, &restored), "Perhaps a new matter", "kept");
+    request.trust_index = true;
+    let (lines, done) = missing(&restored, request);
+    assert!(done.is_ok(), "{done:?} {lines:?}");
+    assert_eq!(subject(&s, &restored), Value::Null, "the operator said so");
 }
 
 /// A backup taken after the party was erased and before its exact times

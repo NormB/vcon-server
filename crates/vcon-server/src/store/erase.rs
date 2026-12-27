@@ -11,8 +11,8 @@ use uuid::Uuid;
 
 use super::between::{self, Between};
 use super::{
-    Caller, State, Store, StoreError, Tx, VersionId, added, commit, form_name, io, kept, state,
-    version_row,
+    ANY_ROOM, Caller, Room, State, Store, StoreError, Tx, VersionId, added, commit, form_name, io,
+    kept, state, version_row,
 };
 use crate::audit::chain::Detail;
 use crate::audit::{Action, Actor, Entry};
@@ -111,6 +111,74 @@ pub struct Erasure {
     pub subject_kept: bool,
     /// How many older versions were destroyed.
     pub versions_purged: u64,
+}
+
+/// What an erasure is asked: by whom, and of which version of which vCon.
+#[derive(Debug, Clone, Copy)]
+struct Wanted {
+    actor: Actor,
+    uuid: Uuid,
+    if_match: VersionId,
+    request: Request,
+}
+
+impl Wanted {
+    fn entry(&self, status: u16, version: Option<VersionId>) -> Entry {
+        Entry {
+            actor: self.actor,
+            action: Action::EraseParty,
+            target: Some(format!("{}/{}", self.uuid, self.request.party)),
+            version,
+            status,
+        }
+    }
+
+    /// Why the state does not allow this erasure, with the status recorded
+    /// for it; None when it does.
+    fn refusal(&self, tx: &mut Tx) -> Result<Option<(u16, EraseError)>, StoreError> {
+        Ok(match state(tx, self.uuid)? {
+            State::Absent => Some((404, StoreError::NotFound.into())),
+            State::Gone => Some((410, StoreError::Gone.into())),
+            State::Live(current) if version_row(tx, current)?.form != vcon::Form::Unsigned => {
+                Some((409, StoreError::Immutable.into()))
+            }
+            State::Live(current) if current != self.if_match => {
+                Some((412, StoreError::PreconditionFailed.into()))
+            }
+            State::Live(_) if tx.live_clock(self.uuid)?.is_some_and(|clock| clock.held) => {
+                Some((409, EraseError::UnderHold))
+            }
+            State::Live(_) => None,
+        })
+    }
+}
+
+/// A vCon read for an erasure ([`Store::to_erase`]), as it is stored.
+pub(crate) struct ToErase {
+    wanted: Wanted,
+    body: Vec<u8>,
+    gzip: bool,
+    stored_at: i64,
+}
+
+/// An erasure worked out and not yet written ([`Store::rewrite`]), or why
+/// it is refused, with the status to record.
+pub(crate) struct Rewritten {
+    wanted: Wanted,
+    gzip: bool,
+    stored_at: i64,
+    made: Result<Made, (u16, EraseError)>,
+}
+
+struct Made {
+    /// What the answer says, with the version erased from until there is a
+    /// new one.
+    done: Erasure,
+    /// The new version's body; None when there was nothing left to erase.
+    body: Option<Vec<u8>>,
+    /// The fingerprint of the party erased, for the record; None when it
+    /// was already `{}`.
+    fingerprint: Option<String>,
 }
 
 impl Store {
@@ -274,12 +342,8 @@ impl Store {
     }
 
     /// [`Store::erase_party`] as `actor`, refused when `expect` is not the
-    /// fingerprint of the party at the index.
-    #[allow(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "one transaction protocol, kept whole beside replace"
-    )]
+    /// fingerprint of the party at the index: its three steps, one after
+    /// the other.
     fn erase(
         &self,
         actor: Actor,
@@ -289,72 +353,100 @@ impl Store {
         expect: Option<&str>,
         limit: u64,
     ) -> Result<Erasure, EraseError> {
-        let party = request.party;
-        let entry = |status, version| Entry {
-            actor,
-            action: Action::EraseParty,
-            target: Some(format!("{uuid}/{party}")),
-            version,
-            status,
-        };
-        let key_id = self.tenant_key.id();
-        let version = VersionId::generate();
-        // Why the state does not allow this erasure, if it does not.
-        let refusal = |tx: &mut Tx| -> Result<Option<(u16, EraseError)>, StoreError> {
-            Ok(match state(tx, uuid)? {
-                State::Absent => Some((404, StoreError::NotFound.into())),
-                State::Gone => Some((410, StoreError::Gone.into())),
-                State::Live(current) if version_row(tx, current)?.form != vcon::Form::Unsigned => {
-                    Some((409, StoreError::Immutable.into()))
-                }
-                State::Live(current) if current != if_match => {
-                    Some((412, StoreError::PreconditionFailed.into()))
-                }
-                State::Live(_) if tx.live_clock(uuid)?.is_some_and(|clock| clock.held) => {
-                    Some((409, EraseError::UnderHold))
-                }
-                State::Live(_) => None,
-            })
-        };
+        let read = self.to_erase(actor, uuid, if_match, request, ANY_ROOM)?;
+        self.write_erasure(self.rewrite(read, expect, limit)?)
+    }
 
-        // Read the current version outside any write lock. It is `if_match`
-        // and versions never change, so what is read stays right as long
-        // as the first transaction below finds it still current.
+    /// The first step of an erasure: the version `if_match` of `uuid`, read
+    /// if the state allows the erasure and there is `room` for its body. It
+    /// waits for the catalog and for the storage. A refusal is recorded.
+    ///
+    /// It holds no write lock. The version is current and versions never
+    /// change, so what is read stays right as long as the last step finds it
+    /// still current.
+    pub(crate) fn to_erase(
+        &self,
+        actor: Actor,
+        uuid: Uuid,
+        if_match: VersionId,
+        request: Request,
+        room: Room<'_>,
+    ) -> Result<ToErase, EraseError> {
+        let wanted = Wanted {
+            actor,
+            uuid,
+            if_match,
+            request,
+        };
         let read = self.read(|tx| {
-            if let Some(refused) = refusal(tx)? {
+            if let Some(refused) = wanted.refusal(tx)? {
                 return Ok(Err(refused));
             }
             let row = version_row(tx, if_match)?;
             let stored_at = tx.live_clock(uuid)?.ok_or(StoreError::Damaged)?.stored_at;
-            Ok(Ok((
-                self.open_version(uuid, if_match, &row)?,
-                row.gzip,
+            if !room(row.size) {
+                return Ok(Err((503, StoreError::NoRoom.into())));
+            }
+            Ok(Ok(ToErase {
+                wanted,
+                body: self.open_version(uuid, if_match, &row)?,
+                gzip: row.gzip,
                 stored_at,
-            )))
+            }))
         })?;
-        let (sealed, gzip, stored_at) = match read {
-            Ok(read) => read,
-            Err((status, error)) => return Err(self.refused(&entry(status, None), error)),
-        };
-        let plain = if gzip {
-            inflate(&sealed, limit)?
-        } else {
-            sealed
-        };
+        read.map_err(|(status, error)| self.refused(&wanted.entry(status, None), error))
+    }
 
+    /// The second step of an erasure: the new body, of a vCon that inflates
+    /// to `limit` bytes at most. It is work for a CPU with several copies of
+    /// the vCon in memory, and it waits for nothing. A refusal is left for
+    /// the last step to record.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Damaged`] for a body that does not inflate.
+    pub(crate) fn rewrite(
+        &self,
+        read: ToErase,
+        expect: Option<&str>,
+        limit: u64,
+    ) -> Result<Rewritten, StoreError> {
+        let ToErase {
+            wanted,
+            body,
+            gzip,
+            stored_at,
+        } = read;
+        let plain = if gzip { inflate(&body, limit)? } else { body };
+        Ok(Rewritten {
+            wanted,
+            gzip,
+            stored_at,
+            made: self.made(&wanted, &plain, gzip, expect)?,
+        })
+    }
+
+    fn made(
+        &self,
+        wanted: &Wanted,
+        plain: &[u8],
+        gzip: bool,
+        expect: Option<&str>,
+    ) -> Result<Result<Made, (u16, EraseError)>, StoreError> {
+        let party = wanted.request.party;
         // The party the record names, before anything about the rest of
         // the vCon is said: a party that is not found is the erasure's
         // refusal below.
         if let Some(expected) = expect
-            && let Ok(text) = erasure::party_text(&plain, party)
+            && let Ok(text) = erasure::party_text(plain, party)
             && (erasure::is_placeholder(text) || self.fingerprint(text)? != expected)
         {
-            return Err(self.refused(&entry(409, None), EraseError::NotTheParty));
+            return Ok(Err((409, EraseError::NotTheParty)));
         }
-        let erased = match erasure::erase_party(&plain, request, self.clock.now()) {
+        let erased = match erasure::erase_party(plain, wanted.request, self.clock.now()) {
             Ok(erased) => erased,
             Err(refusal) => {
-                let (status, error) = match refusal {
+                return Ok(Err(match refusal {
                     Refusal::NotAnObject | Refusal::Amended => (422, EraseError::Unsupported),
                     Refusal::PartyNotFound => (404, EraseError::PartyNotFound),
                     Refusal::Shared {
@@ -373,63 +465,93 @@ impl Store {
                             attachments,
                         }),
                     ),
-                };
-                return Err(self.refused(&entry(status, None), error));
+                }));
             }
         };
-        // The fingerprint of the party erased, for the record; none when
-        // it was already `{}`.
         let fingerprint = erased
             .party
-            .clone()
             .map(|span| {
                 std::str::from_utf8(&plain[span])
                     .map_err(|_| StoreError::Damaged)
                     .and_then(|text| self.fingerprint(text))
             })
             .transpose()?;
+        let body = match (erased.changed, gzip) {
+            (false, _) => None,
+            (true, true) => Some(deflate(&erased.body)?),
+            (true, false) => Some(erased.body),
+        };
+        Ok(Ok(Made {
+            done: Erasure {
+                version: wanted.if_match,
+                party,
+                dialog: erased.dialog,
+                sessions: erased.sessions,
+                events: erased.events,
+                analysis: erased.analysis,
+                attachments: erased.attachments,
+                not_attributed_analysis: erased.not_attributed_analysis,
+                not_attributed_attachments: erased.not_attributed_attachments,
+                external: erased.external,
+                subject: erased.subject,
+                subject_kept: erased.subject_kept,
+                versions_purged: 0,
+            },
+            body,
+            fingerprint,
+        }))
+    }
+
+    /// The last step of an erasure: the new version is stored and every
+    /// other one destroyed, if the state still allows it, and what was done
+    /// or refused is recorded. It waits for the catalog and for the storage.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one transaction protocol, kept whole beside replace"
+    )]
+    pub(crate) fn write_erasure(&self, rewritten: Rewritten) -> Result<Erasure, EraseError> {
+        let Rewritten {
+            wanted,
+            gzip,
+            stored_at,
+            made,
+        } = rewritten;
+        let Wanted {
+            actor,
+            uuid,
+            if_match,
+            request,
+        } = wanted;
+        let Made {
+            done,
+            body,
+            fingerprint,
+        } = made.map_err(|(status, error)| self.refused(&wanted.entry(status, None), error))?;
         let detail = Detail {
             fingerprint: fingerprint.as_deref(),
             ..Detail::NONE
         };
-        let report = |version, purged| Erasure {
-            version,
-            party,
-            dialog: erased.dialog.clone(),
-            sessions: erased.sessions.clone(),
-            events: erased.events.clone(),
-            analysis: erased.analysis.clone(),
-            attachments: erased.attachments.clone(),
-            not_attributed_analysis: erased.not_attributed_analysis.clone(),
-            not_attributed_attachments: erased.not_attributed_attachments.clone(),
-            external: erased.external.clone(),
-            subject: erased.subject,
-            subject_kept: erased.subject_kept,
-            versions_purged: purged,
-        };
-        if !erased.changed {
+        let Some(body) = body else {
             // Nothing left to erase: recorded, and nothing written.
             let mut tx = self.catalog.immediate()?;
-            if let Some((status, error)) = refusal(&mut tx)? {
-                self.record(&mut tx, &entry(status, None))?;
+            if let Some((status, error)) = wanted.refusal(&mut tx)? {
+                self.record(&mut tx, &wanted.entry(status, None))?;
                 commit(tx)?;
                 return Err(error);
             }
-            self.record_with(&mut tx, &entry(200, Some(if_match)), detail)?;
-            self.record_asked(&mut tx, &entry(200, Some(if_match)), request)?;
+            let entry = wanted.entry(200, Some(if_match));
+            self.record_with(&mut tx, &entry, detail)?;
+            self.record_asked(&mut tx, &entry, request)?;
             commit(tx)?;
-            return Ok(report(if_match, 0));
-        }
-        let body = if gzip {
-            deflate(&erased.body)?
-        } else {
-            erased.body.clone()
+            return Ok(done);
         };
         let size = u64::try_from(body.len()).map_err(io)?;
+        let key_id = self.tenant_key.id();
+        let version = VersionId::generate();
 
         {
             let mut tx = self.catalog.immediate()?;
-            let next = match refusal(&mut tx)? {
+            let next = match wanted.refusal(&mut tx)? {
                 None => self
                     .wrap(&mut tx, key_id)?
                     .ok_or((503, StoreError::LimitReached.into())),
@@ -438,7 +560,7 @@ impl Store {
             let wrap = match next {
                 Ok(wrap) => wrap,
                 Err((status, error)) => {
-                    self.record(&mut tx, &entry(status, None))?;
+                    self.record(&mut tx, &wanted.entry(status, None))?;
                     commit(tx)?;
                     return Err(error);
                 }
@@ -455,14 +577,14 @@ impl Store {
         let committed = (|| -> Result<Vec<(VersionId, bool)>, EraseError> {
             let mut tx = self.catalog.immediate()?;
             let mine = tx.drop_pending(version)?;
-            if let Some((status, error)) = refusal(&mut tx)? {
-                self.record(&mut tx, &entry(status, None))?;
+            if let Some((status, error)) = wanted.refusal(&mut tx)? {
+                self.record(&mut tx, &wanted.entry(status, None))?;
                 commit(tx)?;
                 return Err(error);
             }
             if !mine {
                 // As in `replace`: recovery removed the object.
-                self.record(&mut tx, &entry(500, None))?;
+                self.record(&mut tx, &wanted.entry(500, None))?;
                 commit(tx)?;
                 return Err(StoreError::Io.into());
             }
@@ -519,8 +641,9 @@ impl Store {
                 )?;
                 gone.push((old.version, packed.is_some()));
             }
-            self.record_with(&mut tx, &entry(200, Some(version)), detail)?;
-            self.record_asked(&mut tx, &entry(200, Some(version)), request)?;
+            let entry = wanted.entry(200, Some(version));
+            self.record_with(&mut tx, &entry, detail)?;
+            self.record_asked(&mut tx, &entry, request)?;
             kept(tx.commit(), &unknown)?;
             Ok(gone)
         })();
@@ -542,7 +665,11 @@ impl Store {
             self.finish_purges_until(&Between::new(&between::never))?;
             self.checkpoint_after_purge(&Between::new(&between::never))
         })?;
-        Ok(report(version, gone.len() as u64))
+        Ok(Erasure {
+            version,
+            versions_purged: gone.len() as u64,
+            ..done
+        })
     }
 
     /// Records beside `done`, the record of an erasure, what else its

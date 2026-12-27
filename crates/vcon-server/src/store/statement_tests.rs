@@ -18,7 +18,7 @@ const READ: [&str; 7] = [
     "BEGIN IMMEDIATE",
     "SELECT 1 FROM tombstone WHERE uuid = ?1",
     "SELECT current, deleted_at FROM vcon WHERE uuid = ?1",
-    "SELECT v.form, v.gzip, v.wrapped_key,",
+    "SELECT v.form, v.gzip, v.size, v.wrapped_key,",
     "SELECT max(n) FROM audit WHERE n IS NOT NULL",
     "INSERT INTO audit (at, actor, action, target, version, status, count, counted, n, leaf,",
     "COMMIT",

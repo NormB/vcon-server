@@ -133,6 +133,14 @@ fn text_field<'a>(object: &'a Map<String, Value>, name: &str) -> Option<&'a str>
     object.get(name).and_then(Value::as_str)
 }
 
+/// `text` as JSON, or none when it is not that or its values would take more
+/// memory than a vCon's may. One stored before 0.7.4 can: it was not asked
+/// then.
+pub(crate) fn json(text: &str) -> Option<Value> {
+    vcon::read::json_memory(text.as_bytes(), vcon::read::MAX_JSON_MEMORY)?;
+    serde_json::from_str(text).ok()
+}
+
 /// Base64url JSON as an object, or none when it is anything else. A
 /// leading byte order mark is dropped, as a browser's text decoder drops it.
 fn decoded(value: Option<&Value>) -> Option<Map<String, Value>> {
@@ -146,7 +154,7 @@ fn decoded(value: Option<&Value>) -> Option<Map<String, Value>> {
     }
     let bytes = FORGIVING.decode(text).ok()?;
     let text = std::str::from_utf8(&bytes).ok()?;
-    match serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(text)).ok()? {
+    match json(text.strip_prefix('\u{feff}').unwrap_or(text))? {
         Value::Object(object) => Some(object),
         _ => None,
     }
@@ -154,10 +162,10 @@ fn decoded(value: Option<&Value>) -> Option<Map<String, Value>> {
 
 /// The vCon object a body holds, for reading its parts: the body itself,
 /// or a signed vCon's payload. None for an encrypted vCon and for anything
-/// that is not a JSON object. Search (search.rs) reads vCons by this rule
-/// too.
+/// that is not a JSON object ([`json`]). Search (search.rs) reads vCons by
+/// this rule too.
 pub(crate) fn readable(text: &str) -> Option<Map<String, Value>> {
-    let Ok(Value::Object(vcon)) = serde_json::from_str::<Value>(text) else {
+    let Some(Value::Object(vcon)) = json(text) else {
         return None;
     };
     if vcon.contains_key("ciphertext") {
@@ -443,7 +451,7 @@ pub fn text_of(body: &[u8]) -> String {
 /// read; an encrypted one is not decoded.
 #[must_use]
 pub fn summary(text: &str) -> Summary {
-    let Ok(value) = serde_json::from_str::<Value>(text) else {
+    let Some(value) = json(text) else {
         return empty(NOT_JSON, NOT_READABLE);
     };
     let Value::Object(vcon) = value else {
@@ -1047,7 +1055,8 @@ pub fn section(text: &str, part: Part) -> Option<String> {
                 .filter(|subject| !subject.is_empty())
                 .map_or_else(
                     || "none".to_owned(),
-                    |subject| redacted.shown(subject).into_owned(),
+                    // Cut as the other parts are, by `listed`.
+                    |subject| shown(&redacted.shown(subject)).0.to_owned(),
                 ),
         ),
         Part::Links | Part::All | Part::Audio => None,
@@ -1597,6 +1606,16 @@ mod tests {
         let (kept, left) = shown(&text);
         assert_eq!((kept.len(), left), (DISPLAY_LIMIT, 5), "cut");
         assert_eq!(shown("short"), ("short", 0), "kept whole");
+    }
+
+    #[test]
+    fn a_long_subject_is_cut_at_the_limit() {
+        let text = json!({"subject": "x".repeat(DISPLAY_LIMIT + 5)}).to_string();
+        assert_eq!(
+            section(&text, Part::Subject).map(|shown| shown.len()),
+            Some(DISPLAY_LIMIT),
+            "as the other parts are"
+        );
     }
 
     #[test]

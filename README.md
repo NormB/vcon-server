@@ -41,7 +41,7 @@ Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an
 opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) that uses
 ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
 
-**Status: 0.7.3 released.** The `vcon` and
+**Status: 0.7.4 released.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,
@@ -364,6 +364,10 @@ every part.
 - **Names left out of an export:** `export parquet --omit-names`.
 - **A warning about vCons that never expire:** a line at start counts the tenants
   that never chose a period.
+- **A bound on the bodies held at once:** `limits.body_memory`, half of it for
+  one tenant at most.
+- **A bound on the memory of a vCon's JSON values:** 64 MiB, worked out before
+  the JSON is parsed.
 
 ## Install
 

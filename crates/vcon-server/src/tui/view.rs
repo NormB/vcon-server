@@ -126,13 +126,16 @@ fn wrapped(text: &str, columns: usize) -> Vec<String> {
     let mut line = String::new();
     let mut used = 0_usize;
     for word in text.split(' ').filter(|word| !word.is_empty()) {
-        let mut rest: Vec<char> = word.chars().collect();
+        let word: Vec<char> = word.chars().collect();
+        let mut rest = word.as_slice();
         if used > 0 && used.saturating_add(1).saturating_add(rest.len()) > columns {
             lines.push(std::mem::take(&mut line));
             used = 0;
         }
         while rest.len() > columns {
-            lines.push(rest.drain(..columns).collect());
+            let (head, tail) = rest.split_at(columns);
+            lines.push(head.iter().collect());
+            rest = tail;
         }
         if used > 0 {
             line.push(' ');
@@ -425,10 +428,12 @@ fn printable(text: &str) -> String {
 }
 
 /// `line` as lines of at most `columns` characters: broken at the last
-/// space that fits, else where the line ends, so indentation is kept.
+/// space that fits, else where the line ends, so indentation is kept. The
+/// line may be a vCon's, millions of characters long, and is walked once.
 fn broken(line: &str, columns: usize) -> Vec<String> {
     let columns = columns.max(1);
-    let mut rest: Vec<char> = line.chars().collect();
+    let line: Vec<char> = line.chars().collect();
+    let mut rest = line.as_slice();
     let mut lines = Vec::new();
     while rest.len() > columns {
         // A space at the place just past the line is a break too.
@@ -437,13 +442,15 @@ fn broken(line: &str, columns: usize) -> Vec<String> {
             room.get(..*at)
                 .is_some_and(|head| head.iter().any(|c| *c != ' '))
         });
-        let at = space.unwrap_or(columns);
-        lines.push(rest.drain(..at).collect());
-        if space.is_some() {
-            rest.remove(0);
-        }
+        let (head, tail) = rest.split_at(space.unwrap_or(columns));
+        lines.push(head.iter().collect());
+        rest = if space.is_some() {
+            tail.get(1..).unwrap_or_default()
+        } else {
+            tail
+        };
     }
-    lines.push(rest.into_iter().collect());
+    lines.push(rest.iter().collect());
     lines
 }
 
@@ -657,7 +664,7 @@ mod tests {
     use time::OffsetDateTime;
     use time::macros::datetime;
 
-    use super::{Theme, broken, detail_lines, draw, theme, utc};
+    use super::{Theme, broken, detail_lines, draw, theme, utc, wrapped};
     use crate::reveal::Part;
     use crate::tui::client;
     use crate::tui::keys::BINDINGS;
@@ -957,6 +964,41 @@ mod tests {
             joined.contains("address at \u{fffd}]0;title\u{fffd}"),
             "{joined:?}"
         );
+    }
+
+    /// The least time `work` took of three runs.
+    fn least(work: impl Fn() -> usize) -> std::time::Duration {
+        (0..3)
+            .map(|_| {
+                let began = std::time::Instant::now();
+                std::hint::black_box(work());
+                began.elapsed()
+            })
+            .min()
+            .expect("three runs")
+    }
+
+    /// Moving the rest of the line for each piece cost 64 times as much
+    /// for a line eight times as long: 100 GB of memory moved for this one.
+    /// The bound lies between the two, well away from both.
+    #[test]
+    fn wrapping_a_line_of_two_million_characters_is_linear() {
+        for (name, wrap) in [
+            ("broken", broken as fn(&str, usize) -> Vec<String>),
+            ("wrapped", wrapped),
+        ] {
+            let of = |characters: usize| {
+                let line = "x".repeat(characters);
+                least(|| wrap(&line, 80).len())
+            };
+            let (eighth, whole) = (of(1 << 18), of(1 << 21));
+            assert!(
+                whole < eighth * 24,
+                "{name}: eight times the characters took {whole:?} after {eighth:?}"
+            );
+            let lines = wrap(&"x".repeat(1 << 21), 80);
+            assert_eq!(lines.len(), (1_usize << 21).div_ceil(80), "{name}");
+        }
     }
 
     #[test]

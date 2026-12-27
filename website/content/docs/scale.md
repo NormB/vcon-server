@@ -27,7 +27,7 @@ The numbers of a release come from CI's `scale` job, on a GitHub-hosted
 runner: a virtual machine with 4 virtual CPUs, which the harness and the
 server share. The processor in the row is the one of the machine below it,
 so "AMD EPYC 7763 64-Core Processor" is not a server with 64 cores. GitHub
-gives each run a machine of its choice: 0.6.0 to 0.7.2 ran on five
+gives each run a machine of its choice: 0.6.0 to 0.7.3 ran on five
 different processors, so a difference between two releases may be the
 processor's. Two single runs on rented machines can differ by a third with
 nothing changed in the server, so compare only runs of one machine.
@@ -55,6 +55,7 @@ those 24 runs had a p99.9 of 20 ms.
 | release-0.7.0-100k-github-ubuntu-24.04 | GitHub-hosted runner, x86_64, 4 virtual CPUs of AMD EPYC 9V45 96-Core Processor, 16 GiB, MSFT NVMe Accelerator v1.0 nvme | 100,000 | 8 | 1,866 | 1.3 ms | 4.7 ms | 6.7 ms | 0 | 19,346 | 98 MiB | `10024ad` |
 | release-0.7.1-100k-github-ubuntu-24.04 | GitHub-hosted runner, x86_64, 4 virtual CPUs of AMD EPYC 9V74 80-Core Processor, 16 GiB, MSFT NVMe Accelerator v1.0 nvme | 100,000 | 8 | 1,081 | 1.5 ms | 65.1 ms | 181.5 ms | 0 | 19,346 | 105 MiB | `11c4d0f` |
 | release-0.7.2-100k-github-ubuntu-24.04 | GitHub-hosted runner, x86_64, 4 virtual CPUs of Intel(R) Xeon(R) 6975P-C, 15 GiB, unknown disk | 100,000 | 8 | 1,713 | 1.2 ms | 3.1 ms | 4.0 ms | 0 | 19,345 | 109 MiB | `4fd20e1` |
+| release-0.7.3-100k-github-ubuntu-24.04 | GitHub-hosted runner, x86_64, 4 virtual CPUs of AMD EPYC 9V45 96-Core Processor, 16 GiB, MSFT NVMe Accelerator v1.0 nvme | 100,000 | 8 | 1,911 | 1.3 ms | 4.6 ms | 5.8 ms | 0 | 19,345 | 104 MiB | `e7425cf` |
 
 The result files:
 
@@ -73,13 +74,16 @@ The result files:
   [release-0.7.0-100k-github-ubuntu-24.04.json](https://vcon-server.com/scale/release-0.7.0-100k-github-ubuntu-24.04.json)
   (2026-12-24, run 51587884327, commit `10024ad`),
   [release-0.7.1-100k-github-ubuntu-24.04.json](https://vcon-server.com/scale/release-0.7.1-100k-github-ubuntu-24.04.json)
-  (2026-12-24, run 51650178845, commit `11c4d0f`) and
+  (2026-12-24, run 51650178845, commit `11c4d0f`),
   [release-0.7.2-100k-github-ubuntu-24.04.json](https://vcon-server.com/scale/release-0.7.2-100k-github-ubuntu-24.04.json)
-  (2026-12-25, run 51834718786, commit `4fd20e1`): the `scale-t0` artifacts
-  of CI's runs on the commits of releases 0.6.1 to 0.7.2, each with its label
+  (2026-12-25, run 51834718786, commit `4fd20e1`) and
+  [release-0.7.3-100k-github-ubuntu-24.04.json](https://vcon-server.com/scale/release-0.7.3-100k-github-ubuntu-24.04.json)
+  (2026-12-26, run 51898186021, commit `e7425cf`): the `scale-t0` artifacts
+  of CI's runs on the commits of releases 0.6.1 to 0.7.3, each with its label
   alone changed, as the next one; 10,000 reads, 1-minute loads 3.8, 3.7, 3.5,
-  3.8, 3.5, 4.5, 3.4, 3.8 and 3.5 at the start. The run of 0.7.2 is that of
-  its pull request, whose files are those of the release, `5797e3e`.
+  3.8, 3.5, 4.5, 3.4, 3.8, 3.5 and 3.0 at the start. The runs of 0.7.2 and
+  0.7.3 are those of their pull requests, whose files are those of the
+  releases, `5797e3e` and `b666cfa`.
 - [release-0.6.0-100k-github-ubuntu-24.04.json](https://vcon-server.com/scale/release-0.6.0-100k-github-ubuntu-24.04.json):
   release 0.6.0, which added the warnings: on every store, the check of
   what the draft asks with SHOULD. It is the `scale-t0`

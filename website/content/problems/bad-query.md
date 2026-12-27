@@ -14,6 +14,9 @@ A query the route does not take:
   `force=false`;
 - `GET /vcons`, `GET /audit` or `GET /admin/audit` with a parameter the
   route does not name, a parameter given twice, or a value it cannot read;
+- `GET /vcons` or a search with the `next` of a list that
+  [ended early](@/docs/http-api.md#reading-under-consent), made before the
+  tenant's key was rotated (since 0.7.4): begin again without `cursor`;
 - a read of a vCon (`GET /vcons/{uuid}`, `GET /legal/vcons/{uuid}`,
   `GET /legal/vcons/{uuid}/versions/{version}`) whose `reveal` parameter is
   not the only parameter, is given twice, or names no part;

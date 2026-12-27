@@ -241,7 +241,7 @@ async fn a_list_shows_what_a_masked_view_would_and_a_search_what_a_full_read_wou
     assert_eq!(answer["stopped"], "end", "{answer}");
     for purpose in ["marketing", "billing."] {
         let listed = uuids(list(&s, &reader, "", Some(purpose)).await, "vcons").await;
-        assert!(listed.is_empty(), "{purpose}: {listed:?}");
+        assert!(listed.is_empty(), "{purpose}: no record lists it");
     }
     assert_eq!(
         records(&s, "list")[0],

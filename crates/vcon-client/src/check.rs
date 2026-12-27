@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 use uuid::Uuid;
 use vcon::Form;
-use vcon::read::{Inspection, Limits, Rejection, inspect_allowing};
+use vcon::read::{Inspection, Limits, Rejection, inspect_allowing, inspect_stored};
 use vcon::rules::{Allow, Version};
 
 use crate::Problem;
@@ -53,7 +53,7 @@ impl Default for Rules {
     }
 }
 
-/// A vCon that keeps the rules.
+/// What a vCon is, by the rules it was read with.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Checked {
@@ -105,14 +105,20 @@ pub fn check(body: &[u8], rules: &Rules) -> Result<Checked, Problem> {
         return Err(Problem::too_large());
     }
     inspect(body, rules)
-        .map(|found| Checked {
+        .map(Checked::from)
+        .map_err(|rejection| Problem::rejected(&rejection))
+}
+
+impl From<Inspection> for Checked {
+    fn from(found: Inspection) -> Checked {
+        Checked {
             form: found.form,
             gzip: found.gzip,
             uuid: found.uuid,
             syntax: found.version,
             warnings: found.warnings.iter().map(violation).map(Warning).collect(),
-        })
-        .map_err(|rejection| Problem::rejected(&rejection))
+        }
+    }
 }
 
 fn inspect(body: &[u8], rules: &Rules) -> Result<Inspection, Rejection> {
@@ -122,7 +128,9 @@ fn inspect(body: &[u8], rules: &Rules) -> Result<Inspection, Rejection> {
 }
 
 /// What `body` is, whatever a server is set to take: every rule that can be
-/// relaxed is, and every extension it names is supported.
+/// relaxed is, and every extension it names is supported. A vCon with more
+/// signatures or recipients than a server takes now is told too: one stored
+/// before release 0.7.3 is still there.
 pub(crate) fn identify(body: &[u8], inflated: u64) -> Result<Checked, Problem> {
     let mut rules = Rules {
         body: u64::MAX,
@@ -135,11 +143,55 @@ pub(crate) fn identify(body: &[u8], inflated: u64) -> Result<Checked, Problem> {
     if let Err(Rejection::UnsupportedCritical(names)) = inspect(body, &rules) {
         rules.supported.extend(names);
     }
-    check(body, &rules)
+    let found = match inspect(body, &rules) {
+        Err(Rejection::TooManySignatures(_) | Rejection::TooManyRecipients(_)) => {
+            inspect_stored(body, &Limits::new(inflated))
+        }
+        read => read,
+    };
+    found
+        .map(Checked::from)
+        .map_err(|rejection| Problem::rejected(&rejection))
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
+    use super::{Rules, check, identify};
+
+    const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
+
+    #[test]
+    fn a_vcon_past_a_limit_is_refused_with_the_number_and_still_identified() {
+        // {"vcon":"0.4.0","uuid":"<UUID>","created_at":"2026-10-25T12:00:00Z"}
+        let payload = "eyJ2Y29uIjoiMC40LjAiLCJ1dWlkIjoiMDFhMDdkYTgtYzJiYi04M2U1LWI5YTItMjc5Z\
+                       TBkMTZiYzQ2IiwiY3JlYXRlZF9hdCI6IjIwMjYtMTAtMjVUMTI6MDA6MDBaIn0";
+        let signed = json!({"payload": payload, "signatures": vec![json!({}); 17]});
+        let encrypted = json!({
+            "unprotected": {"uuid": UUID}, "iv": "AA", "ciphertext": "AA", "tag": "AA",
+            "recipients": vec![json!({}); 65]
+        });
+        for (vcon, says) in [
+            (
+                signed,
+                "A signed layer has 17 signatures, and at most 16 are taken.",
+            ),
+            (
+                encrypted,
+                "The encrypted vCon has 65 recipients, and at most 64 are taken.",
+            ),
+        ] {
+            let body = vcon.to_string();
+            let refused = check(body.as_bytes(), &Rules::default()).expect_err(says);
+            assert_eq!(refused.detail(), says, "as the server says it");
+            let found = identify(body.as_bytes(), 1 << 20).expect(says);
+            assert_eq!(found.uuid.to_string(), UUID, "{says}");
+        }
+        let broken = json!({"payload": payload, "signatures": []}).to_string();
+        identify(broken.as_bytes(), 1 << 20).expect_err("no server ever stored this");
+    }
+
     /// Each crate is published at the workspace's version, and this one needs
     /// what the `vcon` beside it has: an older one on crates.io may lack it.
     #[test]

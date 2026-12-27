@@ -520,17 +520,67 @@ fn a_local_change_during_a_refresh_is_not_undone_by_it() {
     // The refresh read the rows before the change was written.
     assert_eq!(
         refresh.finish(Ok(HashMap::new()), now + STALE),
-        Refreshed::Superseded,
-        "rows older than the change are dropped"
+        Refreshed::Replaced,
+        "the other tenants' rows are taken"
     );
     assert_eq!(
         table.of(tenant(1), now + STALE).0,
         limits,
         "the change stands"
     );
-    assert!(
-        table.of(tenant(1), now + STALE).1.is_some(),
-        "and the next request reloads"
+    let next = table.of(tenant(1), now + STALE * 2).1.expect("stale again");
+    next.finish(Ok(HashMap::new()), now + STALE * 2);
+    assert_eq!(
+        table.of(tenant(1), now + STALE * 2).0,
+        TenantLimits::default(),
+        "until rows read after it say otherwise"
+    );
+}
+
+#[test]
+fn a_refresh_applies_other_tenants_rows_when_one_tenant_changed_meanwhile() {
+    let now = Instant::now();
+    let table = Arc::new(Table::new(HashMap::new(), now));
+    let lower = with(|l| l.rate = Some(Setting::Value(1)));
+    // Another server lowered tenant 2's rate and removed tenant 3's row;
+    // tenant 1's administrator changes a setting at every refresh.
+    table.put(tenant(3), lower);
+    for round in 1..=3_u32 {
+        let at = now + STALE * round;
+        let refresh = table.of(tenant(1), at).1.expect("stale");
+        table.put_consent(tenant(1), round % 2 == 1);
+        refresh.finish(Ok(HashMap::from([(tenant(2), lower)])), at);
+        assert_eq!(
+            table.of(tenant(2), at).0,
+            lower,
+            "round {round}: tenant 2's lower rate is in force"
+        );
+        assert_eq!(
+            table.of(tenant(3), at).0,
+            TenantLimits::default(),
+            "round {round}: and tenant 3's is gone"
+        );
+        assert_eq!(
+            table.of(tenant(1), at).0.consent_required,
+            round % 2 == 1,
+            "round {round}: tenant 1's own change stands"
+        );
+    }
+}
+
+#[test]
+fn a_tenant_removed_during_a_refresh_is_not_put_back_by_it() {
+    let now = Instant::now();
+    let limits = with(|l| l.rate = Some(Setting::Value(3)));
+    let rows = HashMap::from([(tenant(1), limits)]);
+    let table = Arc::new(Table::new(rows.clone(), now));
+    let refresh = table.of(tenant(1), now + STALE).1.expect("stale");
+    table.remove(tenant(1));
+    refresh.finish(Ok(rows), now + STALE);
+    assert_eq!(
+        table.of(tenant(1), now + STALE).0,
+        TenantLimits::default(),
+        "its rows were read before it was removed"
     );
 }
 

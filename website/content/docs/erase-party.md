@@ -478,6 +478,12 @@ The test suite plays the erasure and this rotation end to end
 - **`428` [`precondition-required`](@/problems/precondition-required.md):**
   the request had no `If-Match`. Send the current version's tag, which a
   `GET` of the vCon answers in `ETag`.
+- **`503` [`unavailable`](@/problems/unavailable.md) with `Retry-After`:** the
+  tenant's catalog was busy or, since 0.7.4, there was no room for the vCon.
+  Nothing was erased: send the request again after that many seconds.
+- **No answer, since your client stopped waiting:** since 0.7.4 the server still
+  finishes the erasure. Read the vCon before you send it again; the old tag then
+  gets `412`.
 - **`412` [`precondition-failed`](@/problems/precondition-failed.md):** the
   tag is not the current version's: a replace or an erasure came first. Read
   the vCon again, check that the index still names the party meant, and send

@@ -17,9 +17,18 @@ It keeps no state, opens no file and no socket, starts no thread and reads no
 clock. It does not send a vCon anywhere: that waits on a network, and is your
 program's to do ([HTTP API](@/docs/http-api.md), [producers](@/docs/producers.md)).
 
-The library is new in release 0.7.0. Its own version is 0.1.0, apart from the
-server's, and its interface may change in any 0.y version. A changed interface
-has a new soname, so a program never runs with the wrong one.
+The library is new in release 0.7.0. It has a version of its own, apart from the
+server's: 0.1.1 in release 0.7.4. Its interface may change in any 0.y version. A
+changed interface has a new soname, so a program never runs with the wrong one.
+
+**If you have version 0.1.0, replace it.** The releases 0.7.0 to 0.7.3 all
+carried that number, and `0.1.0-1` as Debian packages, though the code changed in
+each. Release 0.7.3 repaired a
+[security fault](https://github.com/NormB/vcon-server/security/advisories/GHSA-4whw-p35r-jhcp):
+a vCon with long lists could hold a program that checks it. The number 0.1.0
+does not say whether you have that repair. Version 0.1.1 has it. From 0.7.4 on,
+the version is a new one in each release that changes the code. Restart the
+programs that use the library after you replace it.
 
 ## Install it
 
@@ -48,7 +57,7 @@ pkg-config --modversion vcon
 ```
 
 ```text
-0.1.0
+0.1.1
 ```
 
 If it says that `vcon` is not found, set
@@ -206,7 +215,9 @@ The error may be NULL.
 of a server with no settings of its own. `vcon_check_opts` relaxes two rules,
 names the extensions you support, and bounds what a gzipped body may inflate
 to (64 MiB unless you say otherwise, as the server does). A server also refuses
-a request body of more than 16 MiB: that bound is yours to keep.
+a request body of more than 16 MiB: that bound is yours to keep. Since 0.1.1 a
+vCon whose JSON values would take more than 64 MiB of memory is `too-large`,
+before the library allocates for them.
 
 ## Who owns the memory
 

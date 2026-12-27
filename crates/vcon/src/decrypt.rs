@@ -27,7 +27,7 @@ use serde_json::{Map, Value};
 
 use crate::Form;
 use crate::jose::{self, Crit};
-use crate::read::{Inspection, Limits, MAX_RECIPIENTS, Rejection};
+use crate::read::{Inspection, Limits, MAX_CRIT_NAMES, MAX_RECIPIENTS, Rejection};
 use crate::rules::Allow;
 use crate::write::{CryptoError, Zeroizing};
 
@@ -76,14 +76,19 @@ pub trait ContentDecrypter {
 #[non_exhaustive]
 pub enum DecryptError {
     /// The body is not a JWE in the JSON serialization: not a JSON object,
-    /// or without `ciphertext`, `iv`, `tag` and a recipient, or with more
-    /// than [`MAX_RECIPIENTS`], or with one of them not base64url text.
+    /// or without `ciphertext`, `iv`, `tag` and a recipient, or with one of
+    /// them not base64url text.
     NotEncrypted,
+    /// It has this many recipients, more than [`MAX_RECIPIENTS`]. The key
+    /// was tried on none.
+    TooManyRecipients(usize),
     /// Its `crit` is not as RFC 7516 (section 4.1.13) says: it is outside
     /// the protected header, not a list of names, empty, names one twice,
     /// or names a parameter that the standards define or that is in no
     /// header.
     MalformedCrit,
+    /// Its `crit` lists this many names, more than [`MAX_CRIT_NAMES`].
+    TooManyCritNames(usize),
     /// Its `crit` names an extension, and none is known here.
     UnknownCrit,
     /// No recipient has an `alg` the key takes and a content key it
@@ -103,6 +108,18 @@ pub enum DecryptError {
 impl fmt::Display for DecryptError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            DecryptError::TooManyRecipients(count) => {
+                return write!(
+                    f,
+                    "it has {count} recipients, and at most {MAX_RECIPIENTS} are taken"
+                );
+            }
+            DecryptError::TooManyCritNames(count) => {
+                return write!(
+                    f,
+                    "its crit lists {count} names, and at most {MAX_CRIT_NAMES} are read"
+                );
+            }
             DecryptError::NotEncrypted => "the body is not a JWE in the JSON serialization",
             DecryptError::MalformedCrit => "its crit is not as RFC 7516 says",
             DecryptError::UnknownCrit => "its crit names an extension that is not known here",
@@ -185,6 +202,7 @@ pub fn decrypt(
     others.extend(recipients.iter().map(|(header, _)| header));
     jose::crit(&protected_header, &others, jose::JWE_PARAMETERS).map_err(|why| match why {
         Crit::Malformed => DecryptError::MalformedCrit,
+        Crit::TooMany(count) => DecryptError::TooManyCritNames(count),
         Crit::Unknown => DecryptError::UnknownCrit,
     })?;
     let named = |name: &str, header: &Map<String, Value>| {
@@ -323,7 +341,10 @@ type Recipient<'a> = (Map<String, Value>, Option<&'a str>);
 
 fn recipients(object: &Map<String, Value>) -> Result<Vec<Recipient<'_>>, DecryptError> {
     match object.get("recipients") {
-        Some(Value::Array(entries)) if (1..=MAX_RECIPIENTS).contains(&entries.len()) => entries
+        Some(Value::Array(entries)) if entries.len() > MAX_RECIPIENTS => {
+            Err(DecryptError::TooManyRecipients(entries.len()))
+        }
+        Some(Value::Array(entries)) if !entries.is_empty() => entries
             .iter()
             .map(|entry| {
                 entry

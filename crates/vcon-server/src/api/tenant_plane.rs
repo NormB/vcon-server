@@ -63,9 +63,9 @@ async fn json_body<T: DeserializeOwned>(
     asked: &Asked,
     action: Action,
 ) -> Result<T, Problem> {
-    match serde_json::from_slice(&asked.body) {
-        Ok(read) => Ok(read),
-        Err(_) => {
+    match crate::small_json::read(&asked.body) {
+        Some(read) => Ok(read),
+        None => {
             let refused = Problem::InvalidBody;
             let entry = refusal(asked.key, action, refused);
             Err(app.refuse(Some(asked.tenant), entry, refused).await)

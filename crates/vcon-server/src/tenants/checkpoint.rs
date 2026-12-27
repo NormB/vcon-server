@@ -17,6 +17,7 @@ use crate::audit::tree::{CLOSE_LIMIT, Job, Newest, Outcome, PublicKey, Stored};
 use crate::audit::{self, AuditError};
 use crate::backend::Stamp;
 use crate::ids::TenantId;
+use crate::store::Store;
 
 /// A closed tenant whose log had nothing to cover and nothing to close.
 #[derive(Debug, Clone, Copy)]
@@ -276,10 +277,34 @@ impl Tenants {
         };
         // Not `store`: a tenant the start refused is still read.
         let store = self.store_or_why(id).map_err(TenantError::from)?;
-        let (mine, at_covered) = store
-            .checkpoint_and_hash_at(covered.n)
-            .map_err(|_| TenantError::AuditFailed)?;
-        Ok(server::standing(Some(covered), mine, at_covered))
+        standing_in(&store, covered)
+    }
+
+    /// Whether the log in `store`, tenant `id`'s, is whole against the
+    /// newest server checkpoint; false too when either cannot be read. For
+    /// a caller that holds the stores lock and has the Store in hand.
+    pub(super) fn is_whole(&self, id: TenantId, store: &Store) -> bool {
+        let Ok(newest) = self.newest_server() else {
+            return false;
+        };
+        let key = LogKey::from(Log::Tenant(id));
+        newest
+            .as_ref()
+            .and_then(|newest| newest.covered.iter().find(|c| c.log == key))
+            .is_none_or(|covered| standing_in(store, covered) == Ok(Standing::Whole))
+    }
+
+    /// Whether tenant `id`'s log is known to be behind the newest server
+    /// checkpoint, or to differ from it. False when it cannot be read:
+    /// the caller's own open says why.
+    pub(super) fn is_rolled_back(&self, id: TenantId) -> Result<bool, TenantError> {
+        let Some(newest) = self.newest_server()? else {
+            return Ok(false);
+        };
+        Ok(matches!(
+            self.standing_of(id, &newest),
+            Ok(Standing::Behind | Standing::Differs)
+        ))
     }
 
     fn newest_server(&self) -> Result<Option<server::StoredServer>, TenantError> {
@@ -404,6 +429,15 @@ impl Tenants {
         super::trace::emit_when(refused, super::trace::Event::StartRefused(standing));
         Ok(standing)
     }
+}
+
+/// How the log in `store` stands against `covered`, what a server
+/// checkpoint holds of it.
+fn standing_in(store: &Store, covered: &Covered) -> Result<Standing, TenantError> {
+    let (mine, at_covered) = store
+        .checkpoint_and_hash_at(covered.n)
+        .map_err(|_| TenantError::AuditFailed)?;
+    Ok(server::standing(Some(covered), mine, at_covered))
 }
 
 fn audit_failed(_: AuditError) -> TenantError {

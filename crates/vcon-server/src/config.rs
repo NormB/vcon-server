@@ -49,6 +49,9 @@ pub struct Config {
     pub rotation_warn: Duration,
     /// The largest request body.
     pub body_limit: usize,
+    /// The most bytes of bodies the server holds at once, of all requests
+    /// and of the answers that are a vCon (`limits.body_memory`).
+    pub body_memory: usize,
     /// The largest size gzip inflation may reach while a body is inspected.
     pub inflated_limit: u64,
     /// How long a request body may take to arrive.
@@ -805,6 +808,48 @@ pub const ROTATION_WARN: Duration = Duration::from_secs(30 * 86_400);
 /// recordings are referenced by URL instead.
 pub const BODY_LIMIT: usize = 16 << 20;
 
+/// The bodies held at once unless configured: 256 MiB, or four of the
+/// largest request when that is more, so that a tenant, which may have half
+/// of it, can store two at a time.
+pub const BODY_MEMORY: usize = 256 << 20;
+
+/// The most bytes one request holds: its body twice, since a body that is
+/// stored has its sealed copy beside it, and with it one file it is checked
+/// with, when files are fetched.
+fn largest_held(body_limit: usize, url_fetch: &crate::fetch::Settings) -> usize {
+    let file = if url_fetch.hosts.is_empty() {
+        0
+    } else {
+        usize::try_from(url_fetch.max_bytes).unwrap_or(usize::MAX)
+    };
+    body_limit.saturating_mul(2).saturating_add(file)
+}
+
+impl Config {
+    /// The most bytes one request holds of [`Config::body_memory`].
+    #[must_use]
+    pub fn largest_held(&self) -> usize {
+        largest_held(self.body_limit, &self.url_fetch)
+    }
+}
+
+/// `limits.body_memory`: room for at least one of the largest requests.
+fn body_memory(value: Option<u64>, largest: usize) -> Result<usize, ConfigError> {
+    let Some(value) = value else {
+        return Ok(BODY_MEMORY.max(largest.saturating_mul(4)));
+    };
+    let bytes = usize::try_from(positive("limits.body_memory", value)?)
+        .map_err(|_| ConfigError("limits.body_memory is too large".to_owned()))?;
+    if bytes < largest {
+        return Err(ConfigError(format!(
+            "limits.body_memory must be at least {largest}, and is {bytes}: it must hold a body \
+             of limits.body twice, and with url_fetch.hosts a file of url_fetch.max_bytes \
+             beside it"
+        )));
+    }
+    Ok(bytes)
+}
+
 /// The largest inflation unless configured: four times [`BODY_LIMIT`], so
 /// any vCon accepted plain is also accepted gzipped, with room left for
 /// gzipped payloads inside its signed layers.
@@ -946,6 +991,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let backup = backup(raw.backup, &raw.data_dir)?;
     let signatures = signatures(raw.signatures)?;
     let url_fetch = url_fetch(raw.url_fetch)?;
+    let body_memory = body_memory(raw.limits.body_memory, largest_held(body_limit, &url_fetch))?;
     if let Some(dir) = &raw.decryption.key_dir
         && !dir.is_absolute()
     {
@@ -964,6 +1010,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         purge_interval: seconds("purge_interval", raw.purge_interval, PURGE_INTERVAL)?,
         rotation_warn: seconds("rotation_warn", raw.rotation_warn, ROTATION_WARN)?,
         body_limit,
+        body_memory,
         inflated_limit,
         read_timeout: seconds(
             "limits.timeouts.read",
@@ -2351,6 +2398,7 @@ struct RawTls {
 #[serde(deny_unknown_fields)]
 struct RawLimits {
     body: Option<u64>,
+    body_memory: Option<u64>,
     inflated: Option<u64>,
     connections: Option<u64>,
     workers: Option<u64>,
@@ -2556,6 +2604,7 @@ catalog_holds = true
 
 [limits]
 body = 10485760
+body_memory = 134217728
 inflated = 104857600
 connections = 64
 workers = 6
@@ -2662,6 +2711,7 @@ lock_timeout = 20
                 purge_interval: Duration::from_secs(1800),
                 rotation_warn: Duration::from_secs(604_800),
                 body_limit: 10_485_760,
+                body_memory: 134_217_728,
                 inflated_limit: 104_857_600,
                 read_timeout: Duration::from_secs(30),
                 connection: ConnectionLimits {
@@ -4843,6 +4893,28 @@ lock_timeout = 20
         }
 
         #[test]
+        fn the_room_for_bodies_grows_with_the_largest_body() {
+            assert_eq!(
+                with_limit("body = 104857600").expect("parses").body_memory,
+                4 * 2 * 104_857_600,
+                "four of the largest, each with its sealed copy"
+            );
+            assert_eq!(
+                with_limit("body = 1024").expect("parses").body_memory,
+                BODY_MEMORY,
+                "and no less than the default"
+            );
+            assert_eq!(
+                with_limit("body = 1024\nbody_memory = 2048")
+                    .expect("parses")
+                    .body_memory,
+                2048,
+                "one body and its sealed copy is the least"
+            );
+            with_limit("body = 1024\nbody_memory = 2047").expect_err("less than one");
+        }
+
+        #[test]
         fn a_listener_holds_512_connections_at_once_unless_told() {
             assert_eq!(
                 parse(LEAST).expect("parses").connection.max,
@@ -5074,6 +5146,11 @@ key = "/etc/vcon-server/key.pem"
             "a body may be 16 MiB by default"
         );
         assert_eq!(
+            config.body_memory,
+            256 << 20,
+            "the bodies held at once may be 256 MiB by default"
+        );
+        assert_eq!(
             config.inflated_limit,
             64 << 20,
             "a body may inflate to 64 MiB by default"
@@ -5121,6 +5198,13 @@ key = "/etc/vcon-server/key.pem"
                         drain_bytes: 16 << 20,
                         ..base.connection
                     },
+                    ..base.clone()
+                },
+            ),
+            (
+                "body_memory = 134217728\n",
+                Config {
+                    body_memory: 256 << 20,
                     ..base.clone()
                 },
             ),
@@ -5287,6 +5371,10 @@ key = "/etc/vcon-server/key.pem"
         assert_ne!(
             full.body_limit, least.body_limit,
             "FULL writes limits.body as a value other than its default"
+        );
+        assert_ne!(
+            full.body_memory, least.body_memory,
+            "FULL writes limits.body_memory as a value other than its default"
         );
         assert_ne!(
             full.inflated_limit, least.inflated_limit,
@@ -6190,6 +6278,16 @@ key = "/etc/vcon-server/key.pem"
                 "rotation_warn",
             ),
             ("body = 10485760", "body = 0", "limits.body"),
+            (
+                "body_memory = 134217728",
+                "body_memory = 0",
+                "limits.body_memory",
+            ),
+            (
+                "body_memory = 134217728",
+                "body_memory = 10485760",
+                "limits.body_memory must be at least 22020096",
+            ),
             ("inflated = 104857600", "inflated = 0", "limits.inflated"),
             ("connections = 64", "connections = 0", "limits.connections"),
             (
@@ -6484,7 +6582,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 125, "{all:?}");
+            assert_eq!(all.len(), 126, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -6527,6 +6625,7 @@ key = "/etc/vcon-server/key.pem"
                 "purge_interval" => format!("`{}`", defaults.purge_interval.as_secs()),
                 "rotation_warn" => format!("`{}`", defaults.rotation_warn.as_secs()),
                 "limits.body" => format!("`{}`", defaults.body_limit),
+                "limits.body_memory" => format!("`{}`", defaults.body_memory),
                 "limits.inflated" => format!("`{}`", defaults.inflated_limit),
                 "limits.connections" => format!("`{}`", defaults.connection.max),
                 "limits.workers" => format!(
@@ -6732,6 +6831,10 @@ key = "/etc/vcon-server/key.pem"
                 (
                     "Recipients of an encrypted vCon",
                     vcon::read::MAX_RECIPIENTS,
+                ),
+                (
+                    "Memory of the JSON values of one body",
+                    vcon::read::MAX_JSON_MEMORY,
                 ),
             ] {
                 let start = format!("| {limit} |");
@@ -7579,7 +7682,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 125, "FULL sets 125 keys: {keys:?}");
+            assert_eq!(keys.len(), 126, "FULL sets 126 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

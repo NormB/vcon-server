@@ -736,15 +736,28 @@ impl S3Objects {
     }
 }
 
+/// All of `body`, whose `length` the bucket named, read straight into one
+/// buffer: collected first, it would be held twice.
+async fn whole(mut body: ByteStream, length: Option<i64>) -> Result<Vec<u8>, ObjectError> {
+    let mut whole = Vec::new();
+    if let Some(length) = length.and_then(|length| usize::try_from(length).ok()) {
+        whole.try_reserve_exact(length).map_err(failed)?;
+    }
+    while let Some(part) = body.try_next().await.map_err(failed)? {
+        whole.extend_from_slice(&part);
+    }
+    Ok(whole)
+}
+
 impl Objects for S3Objects {
-    fn put(&self, version: VersionId, blob: &[u8]) -> Result<(), ObjectError> {
+    fn put(&self, version: VersionId, blob: Vec<u8>) -> Result<(), ObjectError> {
         let call = self
             .s3
             .client
             .put_object()
             .bucket(&self.s3.bucket)
             .key(self.key(version))
-            .body(ByteStream::from(blob.to_vec()))
+            .body(ByteStream::from(blob))
             .send();
         self.s3.wait(call)?.map(drop).map_err(sdk_failed)
     }
@@ -759,12 +772,7 @@ impl Objects for S3Objects {
             .send();
         self.s3.wait(async move {
             match call.await {
-                Ok(out) => out
-                    .body
-                    .collect()
-                    .await
-                    .map(|bytes| bytes.to_vec())
-                    .map_err(failed),
+                Ok(out) => whole(out.body, out.content_length).await,
                 Err(SdkError::ServiceError(e)) if e.err().is_no_such_key() => {
                     Err(ObjectError::Missing)
                 }
@@ -824,12 +832,7 @@ impl Packs for S3Packs {
             .send();
         self.s3.wait(async move {
             match call.await {
-                Ok(out) => out
-                    .body
-                    .collect()
-                    .await
-                    .map(|bytes| bytes.to_vec())
-                    .map_err(failed),
+                Ok(out) => whole(out.body, out.content_length).await,
                 Err(SdkError::ServiceError(e)) if e.err().is_no_such_key() => {
                     Err(ObjectError::Missing)
                 }
@@ -2054,7 +2057,7 @@ pub(crate) mod remote {
         let (s3, _) = bucket(false);
         let objects = s3.tenant(TenantId::generate());
         let version = VersionId::generate();
-        objects.put(version, b"sealed bytes").expect("put");
+        objects.put(version, b"sealed bytes".to_vec()).expect("put");
         assert_eq!(
             objects.get(version).expect("get"),
             b"sealed bytes",
@@ -2083,7 +2086,7 @@ pub(crate) mod remote {
         let tenant = TenantId::generate();
         let version = VersionId::generate();
         s3.tenant(tenant)
-            .put(version, b"sealed bytes")
+            .put(version, b"sealed bytes".to_vec())
             .expect("put");
         let known = var("VCON_TEST_S3_ACCESS_KEY");
         for (id, secret, why) in [
@@ -2685,11 +2688,11 @@ pub(crate) mod remote {
         let (gone, kept) = (TenantId::generate(), TenantId::generate());
         for n in 0..3 {
             s3.tenant(gone)
-                .put(VersionId::generate(), format!("blob {n}").as_bytes())
+                .put(VersionId::generate(), format!("blob {n}").into_bytes())
                 .expect("put");
         }
         s3.tenant(kept)
-            .put(VersionId::generate(), b"blob")
+            .put(VersionId::generate(), b"blob".to_vec())
             .expect("put");
         assert_eq!(
             s3.tenants().expect("tenants").len(),
@@ -3043,7 +3046,7 @@ pub(crate) mod remote {
         drop(tenants_in(dir.path(), &s3));
         let stray = TenantId::generate();
         s3.tenant(stray)
-            .put(VersionId::generate(), b"a create cut off")
+            .put(VersionId::generate(), b"a create cut off".to_vec())
             .expect("put");
         drop(tenants_in(dir.path(), &s3));
         assert!(
@@ -3150,7 +3153,7 @@ pub(crate) mod remote {
         let (s3, settings, _secret) = bucket_with_secret();
         let tenant = TenantId::generate();
         s3.tenant(tenant)
-            .put(VersionId::generate(), b"another server's object")
+            .put(VersionId::generate(), b"another server's object".to_vec())
             .expect("put");
         let data = tempfile::tempdir().expect("dir");
         let refused = place(&settings, false, data.path()).expect_err("unclaimed objects");

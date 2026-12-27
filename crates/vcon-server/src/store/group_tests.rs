@@ -745,6 +745,17 @@ struct Counting;
 thread_local! {
     static ALLOCATED: Cell<usize> = const { Cell::new(0) };
     static BYTES: Cell<usize> = const { Cell::new(0) };
+    /// What the blocks held now take, and the most they did since [`peak_of`]
+    /// began. Below 0 on a thread that frees what another allocated.
+    static HELD: Cell<isize> = const { Cell::new(0) };
+    static PEAK: Cell<isize> = const { Cell::new(0) };
+}
+
+/// What malloc takes for a block of `bytes`: a head of 8 bytes, rounded up to
+/// 16, and never less than 32.
+fn block(bytes: usize) -> isize {
+    let taken = (bytes.saturating_add(8 + 15) & !15).max(32);
+    isize::try_from(taken).unwrap_or(isize::MAX)
 }
 
 /// One more block, of `bytes`, on this thread. A const thread-local Cell with no
@@ -753,6 +764,25 @@ thread_local! {
 fn count(bytes: usize) {
     let _ = ALLOCATED.try_with(|n| n.set(n.get() + 1));
     let _ = BYTES.try_with(|n| n.set(n.get().saturating_add(bytes)));
+    let _ = HELD.try_with(|held| {
+        held.set(held.get().saturating_add(block(bytes)));
+        PEAK.try_with(|peak| peak.set(peak.get().max(held.get())))
+    });
+}
+
+/// A block of `bytes` less on this thread.
+fn freed(bytes: usize) {
+    let _ = HELD.try_with(|held| held.set(held.get().saturating_sub(block(bytes))));
+}
+
+/// What `work` gives, and the most memory it held at one moment on this
+/// thread, in bytes.
+pub(crate) fn peak_of<T>(work: impl FnOnce() -> T) -> (T, usize) {
+    let before = HELD.with(Cell::get);
+    PEAK.with(|peak| peak.set(before));
+    let made = work();
+    let most = PEAK.with(Cell::get) - before;
+    (made, usize::try_from(most).unwrap_or(0))
 }
 
 /// The blocks this thread has allocated so far (list.rs's tests count a
@@ -783,13 +813,16 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // The old block and the new one can both be there while it copies.
         count(new_size);
+        freed(layout.size());
         // SAFETY: `ptr` and `layout` came from this allocator, which is
         // `System`'s, as the caller's contract for `realloc` requires.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        freed(layout.size());
         // SAFETY: `ptr` and `layout` came from `System` through this
         // allocator, as the caller's contract for `dealloc` requires.
         unsafe { System.dealloc(ptr, layout) }
@@ -840,7 +873,7 @@ fn a_read() -> Confirm {
         action: Action::Read,
         uuid: Uuid::nil(),
         version: None,
-        opened: true,
+        status: 200,
         place: None,
         purpose: None,
     }

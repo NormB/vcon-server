@@ -203,6 +203,10 @@ the newest manifest, as below, to see one export and no other.
 stored at or after `--since` and before `--until`, such as one day's:
 `--since 2026-11-05T00:00:00Z --until 2026-11-06T00:00:00Z`.
 
+A vCon may carry any date. Since 0.7.4 a `created_at` or `updated_at` before
+1677 or after 2262, which the column cannot hold, is NULL. Before, one such
+vCon stopped every export at `counts` or `full` that included it.
+
 ## Read it with DuckDB
 
 Download the DuckDB command-line program for the host's CPU and check it

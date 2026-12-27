@@ -28,7 +28,10 @@ names itself `vcon-server` with its version.
 - A request with an `Origin` header, as a web page sends: 403.
 - `GET /mcp` and `DELETE /mcp`: 405. There is no event stream and no session
   to end.
-- A body over `limits.body`: 413 [too-large](@/problems/too-large.md).
+- A body over `limits.body`: 413 [too-large](@/problems/too-large.md). Since
+  0.7.4 the same for one of so many small values that they would take more than
+  64 MiB of memory, or more than the tenant may hold
+  ([the bodies held at once](@/docs/configuration.md#the-bodies-held-at-once)).
 
 Every `POST` to `/mcp` is counted in the key's audit log under the action
 `mcp`, with its status, or, past the key's request rate, under

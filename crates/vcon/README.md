@@ -30,7 +30,7 @@ it cannot.
 `created_at`, `updated_at`, `subject`, each party's `tel`, `mailto` and
 `name`, and the number of dialogs.
 
-**Status: 0.7.3 released.** The API may change in
+**Status: 0.7.4 released.** The API may change in
 any release before 1.0.
 
 [vcon-server](https://crates.io/crates/vcon-server) uses this crate to check
@@ -90,8 +90,16 @@ assert_eq!(inspect(b"[]", None, &limits, &supported), Err(Rejection::NotJson));
 - The body is exactly one JSON object, no object in it repeats a member
   name, and no JSON text read has more than `read::MAX_JSON_DEPTH` (64) arrays and
   objects open at once.
+- The JSON values take at most `read::MAX_JSON_MEMORY` (64 MiB) of memory beside
+  the text of their strings, in the body and every signed payload together. This
+  is worked out from the text before it is parsed (`read::json_memory`), and
+  more is refused as `read::Rejection::TooManyValues`. If another crate of your
+  program turns on `preserve_order` of `serde_json`, small objects can take some
+  2.5 times what is counted.
 - A signed vCon has at most `read::MAX_SIGNATURES` (16) signatures in a layer,
-  and an encrypted one at most `read::MAX_RECIPIENTS` (64) recipients.
+  and an encrypted one at most `read::MAX_RECIPIENTS` (64) recipients. The
+  refusals of more, `read::Rejection::TooManySignatures` and
+  `TooManyRecipients`, hold the number found.
 - The form, told from the members present: `payload` and `signatures` for a
   signed vCon (a JWS), `ciphertext` and `recipients` for an encrypted one (a
   JWE), and for an unsigned vCon any of `parties`, `dialog`, `analysis`,

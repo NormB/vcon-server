@@ -53,6 +53,10 @@ http-body = "1.1.0"
 # not bind (crypto/openssl.rs). The version is the one openssl takes.
 foreign-types = { version = "0.3.1", optional = true }
 http-body-util = "0.1.5"
+# Not used by name. From 1.13 on it asks an answer for its next part before it
+# waits for the client to make room, which the listener's limit on an answer
+# that nobody takes needs (api/listen.rs). An older one would undo that limit.
+hyper = { version = "1.13", default-features = false }
 hyper-util = { version = "0.1.21", features = ["server-auto", "tokio", "service", "http1", "http2"] }
 libc = "0.2.191"
 # The library of the feature openssl: 0.10.83 is the first that takes the
@@ -126,7 +130,7 @@ toml = "1.1.8"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
 uuid = "1.29.0"
-vcon = { path = "../vcon", version = "0.7.3" }
+vcon = { path = "../vcon", version = "0.7.4" }
 zeroize = "1.9.1"
 
 [features]

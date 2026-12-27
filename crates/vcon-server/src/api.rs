@@ -33,13 +33,14 @@ use crate::query::BadQuery;
 use crate::retention::Retention;
 use crate::reveal::Part;
 use crate::settings::{EncryptedVcons, Rule};
-use crate::store::{Caller as StoreCaller, Created, ListQuery, Store, StoreError};
+use crate::store::{Caller as StoreCaller, Created, ListQuery, Room, Store, StoreError};
 use crate::tenants::{KeyInfo, KeyLife, Removal, TenantError, TenantInfo, Tenants};
 use crate::{consent, holds, masked};
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 use vcon::read::{Inspection, Rejection};
 
+mod bodies;
 mod consent_routes;
 mod csp_report;
 mod erase_routes;
@@ -52,6 +53,8 @@ mod report_gate;
 pub(crate) mod search_route;
 mod session_routes;
 mod tenant_plane;
+pub use bodies::Bodies;
+pub(crate) use bodies::Place;
 pub use listen::{
     Accept, AfterFailure, ConnectionLimits, after_failure, serve, serve_observed, serve_within,
 };
@@ -72,6 +75,9 @@ pub struct Limits {
 pub struct App {
     pub tenants: Arc<Tenants>,
     pub limits: Limits,
+    /// The room for the bodies held at once (`limits.body_memory`), which
+    /// the server's listeners share.
+    pub bodies: Arc<Bodies>,
     /// The must_support extensions this server supports.
     pub supported: BTreeSet<String>,
     /// What the server requires of the signature of a signed vCon it is
@@ -450,7 +456,9 @@ pub(crate) async fn read_vcon(
     allow: vcon::rules::Allow,
 ) -> Result<(Inspection, Option<crate::audit::chain::Signer>), Problem> {
     let worker = app.clone();
+    let turn = app.bodies.turn().await;
     blocking(move || {
+        let _turn = turn;
         let limits = vcon::read::Limits::new(worker.limits.inflated);
         let found = vcon::read::inspect_allowing(
             &body,
@@ -521,7 +529,9 @@ pub(crate) async fn check_stored(
         && let Some(key) = app.decryption.of(tenant)
     {
         let (worker, uuid) = (app.clone(), found.uuid);
+        let turn = app.bodies.turn().await;
         let (mut warnings, references) = blocking(move || {
+            let _turn = turn;
             let limits = vcon::read::Limits::new(worker.limits.inflated);
             let opened = vcon::decrypt::open(
                 &body,
@@ -541,7 +551,7 @@ pub(crate) async fn check_stored(
             Ok::<_, Problem>((opened.inspection.warnings, references))
         })
         .await?;
-        warnings.extend(fetched(app, references).await?);
+        warnings.extend(fetched(app, tenant, references).await?);
         return Ok(warnings);
     }
     if found.form == vcon::Form::Encrypted {
@@ -563,10 +573,13 @@ pub(crate) async fn check_stored(
     }
     let inflated = app.limits.inflated;
     let version = found.version;
-    let references =
-        blocking(move || readable.check(&body, &vcon::read::Limits::new(inflated), version))
-            .await?;
-    fetched(app, references).await
+    let turn = app.bodies.turn().await;
+    let references = blocking(move || {
+        let _turn = turn;
+        readable.check(&body, &vcon::read::Limits::new(inflated), version)
+    })
+    .await?;
+    fetched(app, tenant, references).await
 }
 
 /// The tenant's checks of a store that read the vCon, and the rules it
@@ -624,9 +637,11 @@ impl Readable {
 }
 
 /// Fetches each file of `references` and holds it to the rules only the
-/// file can judge, in order; answers the warnings they give.
+/// file can judge, in order; answers the warnings they give. A file takes
+/// room as the body of a request of `tenant` does.
 async fn fetched(
     app: &Arc<App>,
+    tenant: TenantId,
     references: Vec<vcon::external::Reference>,
 ) -> Result<Vec<vcon::rules::Violation>, Problem> {
     let unfetched = |at, why| Problem::Invalid(Invalid::Unfetched(Unfetched { at, why }));
@@ -635,14 +650,23 @@ async fn fetched(
     }
     let mut warnings = Vec::new();
     for reference in references {
+        let place = app.bodies.place(Some(tenant));
         let file = app
             .fetcher
-            .fetch(reference.url())
+            .fetch_within(reference.url(), |more| place.take(more).is_ok())
             .await
-            .map_err(|why| unfetched(reference.at(), why))?;
+            .map_err(|why| match why {
+                crate::fetch::Failure::NoRoom => Problem::NoRoom,
+                why => unfetched(reference.at(), why),
+            })?;
         // Hashing a file of up to url_fetch.max_bytes is CPU work.
-        let checked =
-            blocking(move || reference.check(&file.bytes, file.content_type.as_deref())).await;
+        let checked = blocking(move || {
+            let checked = reference.check(&file.bytes, file.content_type.as_deref());
+            drop(file);
+            drop(place);
+            checked
+        })
+        .await;
         match checked {
             Ok(more) => warnings.extend(more),
             Err(broken) => {
@@ -1131,11 +1155,13 @@ pub(crate) fn inflated(stored: &crate::store::Stored, limit: u64) -> Result<Vec<
 /// summary as JSON, with the version's tag, as the plain read gives it, and
 /// with `state` as `Vcon-State` when the read is a legal one. An encrypted
 /// vCon's summary is its form alone, which is counted in the metrics and
-/// logged. The vCon is inflated and read off the async workers.
+/// logged. The vCon is inflated and read off the async workers, and counted
+/// in `place` until its summary takes its place there.
 async fn masked_answer(
     app: &Arc<App>,
     tenant: TenantId,
     stored: crate::store::Stored,
+    place: bodies::Place,
     state: Option<&'static str>,
 ) -> Response {
     if stored.form == vcon::Form::Encrypted {
@@ -1148,10 +1174,15 @@ async fn masked_answer(
         );
     }
     let (version, limit) = (stored.version, app.limits.inflated);
+    let turn = app.bodies.turn().await;
     let made = blocking(move || {
+        let _turn = turn;
         let summary = masked::summary(&masked::text_of(&inflated(&stored, limit)?));
+        drop(stored);
         // A summary is text, numbers and lists of text, which always write.
-        Ok(serde_json::to_vec(&summary).expect("a summary writes as JSON"))
+        let json = serde_json::to_vec(&summary).expect("a summary writes as JSON");
+        place.hold(json.len()).map_err(|_| Problem::NoRoom)?;
+        Ok(Arc::new(place).keep(json))
     })
     .await;
     let json = match made {
@@ -1220,18 +1251,16 @@ async fn read(
         return refuse(refused).await;
     }
     let (store, key) = (admitted.store.clone(), admitted.caller.key);
-    let read = move || match asked {
-        Asked::Reveal(part) => {
-            store.reveal_for(&StoreCaller { key }, uuid, part, stated.as_deref())
+    let read = app
+        .read_stored(admitted.tenant, move |room: Room<'_>| {
+            store.read_as(&StoreCaller { key }, uuid, action, stated.as_deref(), room)
+        })
+        .await;
+    match read {
+        Ok((stored, place)) if asked == Asked::Masked => {
+            masked_answer(&app, admitted.tenant, stored, place, None).await
         }
-        Asked::Masked => store.read_masked_for(&StoreCaller { key }, uuid, stated.as_deref()),
-        Asked::Plain => store.get_for(&StoreCaller { key }, uuid, stated.as_deref()),
-    };
-    match blocking(read).await {
-        Ok(stored) if asked == Asked::Masked => {
-            masked_answer(&app, admitted.tenant, stored, None).await
-        }
-        Ok(stored) => {
+        Ok((stored, place)) => {
             let content_type = if stored.gzip {
                 "application/vcon+gzip"
             } else {
@@ -1243,12 +1272,12 @@ async fn read(
                     (CONTENT_TYPE, content_type.to_owned()),
                     (ETAG, entity_tag(stored.version)),
                 ],
-                stored.body,
+                Arc::new(place).keep(stored.body),
             )
                 .into_response()
         }
         // Store records its own outcomes.
-        Err(error) => failed(error).into_response(),
+        Err(refused) => refused.into_response(),
     }
 }
 
@@ -1460,17 +1489,22 @@ async fn legal_body(
             .await
             .into_response();
     };
-    let read = move || match asked {
-        Asked::Reveal(part) => store.legal_reveal(&StoreCaller { key }, uuid, version, part),
-        Asked::Masked => store.legal_read_masked(&StoreCaller { key }, uuid, version),
-        Asked::Plain => store.legal_get(&StoreCaller { key }, uuid, version),
+    let action = match asked {
+        Asked::Reveal(part) => (LEGAL_READ.reveal)(part),
+        Asked::Masked => LEGAL_READ.masked,
+        Asked::Plain => LEGAL_READ.read,
     };
     // Store records its own outcomes.
-    match blocking(read).await {
-        Ok(read) => {
+    let read = app
+        .read_stored(admitted.tenant, move |room: Room<'_>| {
+            store.legal_read_as(&StoreCaller { key }, uuid, version, action, room)
+        })
+        .await;
+    match read {
+        Ok((read, place)) => {
             let state = if read.deleted { "deleted" } else { "live" };
             if asked == Asked::Masked {
-                return masked_answer(app, admitted.tenant, read.stored, Some(state)).await;
+                return masked_answer(app, admitted.tenant, read.stored, place, Some(state)).await;
             }
             let content_type = if read.stored.gzip {
                 "application/vcon+gzip"
@@ -1484,11 +1518,11 @@ async fn legal_body(
                     (ETAG, entity_tag(read.stored.version)),
                     (VCON_STATE, state.to_owned()),
                 ],
-                read.stored.body,
+                Arc::new(place).keep(read.stored.body),
             )
                 .into_response()
         }
-        Err(error) => failed(error).into_response(),
+        Err(refused) => refused.into_response(),
     }
 }
 
@@ -1613,7 +1647,7 @@ async fn admin_admit(
         let refused = Problem::Forbidden;
         return Err(app.refuse(caller.tenant, entry(refused), refused).await);
     }
-    match read_body(body, headers, &app.limits).await {
+    match app.read_body(body, headers, caller.tenant).await {
         Ok(body) => Ok((caller.key, body)),
         Err(refused) => Err(app.refuse(None, entry(refused), refused).await),
     }
@@ -1626,9 +1660,9 @@ async fn admin_body<T: DeserializeOwned>(
     action: Action,
     body: &Bytes,
 ) -> Result<T, Problem> {
-    match serde_json::from_slice(body) {
-        Ok(read) => Ok(read),
-        Err(_) => {
+    match crate::small_json::read(body) {
+        Some(read) => Ok(read),
+        None => {
             let refused = Problem::InvalidBody;
             Err(app
                 .refuse(None, refusal(key, action, refused), refused)
@@ -2236,7 +2270,7 @@ async fn admit(
             return Err(app.refuse(None, entry(refused), refused).await);
         }
     };
-    match read_body(body, headers, &app.limits).await {
+    match app.read_body(body, headers, Some(tenant)).await {
         Ok(body) => Ok(Admitted {
             caller,
             tenant,
@@ -2363,6 +2397,49 @@ async fn write_refusals(app: &Arc<App>, refusals: Vec<crate::limits::Refusals>) 
 }
 
 impl App {
+    /// Reads the body of a request of `tenant`, or of an operator key, within
+    /// the limits and the room there is for bodies ([`read_body`]).
+    pub(crate) async fn read_body(
+        &self,
+        body: Body,
+        headers: &HeaderMap,
+        tenant: Option<TenantId>,
+    ) -> Result<Bytes, Problem> {
+        let place = Arc::new(self.bodies.place(tenant));
+        self.read_body_in(body, headers, &place).await
+    }
+
+    /// [`App::read_body`], counted in a `place` that the caller keeps too.
+    pub(crate) async fn read_body_in(
+        &self,
+        body: Body,
+        headers: &HeaderMap,
+        place: &Arc<Place>,
+    ) -> Result<Bytes, Problem> {
+        read_body(body, headers, &self.limits, Some(Arc::clone(place))).await
+    }
+
+    /// What `read` reads of a stored vCon of `tenant`, and the place its
+    /// bytes are counted in. `read` asks for the room once it has found the
+    /// vCon, and touches its object only when there is some.
+    pub(crate) async fn read_stored<T: Send + 'static>(
+        &self,
+        tenant: TenantId,
+        read: impl FnOnce(Room<'_>) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<(T, bodies::Place), Problem> {
+        let place = self.bodies.answer(tenant);
+        let (read, place) = blocking(move || {
+            let read = read(&|bytes| place.hold(bytes).is_ok());
+            (read, place)
+        })
+        .await;
+        match read {
+            Ok(read) => Ok((read, place)),
+            Err(StoreError::NoRoom) => Err(Problem::NoRoom),
+            Err(error) => Err(failed(error)),
+        }
+    }
+
     /// `tenant`'s own limits on this server. A table older than
     /// [`crate::limits::STALE`] answers at once and starts its one refresh
     /// on a blocking thread, which no request waits for: a change made on
@@ -2441,11 +2518,14 @@ impl App {
 
 /// Reads a body within the size limit and the time limit. A declared
 /// length over the limit is refused before anything is read, and a body
-/// that passes it is refused as soon as it does.
+/// that passes it is refused as soon as it does. So is one that the room
+/// for bodies does not take, when a `place` in it is given: the place is
+/// kept as long as the body is.
 pub(crate) async fn read_body(
     body: Body,
     headers: &HeaderMap,
     limits: &Limits,
+    place: Option<Arc<Place>>,
 ) -> Result<Bytes, Problem> {
     let declared = headers
         .get(CONTENT_LENGTH)
@@ -2454,14 +2534,47 @@ pub(crate) async fn read_body(
     if declared.is_some_and(|length| length > limits.body as u64) {
         return Err(Problem::TooLarge);
     }
+    // At most `limits.body`, which is a usize.
+    let length = declared.map_or(0, |length| usize::try_from(length).unwrap_or(usize::MAX));
+    if place
+        .as_ref()
+        .is_some_and(|place| !place.fits(bodies::counted(length)))
+    {
+        return Err(Problem::NoRoom);
+    }
+    let body = match &place {
+        Some(place) => Body::new(bodies::Counted::new(body, Arc::clone(place), limits.body)),
+        None => body,
+    };
     match tokio::time::timeout(limits.body_timeout, axum::body::to_bytes(body, limits.body)).await {
         Err(_) => Err(Problem::Timeout),
-        Ok(Ok(body)) => Ok(body),
+        Ok(Ok(body)) => Ok(match place {
+            Some(place) if !body.is_empty() => place.keep(body),
+            _ => body,
+        }),
+        Ok(Err(e)) if bodies::NoRoom::caused(&e) => Err(Problem::NoRoom),
         Ok(Err(e)) if std::error::Error::source(&e).is_some_and(|s| s.is::<LengthLimitError>()) => {
             Err(Problem::TooLarge)
         }
         Ok(Err(_)) => Err(Problem::BadBody),
     }
+}
+
+/// Counts in `place`, beside `body`, what its JSON becomes in memory: for a
+/// parser that is not this server's own, which keeps what it made while the
+/// request waits. It is counted twice, since such a parser can build one form
+/// of the values from another. The text of the strings is not in it: the body
+/// is counted for that.
+pub(crate) fn room_for_values(body: &[u8], place: &Place) -> Result<(), Problem> {
+    let memory =
+        vcon::read::json_memory(body, vcon::read::MAX_JSON_MEMORY).ok_or(Problem::TooManyValues)?;
+    place.take(2 * memory).map_err(|_| {
+        if place.can_ever_take(2 * memory) {
+            Problem::NoRoom
+        } else {
+            Problem::PastTheRoom
+        }
+    })
 }
 
 /// How often a removal looks whether its tenant's last request has let
@@ -2476,16 +2589,15 @@ const DRAIN_POLL: Duration = Duration::from_millis(1);
 /// next step needs a blocking thread: a removal that waited on one could,
 /// with others, hold every blocking thread (`limits.blocking_threads`)
 /// while the requests it waits for wait in the queue, and neither would
-/// end. The removal runs as a task of its own, so it goes on to its end
-/// when the caller's task ends, as blocking work does: a tenant left
-/// closing would answer 503 until a restart.
+/// end. The removal goes on when the caller's task ends ([`to_the_end`]): a
+/// tenant left closing would answer 503 until a restart.
 pub(crate) async fn remove_tenant(
     tenants: Arc<Tenants>,
     who: Actor,
     id: TenantId,
     removal: Removal,
 ) -> Result<(), TenantError> {
-    let removing = tokio::spawn(async move {
+    let removing = to_the_end(async move {
         let begin = tenants.clone();
         let draining = blocking(move || begin.begin_removal(who, id)).await?;
         while !draining.drained() {
@@ -2493,11 +2605,21 @@ pub(crate) async fn remove_tenant(
         }
         blocking(move || tenants.finish_removal(who, draining, removal)).await
     });
-    match removing.await {
-        Ok(done) => done,
+    removing.await.unwrap_or(Err(TenantError::Io))
+}
+
+/// Runs `work`, of several steps, as a task of its own, so that it goes on to
+/// its end when the caller's task ends, as [`blocking`] work does: the server
+/// drops a request whose client is gone at the step it waits for. A panic in
+/// `work` is passed on. None only when the runtime shuts down: the step that
+/// runs then ends, and the next one does not begin.
+async fn to_the_end<T: Send + 'static>(
+    work: impl Future<Output = T> + Send + 'static,
+) -> Option<T> {
+    match tokio::spawn(work).await {
+        Ok(done) => Some(done),
         Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
-        // Only a runtime that is shutting down cancels the task.
-        Err(_) => Err(TenantError::Io),
+        Err(_) => None,
     }
 }
 
@@ -2519,6 +2641,11 @@ pub(crate) enum Problem {
     /// The key is valid, and this listener serves the other kind of key.
     WrongListener,
     TooLarge,
+    /// `too-large` for the memory that the values of the JSON would take.
+    TooManyValues,
+    /// `too-large` for a message that takes more memory than its tenant may
+    /// ever hold (`limits.body_memory`), so that it is not sent again.
+    PastTheRoom,
     Timeout,
     BadBody,
     Unavailable,
@@ -2561,6 +2688,9 @@ pub(crate) enum Problem {
     /// A key, or its tenant, past its rate of `[limits.rate]`: which, and
     /// the wait until a request would be taken.
     Rated(crate::limits::Refused),
+    /// The server, or the tenant on it, holds as many bytes of bodies as it
+    /// may (`limits.body_memory`).
+    NoRoom,
     /// As many MCP tool calls are running as the server allows.
     AtCapacity,
     /// No MCP tool has the name called.
@@ -2617,7 +2747,11 @@ pub(crate) enum Invalid {
     UnsupportedExtension,
     TooDeep,
     BadJws,
+    /// `bad-jws` for the number of signatures, which it holds.
+    TooManySignatures(usize),
     BadJwe,
+    /// `bad-jwe` for the number of recipients, which it holds.
+    TooManyRecipients(usize),
     MissingAlgorithm,
     AlgNone,
     RepeatedHeaderParameter,
@@ -2709,6 +2843,7 @@ pub(crate) fn undecrypted(refused: vcon::decrypt::OpenError) -> Problem {
 pub(crate) fn rejected(rejection: &Rejection) -> Problem {
     Problem::Invalid(match rejection {
         Rejection::TooLarge => return Problem::TooLarge,
+        Rejection::TooManyValues => return Problem::TooManyValues,
         Rejection::BadGzip => Invalid::BadGzip,
         Rejection::NotJson => Invalid::NotJson,
         Rejection::DuplicateKey => Invalid::DuplicateMember,
@@ -2723,7 +2858,9 @@ pub(crate) fn rejected(rejection: &Rejection) -> Problem {
         Rejection::UnsupportedCritical(_) => Invalid::UnsupportedExtension,
         Rejection::TooDeep => Invalid::TooDeep,
         Rejection::BadJws => Invalid::BadJws,
+        Rejection::TooManySignatures(count) => Invalid::TooManySignatures(*count),
         Rejection::BadJwe => Invalid::BadJwe,
+        Rejection::TooManyRecipients(count) => Invalid::TooManyRecipients(*count),
         Rejection::MissingAlgorithm => Invalid::MissingAlgorithm,
         Rejection::AlgNone => Invalid::AlgNone,
         Rejection::RepeatedHeaderParameter => Invalid::RepeatedHeaderParameter,
@@ -2756,7 +2893,9 @@ impl Problem {
             Problem::Unauthorized => StatusCode::UNAUTHORIZED,
             Problem::Forbidden | Problem::WrongListener => StatusCode::FORBIDDEN,
             Problem::UnknownKey => StatusCode::NOT_FOUND,
-            Problem::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Problem::TooLarge | Problem::TooManyValues | Problem::PastTheRoom => {
+                StatusCode::PAYLOAD_TOO_LARGE
+            }
             Problem::Timeout => StatusCode::REQUEST_TIMEOUT,
             Problem::NoSession | Problem::KeyExpired => StatusCode::UNAUTHORIZED,
             Problem::BadOrigin | Problem::BadCsrf => StatusCode::FORBIDDEN,
@@ -2767,7 +2906,7 @@ impl Problem {
             | Problem::KeyAndSession => StatusCode::BAD_REQUEST,
             Problem::PreconditionRequired => StatusCode::PRECONDITION_REQUIRED,
             Problem::PathUuidMismatch => StatusCode::UNPROCESSABLE_ENTITY,
-            Problem::Unavailable | Problem::AuditFailed | Problem::AtCapacity => {
+            Problem::Unavailable | Problem::AuditFailed | Problem::NoRoom | Problem::AtCapacity => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
             Problem::RateLimited | Problem::Rated(_) => StatusCode::TOO_MANY_REQUESTS,
@@ -2793,9 +2932,11 @@ impl Problem {
                 StoreError::Gone => StatusCode::GONE,
                 StoreError::NotFound => StatusCode::NOT_FOUND,
                 StoreError::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
-                StoreError::LimitReached | StoreError::AuditFailed | StoreError::Busy => {
-                    StatusCode::SERVICE_UNAVAILABLE
-                }
+                StoreError::BadCursor => StatusCode::BAD_REQUEST,
+                StoreError::LimitReached
+                | StoreError::AuditFailed
+                | StoreError::Busy
+                | StoreError::NoRoom => StatusCode::SERVICE_UNAVAILABLE,
                 StoreError::Damaged | StoreError::Io => StatusCode::INTERNAL_SERVER_ERROR,
                 StoreError::OverQuota(_) | StoreError::DirectoryFull => {
                     StatusCode::INSUFFICIENT_STORAGE
@@ -2845,7 +2986,9 @@ impl Problem {
                 "The request does not come from this listener's own pages",
             ),
             Problem::BadCsrf => ("bad-csrf", "The session's CSRF token is missing or wrong"),
-            Problem::TooLarge => words(&Rejection::TooLarge),
+            Problem::TooLarge | Problem::TooManyValues | Problem::PastTheRoom => {
+                words(&Rejection::TooLarge)
+            }
             Problem::Timeout => ("timeout", "The body did not arrive in time"),
             Problem::BadBody => ("bad-body", "The body could not be read"),
             Problem::BadPathUuid => (
@@ -2863,7 +3006,9 @@ impl Problem {
                 "path-uuid-mismatch",
                 "The body's uuid is not the one in the path",
             ),
-            Problem::Unavailable => ("unavailable", "The service cannot answer now"),
+            Problem::Unavailable | Problem::NoRoom => {
+                ("unavailable", "The service cannot answer now")
+            }
             Problem::AuditFailed => ("audit-failed", "The audit record could not be written"),
             Problem::UnsupportedMediaType => {
                 ("unsupported-media-type", "This media type is not taken")
@@ -2882,8 +3027,8 @@ impl Problem {
                 Invalid::BadCritical => words(&Rejection::BadCritical),
                 Invalid::UnsupportedExtension => words(&Rejection::UnsupportedCritical(Vec::new())),
                 Invalid::TooDeep => words(&Rejection::TooDeep),
-                Invalid::BadJws => words(&Rejection::BadJws),
-                Invalid::BadJwe => words(&Rejection::BadJwe),
+                Invalid::BadJws | Invalid::TooManySignatures(_) => words(&Rejection::BadJws),
+                Invalid::BadJwe | Invalid::TooManyRecipients(_) => words(&Rejection::BadJwe),
                 Invalid::MissingAlgorithm => words(&Rejection::MissingAlgorithm),
                 Invalid::AlgNone => words(&Rejection::AlgNone),
                 Invalid::RepeatedHeaderParameter => words(&Rejection::RepeatedHeaderParameter),
@@ -2931,7 +3076,10 @@ impl Problem {
                 StoreError::AuditFailed => {
                     ("audit-failed", "The audit record could not be written")
                 }
-                StoreError::Busy => ("unavailable", "The service cannot answer now"),
+                StoreError::Busy | StoreError::NoRoom => {
+                    ("unavailable", "The service cannot answer now")
+                }
+                StoreError::BadCursor => ("bad-query", "The query is not one this route takes"),
                 StoreError::Io => ("internal", "The server failed"),
                 StoreError::DirectoryFull => (
                     "directory-full",
@@ -3046,6 +3194,30 @@ impl Problem {
             document["limit"] = refused.limit.as_str().into();
             document["retry_after_ms"] = crate::limits::retry_after_ms(refused.wait).into();
         }
+        if let Problem::NoRoom = self {
+            document["detail"] = "The server holds as many bytes of bodies as it has room for, \
+                                  in all or for this tenant. The same request can be sent again."
+                .into();
+        }
+        if let Problem::PastTheRoom = self {
+            document["detail"] = "The message would take more memory than its tenant may hold on \
+                                  this server (limits.body_memory). Send a vCon this large to \
+                                  POST /vcons."
+                .into();
+        }
+        let counted = match self {
+            Problem::TooManyValues => Rejection::TooManyValues.detail(),
+            Problem::Invalid(Invalid::TooManySignatures(count)) => {
+                Rejection::TooManySignatures(count).detail()
+            }
+            Problem::Invalid(Invalid::TooManyRecipients(count)) => {
+                Rejection::TooManyRecipients(count).detail()
+            }
+            _ => None,
+        };
+        if let Some(detail) = counted {
+            document["detail"] = detail.into();
+        }
         if let Problem::Store(StoreError::OverQuota(over)) = self {
             document["limit"] = over.over.as_str().into();
             document["used"] = over.used.into();
@@ -3125,6 +3297,12 @@ impl IntoResponse for Problem {
         let retry_after = match self {
             Problem::Rated(refused) => Some(crate::limits::retry_after_seconds(refused.wait)),
             Problem::Store(StoreError::Busy) => Some(holds::RETRY_AFTER),
+            // Many are refused at once here. They come back spread over some
+            // seconds, or they would meet and be refused again.
+            Problem::NoRoom => {
+                let [byte] = crate::crypto::random_bytes::<1>();
+                Some(holds::RETRY_AFTER + u64::from(byte % 6))
+            }
             _ => None,
         };
         if let Some(seconds) = retry_after {
@@ -3628,6 +3806,7 @@ pub(crate) mod tests {
                     inflated: 1 << 20,
                     body_timeout: Duration::from_millis(300),
                 },
+                bodies: Arc::new(Bodies::new(4 * LIMIT, 2 * LIMIT)),
                 supported: supported.iter().map(|s| (*s).to_owned()).collect(),
                 signatures,
                 retention_default,
@@ -3730,6 +3909,18 @@ pub(crate) mod tests {
                     .connect("localhost".try_into().expect("name"), tcp)
                     .await
                     .expect("handshake")
+            }
+
+            /// [`Self::client`], which speaks HTTP/1.1 only.
+            pub(crate) fn client_http1(&self) -> reqwest::Client {
+                let pem = self.certificate.pem.as_bytes();
+                reqwest::Client::builder()
+                    .tls_certs_only([reqwest::Certificate::from_pem(pem).expect("pem")])
+                    .resolve("localhost", self.addr)
+                    .no_proxy()
+                    .http1_only()
+                    .build()
+                    .expect("a client")
             }
 
             /// A client that shows a redirect instead of following it.
@@ -4080,6 +4271,7 @@ pub(crate) mod tests {
     async fn every_refusal_from_format_has_its_own_problem() {
         let cases = [
             (Rejection::TooLarge, 413, "too-large"),
+            (Rejection::TooManyValues, 413, "too-large"),
             (Rejection::TooDeep, 422, "too-deep"),
             (Rejection::BadGzip, 422, "bad-gzip"),
             (Rejection::NotJson, 422, "not-json"),
@@ -4098,7 +4290,9 @@ pub(crate) mod tests {
                 "unsupported-extension",
             ),
             (Rejection::BadJws, 422, "bad-jws"),
+            (Rejection::TooManySignatures(17), 422, "bad-jws"),
             (Rejection::BadJwe, 422, "bad-jwe"),
+            (Rejection::TooManyRecipients(65), 422, "bad-jwe"),
             (Rejection::MissingAlgorithm, 422, "missing-algorithm"),
             (Rejection::AlgNone, 422, "alg-none"),
             (
@@ -4121,6 +4315,9 @@ pub(crate) mod tests {
                 .expect("the body");
             let answer = String::from_utf8(body.to_vec()).expect("UTF-8");
             assert!(answer.contains(&format!("\"status\":{status}")), "{answer}");
+            if let Some(detail) = rejection.detail() {
+                assert!(answer.contains(&*detail), "the number and limit: {answer}");
+            }
             assert!(
                 !answer.contains("secret-name"),
                 "the name is not repeated: {answer}"
@@ -4165,10 +4362,12 @@ pub(crate) mod tests {
             (StoreError::NotDeleted, 409, "not-deleted"),
             (StoreError::PreconditionFailed, 412, "precondition-failed"),
             (StoreError::Immutable, 409, "immutable"),
+            (StoreError::BadCursor, 400, "bad-query"),
             (StoreError::LimitReached, 503, "limit-reached"),
             (StoreError::Damaged, 500, "damaged"),
             (StoreError::AuditFailed, 503, "audit-failed"),
             (StoreError::Busy, 503, "unavailable"),
+            (StoreError::NoRoom, 503, "unavailable"),
             (StoreError::DirectoryFull, 507, "directory-full"),
             (StoreError::Io, 500, "internal"),
         ];
@@ -4530,6 +4729,25 @@ pub(crate) mod tests {
             let answer = post(&s, &writer, Some("application/vcon+gzip"), bomb).await;
             assert_eq!(answer.status(), 413);
             assert_eq!(problem(answer).await, "too-large");
+        }
+
+        /// A small value takes many times its text: 700 kB of these take more
+        /// than 64 MiB, whatever `limits.inflated` allows.
+        #[tokio::test]
+        async fn a_body_of_very_many_values_is_too_large_before_it_is_parsed() {
+            let s = server().await;
+            let writer = s.key(&[Scope::Write]);
+            let many = [
+                br#"{"vcon":"0.5.0","many":["#.as_slice(),
+                &br#"{"":0},"#.repeat(100_000),
+                b"0]}",
+            ]
+            .concat();
+            assert!(many.len() < 1 << 20, "it is within limits.inflated");
+            let answer = post(&s, &writer, Some("application/vcon+gzip"), gzip(&many)).await;
+            assert_eq!(answer.status(), 413, "refused for its size");
+            assert_eq!(problem(answer).await, "too-large", "by its name");
+            assert_eq!(s.tenant_log("create")[0]["status"], 413, "and recorded");
         }
 
         #[tokio::test]
@@ -8217,6 +8435,8 @@ mod site_pages {
             Problem::Forbidden,
             Problem::WrongListener,
             Problem::TooLarge,
+            Problem::TooManyValues,
+            Problem::PastTheRoom,
             Problem::Timeout,
             Problem::BadBody,
             Problem::Unavailable,
@@ -8239,6 +8459,7 @@ mod site_pages {
                 limit: crate::limits::Limit::Key,
                 wait: Duration::from_secs(1),
             }),
+            Problem::NoRoom,
             Problem::AtCapacity,
             Problem::UnknownTool,
             Problem::InvalidArguments,
@@ -8261,6 +8482,8 @@ mod site_pages {
                 | Problem::Forbidden
                 | Problem::WrongListener
                 | Problem::TooLarge
+                | Problem::TooManyValues
+                | Problem::PastTheRoom
                 | Problem::Timeout
                 | Problem::BadBody
                 | Problem::Unavailable
@@ -8280,6 +8503,7 @@ mod site_pages {
                 | Problem::UnknownKey
                 | Problem::RateLimited
                 | Problem::Rated(_)
+                | Problem::NoRoom
                 | Problem::AtCapacity
                 | Problem::UnknownTool
                 | Problem::InvalidArguments
@@ -8315,7 +8539,9 @@ mod site_pages {
             Invalid::UnsupportedExtension,
             Invalid::TooDeep,
             Invalid::BadJws,
+            Invalid::TooManySignatures(17),
             Invalid::BadJwe,
+            Invalid::TooManyRecipients(65),
             Invalid::MissingAlgorithm,
             Invalid::AlgNone,
             Invalid::RepeatedHeaderParameter,
@@ -8362,7 +8588,9 @@ mod site_pages {
                 | Invalid::UnsupportedExtension
                 | Invalid::TooDeep
                 | Invalid::BadJws
+                | Invalid::TooManySignatures(_)
                 | Invalid::BadJwe
+                | Invalid::TooManyRecipients(_)
                 | Invalid::MissingAlgorithm
                 | Invalid::AlgNone
                 | Invalid::RepeatedHeaderParameter
@@ -8386,10 +8614,12 @@ mod site_pages {
             StoreError::NotDeleted,
             StoreError::PreconditionFailed,
             StoreError::Immutable,
+            StoreError::BadCursor,
             StoreError::LimitReached,
             StoreError::Damaged,
             StoreError::AuditFailed,
             StoreError::Busy,
+            StoreError::NoRoom,
             StoreError::DirectoryFull,
             StoreError::Io,
             StoreError::OverQuota(crate::limits::OverQuota {
@@ -8406,10 +8636,12 @@ mod site_pages {
                 | StoreError::NotDeleted
                 | StoreError::PreconditionFailed
                 | StoreError::Immutable
+                | StoreError::BadCursor
                 | StoreError::LimitReached
                 | StoreError::Damaged
                 | StoreError::AuditFailed
                 | StoreError::Busy
+                | StoreError::NoRoom
                 | StoreError::DirectoryFull
                 | StoreError::Io
                 | StoreError::OverQuota(_) => all.push(Problem::Store(error)),

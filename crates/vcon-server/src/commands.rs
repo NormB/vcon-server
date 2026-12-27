@@ -577,13 +577,13 @@ fn migrate_data_dir(config: &Config, out: &mut dyn Write) -> Result<(), CommandE
         backend::objects_for(&config.storage, &config.data_dir, &backend::Catalogs::Local)
             .map_err(CommandError::Storage)?;
     // The key is read for each open, as it is not copied in memory.
-    let opened = |check: bool| {
+    let opened = |check: bool| -> Result<Tenants, CommandError> {
         let open = if check {
             Tenants::open_to_check_in
         } else {
-            Tenants::open_in
+            Tenants::open_unrecovered_in
         };
-        open(
+        let tenants = open(
             &config.data_dir,
             load_root(config)?,
             Arc::new(OsFs),
@@ -594,7 +594,12 @@ fn migrate_data_dir(config: &Config, out: &mut dyn Write) -> Result<(), CommandE
         .map_err(|e| match e {
             RegistryError::WrongKey => CommandError::WrongMasterKey,
             other => CommandError::Open(other),
-        })
+        })?;
+        // Nothing for `check`, which recovers nothing.
+        tenants
+            .recover_alone(config.audit.anchor.as_deref())
+            .map_err(CommandError::Open)?;
+        Ok(tenants)
     };
     let to = crate::catalog::SCHEMA_VERSION;
     let registry_from = match opened(true) {
@@ -782,7 +787,7 @@ fn run_on(
     } else if opens_beside(command) {
         Tenants::open_beside_in
     } else {
-        Tenants::open_in
+        Tenants::open_unrecovered_in
     };
     let objects = backend::objects_for(&config.storage, &config.data_dir, catalogs)
         .map_err(CommandError::Storage)?;
@@ -805,6 +810,10 @@ fn run_on(
         RegistryError::WrongDatabaseKey => CommandError::WrongDatabaseKey,
         other => CommandError::Open(other),
     })?;
+    // For a command that runs alone; one beside a server recovers nothing.
+    tenants
+        .recover_alone(config.audit.anchor.as_deref())
+        .map_err(CommandError::Open)?;
     tenants.allow_no_expiry(config.keys_no_expiry);
     tenants.set_expiry_warning_days(config.keys_expiry_warning_days);
     let who = Actor::Cli;
@@ -1128,7 +1137,7 @@ fn export_parquet(
     let time = |text: Option<&str>| {
         text.map(|t| {
             OffsetDateTime::parse(t, &Rfc3339)
-                .map(crate::clock::nanos)
+                .map(crate::clock::nanos_within)
                 .map_err(|_| CommandError::BadTime(t.to_owned()))
         })
         .transpose()
@@ -4600,6 +4609,28 @@ mod tests {
             "an export does not run beside a command that runs alone"
         );
         drop(alone);
+    }
+
+    /// `9999-12-31` is a usual way to say that a range has no end.
+    #[test]
+    fn an_export_bound_outside_the_nanosecond_range_does_not_panic() {
+        let s = setup();
+        let id = s.create("acme");
+        for (since, until) in [
+            (Some("0001-01-01T00:00:00Z"), Some("9999-12-31T23:59:59Z")),
+            (Some("9999-12-31T23:59:59Z"), None),
+            (None, Some("0001-01-01T00:00:00Z")),
+        ] {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let done = s.run(Command::ExportParquet {
+                tenant: id.clone(),
+                to: dir.path().join("out").display().to_string(),
+                since: since.map(str::to_owned),
+                until: until.map(str::to_owned),
+                omit_names: false,
+            });
+            assert!(done.is_ok(), "{since:?} to {until:?}: {done:?}");
+        }
     }
 
     #[test]

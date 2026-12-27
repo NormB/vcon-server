@@ -494,6 +494,35 @@ fn a_gzipped_vcon_can_be_verified_past_the_default_bound_when_asked() {
     );
 }
 
+/// A server that stored such a vCon before the limit still has it. The
+/// stand-in answers as it does.
+#[test]
+fn a_vcon_past_a_limit_of_today_is_compared_with_the_one_stored_before_it() {
+    let server = Server::start();
+    let long = json!({
+        "unprotected": {"uuid": uuid(1)}, "iv": "AA", "ciphertext": "AA", "tag": "AA",
+        "recipients": vec![json!({}); 65]
+    })
+    .to_string();
+    let file = server.path("1.vcon");
+    std::fs::write(&file, &long).expect("written");
+    let ran = run(server.program().args(["verify", "--server"]).arg(&file));
+    assert_eq!(
+        ran.results(),
+        ["missing"],
+        "this server is asked, and has none"
+    );
+    let stored = answer(
+        "200 OK",
+        "content-type: application/vcon\r\netag: \"000102030405060708090a0b0c0d0e0f\"\r\n",
+        &long,
+    );
+    let front = server.behind(vec![stored]);
+    let client = Client::new(&front.url(), &server.key(), &server.options()).expect("a client");
+    let verified = client.verify(long.as_bytes(), None).expect("compared");
+    assert!(verified.same, "the very bytes it stored: {verified:?}");
+}
+
 #[test]
 fn verify_needs_something_to_compare_with() {
     let output = program().args(["verify", "x"]).output().expect("it runs");

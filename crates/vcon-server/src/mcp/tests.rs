@@ -31,6 +31,7 @@ pub(super) struct Server {
     addr: SocketAddr,
     pub(super) tenants: Arc<Tenants>,
     pub(super) tenant: TenantId,
+    bodies: Arc<api::Bodies>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -147,6 +148,7 @@ async fn serving_with(
             inflated: 1 << 20,
             body_timeout: Duration::from_millis(300),
         },
+        bodies: Arc::new(api::Bodies::new(4 * LIMIT, 2 * LIMIT)),
         supported: Default::default(),
         signatures,
         retention_default: Retention::Years(7),
@@ -183,6 +185,7 @@ async fn serving_with(
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let bodies = app.bodies.clone();
     tokio::spawn(api::serve(listener, tls, routes(app), async {
         stopped.await.ok();
     }));
@@ -192,6 +195,7 @@ async fn serving_with(
         addr,
         tenants,
         tenant,
+        bodies,
         stop: Some(stop),
     }
 }
@@ -652,6 +656,63 @@ async fn a_body_over_the_limit_gets_413() {
     assert_eq!(counted[0]["status"], 413, "counted with its own status");
 }
 
+/// rmcp makes values of the whole message before a tool sees it: a message of
+/// very many small ones takes a hundred times its text, which has to find room
+/// first, and gives it back. One that never can is not told to come again.
+#[tokio::test]
+async fn a_message_of_many_values_needs_room_for_what_they_take() {
+    let s = server().await;
+    let token = s.key(&[Scope::Read]);
+    let mut text = list_tools();
+    text["params"]["padding"] = Value::String("x".repeat(LIMIT / 2));
+    let of_values = |many| {
+        let mut message = list_tools();
+        message["params"]["padding"] = Value::Array(vec![json!({"": 0}); many]);
+        message
+    };
+    let (few, many) = (of_values(LIMIT / 1024), of_values(LIMIT / 16));
+    assert!(
+        many.to_string().len() < text.to_string().len(),
+        "less text than the message that is taken"
+    );
+    for _ in 0..3 {
+        let a = s.post(Some(&token), &text, &[]).await;
+        assert_eq!(
+            a.status, 200,
+            "text takes no more than itself: {:?}",
+            a.body
+        );
+        let a = s.post(Some(&token), &many, &[]).await;
+        assert_eq!(a.status, 413, "{:?}", a.body);
+        assert_eq!(
+            a.body["type"], "https://vcon-server.com/problems/too-large",
+            "more than the tenant may ever hold"
+        );
+        assert!(
+            a.headers.get("retry-after").is_none(),
+            "to send it again is no use: {:?}",
+            a.headers
+        );
+
+        let held = s.bodies.place(Some(s.tenant));
+        held.take(LIMIT).expect("room for another request");
+        let a = s.post(Some(&token), &few, &[]).await;
+        assert_eq!(a.status, 503, "{:?}", a.body);
+        assert_eq!(
+            a.body["type"], "https://vcon-server.com/problems/unavailable",
+            "there is no room now"
+        );
+        assert!(
+            a.headers.get("retry-after").is_some(),
+            "there will be later: {:?}",
+            a.headers
+        );
+        drop(held);
+        let a = s.post(Some(&token), &few, &[]).await;
+        assert_eq!(a.status, 200, "and there is: {:?}", a.body);
+    }
+}
+
 /// The dispatch gate, driven through test tools registered as real ones
 /// are.
 mod gate {
@@ -694,6 +755,48 @@ mod gate {
             release().notified().await;
             Ok(json!({"waited": true}))
         })
+    }
+
+    /// [`stay`] runs.
+    static STAYS: Notify = Notify::const_new();
+    /// Lets [`stay`] end.
+    static END: Notify = Notify::const_new();
+    /// The server let a request go, answered or not.
+    static LEFT: Notify = Notify::const_new();
+
+    fn stay<'a>(_: &'a mcp::Server, _: crate::access::Caller, _: JsonObject) -> mcp::Running<'a> {
+        Box::pin(async move {
+            STAYS.notify_one();
+            END.notified().await;
+            Ok(json!({"stayed": true}))
+        })
+    }
+
+    struct Leaves;
+
+    impl Drop for Leaves {
+        fn drop(&mut self) {
+            LEFT.notify_one();
+        }
+    }
+
+    /// `/mcp` with [`stay`] and `vcon_probe`, which says when it lets a
+    /// request go.
+    fn staying(app: Arc<App>) -> axum::Router {
+        let read = Hints {
+            read_only: true,
+            ..Hints::NONE
+        };
+        let tools = vec![
+            spec("vcon_stay", Some(read), Action::Read, stay),
+            spec("vcon_probe", Some(read), Action::Read, probe),
+        ];
+        mcp::router_with(app, tools).layer(axum::middleware::from_fn(
+            |request: axum::extract::Request, next: axum::middleware::Next| async move {
+                let _leaves = Leaves;
+                next.run(request).await
+            },
+        ))
     }
 
     fn spec(name: &'static str, hints: Option<Hints>, action: Action, run: mcp::Run) -> Spec {
@@ -918,6 +1021,69 @@ mod gate {
         assert!(
             a.body["result"].is_object(),
             "the slot is free again: {:?}",
+            a.body
+        );
+    }
+
+    /// A tool goes on when its client is gone, and holds the arguments: the
+    /// room and the slot of the call are given back when it ends. A client
+    /// that resets its calls would else have as many at work as it likes.
+    #[tokio::test]
+    async fn a_call_given_up_keeps_its_room_and_its_slot_until_the_tool_ends() {
+        const PATIENCE: Duration = Duration::from_secs(10);
+        let limits = mcp::Limits {
+            concurrent: 1,
+            ..mcp::Limits::DEFAULT
+        };
+        let s = Arc::new(serving(staying, limits).await);
+        let token = s.key(&[Scope::Read]);
+        let has_room = |bytes: usize| s.bodies.place(Some(s.tenant)).fits(bytes);
+        assert!(has_room(2 * LIMIT), "nobody holds any of the tenant's part");
+
+        let call_of_much = {
+            let (s, token) = (s.clone(), token.clone());
+            tokio::spawn(async move {
+                let much = json!({"padding": "x".repeat(LIMIT / 2)});
+                s.post(Some(&token), &call("vcon_stay", much), &[]).await
+            })
+        };
+        tokio::time::timeout(PATIENCE, STAYS.notified())
+            .await
+            .expect("the tool runs");
+        call_of_much.abort();
+        tokio::time::timeout(PATIENCE, LEFT.notified())
+            .await
+            .expect("the server let the request go");
+
+        assert!(
+            !has_room(LIMIT + LIMIT / 2),
+            "the arguments count, twice, while the tool runs"
+        );
+        let a = s
+            .post(Some(&token), &call("vcon_probe", json!({})), &[])
+            .await;
+        assert_eq!(
+            refusal(&a).1["type"],
+            problem("at-capacity"),
+            "the tool has the only slot"
+        );
+
+        END.notify_one();
+        let deadline = std::time::Instant::now() + PATIENCE;
+        while !has_room(2 * LIMIT) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the room is given back when the tool ends"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let a = s
+            .post(Some(&token), &call("vcon_probe", json!({})), &[])
+            .await;
+        assert_eq!(
+            a.body["result"]["structuredContent"],
+            json!({"probed": true}),
+            "and so is the slot: {:?}",
             a.body
         );
     }
@@ -1378,6 +1544,31 @@ mod read {
             got["uuid"], UUID,
             "with the setting off the read is as before"
         );
+    }
+
+    /// The two tools that read a whole vCon ask for its room as the routes
+    /// do: with none left for reads they answer `unavailable`, recorded as
+    /// the read, and read it once there is some.
+    #[tokio::test]
+    async fn a_vcon_with_no_room_is_answered_unavailable_and_read_later() {
+        let s = server().await;
+        store(&s, s.tenant, &body(UUID, "a call"));
+        let token = s.key(&[Scope::Read, Scope::Legal]);
+        for (tool, action) in [("vcon_get", "read"), ("legal_get", "legal_read")] {
+            // One vCon of the largest size: at this size of the room, all
+            // that the tenant's reads may have.
+            let held = s.bodies.answer(s.tenant);
+            held.hold(LIMIT).expect("the reads' part");
+            let refused = problem_of(&s, &token, tool, json!({"uuid": UUID})).await;
+            assert_eq!(refused["type"], named("unavailable"), "{tool}: no room");
+            assert!(
+                s.tenant_log(action).iter().any(|r| r["status"] == 503),
+                "{tool}: the refusal is recorded as the read"
+            );
+            drop(held);
+            let got = result(&s, &token, tool, json!({"uuid": UUID})).await;
+            assert_eq!(got["uuid"], UUID, "{tool}: later");
+        }
     }
 
     #[tokio::test]

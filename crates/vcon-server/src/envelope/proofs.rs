@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! Kani proofs of the sealed blob's layout as it is read: the lengths and
-//! offsets [`open_into`] computes before the cipher. Every sealed body and
-//! every wrapped key read from disk or from a bucket goes through
-//! [`open_into`], whatever its length. Compiled only by `cargo kani`
+//! offsets [`open_into`] computes before the cipher. Every wrapped key read
+//! from disk or from a bucket goes through [`open_into`], whatever its
+//! length, and every sealed body a command opens. A body the server reads
+//! is opened in its own buffer (`open_in_place`), which works on the heap
+//! and has no proof; a test compares the two. Compiled only by `cargo kani`
 //! (scripts/kani.sh); the development page says what each proves, its
 //! bound, and what none of them covers.
 //!

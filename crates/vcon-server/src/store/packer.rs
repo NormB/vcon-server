@@ -754,7 +754,10 @@ pub(crate) mod tests {
         f.store.pack(&PackPlan::with_limit(1 << 20)).expect("packs");
         f.store
             .objects
-            .put(kept[1].version, b"left by a run cut off after its commit")
+            .put(
+                kept[1].version,
+                b"left by a run cut off after its commit".to_vec(),
+            )
             .expect("an object left behind");
         let now = f.clock.now();
         let found = f
@@ -809,7 +812,10 @@ pub(crate) mod tests {
         );
         f.store
             .objects
-            .put(kept[0].version, b"left by a run cut off after its commit")
+            .put(
+                kept[0].version,
+                b"left by a run cut off after its commit".to_vec(),
+            )
             .expect("an object left by a cut-off run");
         f.reopen();
         let left = packs.list().expect("listed");

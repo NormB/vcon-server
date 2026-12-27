@@ -26,7 +26,7 @@ use crate::consent::Consent;
 use crate::envelope::Key;
 use crate::ids::{FileId, KeyId, TenantId, UserId, VersionId};
 use crate::store::{OpenError, Store, StoreError};
-use crate::tenants::TenantError;
+use crate::tenants::{Removal, TenantError};
 
 #[cfg(test)]
 mod conformance;
@@ -68,6 +68,8 @@ pub struct VersionRow {
     /// The form's name as stored: unsigned, signed or encrypted.
     pub form: String,
     pub gzip: bool,
+    /// The body's size in bytes, as received.
+    pub size: u64,
     pub wrapped: Vec<u8>,
     /// Where its sealed blob is when it is packed; None: in its object.
     pub place: Option<Packed>,
@@ -148,24 +150,62 @@ pub struct ListedRow {
     pub version: VersionId,
     pub stored_at: i64,
     pub updated_at: Option<i64>,
-    /// Its consent record, when the page asked for those with one.
-    pub consent: Option<Consent>,
+    /// Its consent record, when it has one and the page asked for them.
+    /// Boxed, so that a row without one stays small.
+    pub consent: Option<Box<Consent>>,
+}
+
+/// A place in the list's order, which the rows of a page come after.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Before {
+    /// The place of this vCon, first stored at this time.
+    Vcon(i64, Uuid),
+    /// The end of the vCons first stored at this time: the page goes on with
+    /// an earlier one, whatever the order within one time is.
+    Time(i64),
+}
+
+impl Before {
+    pub(crate) fn at(self) -> i64 {
+        match self {
+            Before::Vcon(at, _) | Before::Time(at) => at,
+        }
+    }
+
+    pub(crate) fn uuid(self) -> Option<Uuid> {
+        match self {
+            Before::Vcon(_, uuid) => Some(uuid),
+            Before::Time(_) => None,
+        }
+    }
 }
 
 /// What a page of the list asks the catalog for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageQuery {
-    /// Rows strictly before this (stored_at, uuid) in the list's order;
-    /// with the nil uuid, those stored before that time, whatever the order
-    /// within one time is.
-    pub before: Option<(i64, Uuid)>,
+    /// Rows strictly after this place in the list's order, which goes back
+    /// in time.
+    pub before: Option<Before>,
     pub since: Option<i64>,
     pub until: Option<i64>,
     /// How many rows at most.
     pub rows: i64,
-    /// Only vCons with a consent record, each with it: what a tenant that
-    /// requires consent lists. One without a record is not read at all.
+    /// Each row with the vCon's consent record, when it has one: what a
+    /// tenant that requires consent is listed by.
     pub consented: bool,
+}
+
+impl PageQuery {
+    /// The newest and the oldest time a row of the page may have: a catalog
+    /// starts at the one and stops at the other by its index. It could not
+    /// with `before` and `until` as conditions that may be absent: it would
+    /// begin at the newest row each time, and test every row on the way.
+    pub(crate) fn times(&self) -> (i64, i64) {
+        let before = self.before.map_or(i64::MAX, Before::at);
+        // No vCon was stored in the first nanosecond there is.
+        let until = self.until.map_or(i64::MAX, |until| until.saturating_sub(1));
+        (before.min(until), self.since.unwrap_or(i64::MIN))
+    }
 }
 
 /// A version row as `check` and `examine` read it.
@@ -723,7 +763,7 @@ impl std::error::Error for ObjectError {
 pub trait Objects: Send + Sync {
     /// Writes a new object; it is durable once this returns Ok. On an
     /// error nothing of it is left that `list` would call a version.
-    fn put(&self, version: VersionId, blob: &[u8]) -> Result<(), ObjectError>;
+    fn put(&self, version: VersionId, blob: Vec<u8>) -> Result<(), ObjectError>;
     fn get(&self, version: VersionId) -> Result<Vec<u8>, ObjectError>;
     /// Removes an object. One already absent is `Missing`, or Ok where the
     /// storage cannot tell (S3 answers success either way); callers treat
@@ -928,6 +968,19 @@ pub trait RegistryTx {
     /// Sets a tenant's role cap, or with None removes it; false if no tenant
     /// has the id.
     fn set_role_cap(&mut self, id: TenantId, cap: Option<&str>) -> Result<bool, TenantError>;
+    /// Closes tenant `id` to every process that shares the registry, as
+    /// part of this transaction, or answers why `removal` may not remove
+    /// it: it keeps a version, or a uuid under a legal hold. What it keeps
+    /// is read with the tenant's writers shut out, and they stay out once
+    /// this transaction commits, so nothing is added between the answer and
+    /// the removal. The caller has counted already
+    /// ([`crate::store::Store::counts`]); a registry that one process
+    /// writes, which has drained the tenant, has nothing to add to that.
+    fn close_tenant(
+        &mut self,
+        id: TenantId,
+        removal: Removal,
+    ) -> Result<Option<TenantError>, TenantError>;
     /// Removes a tenant's row and revokes its access keys at `at`.
     fn delete_tenant(&mut self, id: TenantId, at: i64) -> Result<(), TenantError>;
     /// Sets a tenant's pending key, wrapped under the master key file when
@@ -1119,15 +1172,34 @@ pub trait RegistryTx {
 pub trait TenantSpace: Send + Sync {
     /// Makes a new tenant's catalog and objects, durably.
     fn make(&self, id: TenantId, key: Key, clock: Arc<dyn Clock>) -> Result<(), OpenError>;
+    /// Opens a tenant's Store without start-up recovery. `recovery` is what
+    /// the caller will run on it, or none for a process beside a server:
+    /// the process that recovers is the one that writes the data, so its
+    /// commits sync as a group. A tenant whose catalog is missing is
+    /// refused: only [`TenantSpace::make`] makes one.
+    fn open_unrecovered(
+        &self,
+        id: TenantId,
+        key: Key,
+        recovery: Option<crate::store::pending::Writers>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Store, OpenError>;
     /// Opens a tenant's Store; with `recover`, runs start-up recovery,
     /// which assumes the writers it names.
+    #[cfg(test)]
     fn open(
         &self,
         id: TenantId,
         key: Key,
         recover: Option<crate::store::pending::Writers>,
         clock: Arc<dyn Clock>,
-    ) -> Result<Store, OpenError>;
+    ) -> Result<Store, OpenError> {
+        let store = self.open_unrecovered(id, key, recover, clock)?;
+        if let Some(writers) = recover {
+            store.recover(writers)?;
+        }
+        Ok(store)
+    }
     /// What the tenant's catalog looks like from outside, without opening
     /// it: equal stamps mean that no one wrote to it between them. None
     /// when that cannot be told.
@@ -1142,7 +1214,11 @@ pub trait TenantSpace: Send + Sync {
     /// `new`; under neither is an error.
     fn catalog_under(&self, id: TenantId, old: &Key, new: &Key) -> Result<Under, TenantError>;
     /// Moves the tenant's catalog from the catalog key `old` to `new`.
-    fn reseal(&self, id: TenantId, old: &Key, new: &Key) -> Result<(), TenantError>;
+    /// `wrapped` is the tenant key every data key was wrapped under before
+    /// this: an implementation whose catalog another process can reach
+    /// refuses the move while a version is under another one.
+    fn reseal(&self, id: TenantId, old: &Key, new: &Key, wrapped: KeyId)
+    -> Result<(), TenantError>;
 }
 
 /// A catalog file and its WAL as [`TenantSpace::stamp`] sees them: each
@@ -1337,6 +1413,15 @@ pub(crate) fn older_schema(cause: &(dyn std::error::Error + 'static)) -> Option<
         Some(crate::catalog::CatalogError::Older { from, .. }) => Some(*from),
         _ => None,
     }
+}
+
+/// Whether a catalog did not open because its file is missing or empty, so
+/// that nothing of it is left to read.
+pub(crate) fn catalog_missing(cause: &(dyn std::error::Error + 'static)) -> bool {
+    matches!(
+        cause.downcast_ref(),
+        Some(crate::catalog::CatalogError::Missing(_))
+    )
 }
 
 /// `vcon-server migrate`: applies the migrations of the PostgreSQL catalog

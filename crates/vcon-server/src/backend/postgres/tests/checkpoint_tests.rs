@@ -402,7 +402,7 @@ mod on_a_server {
         let (_, before) = stored(&catalog, 0);
         drop(catalog);
         let new = Key::generate().expect("a key");
-        PgCatalog::reseal(&database, tenant, &old, &new, BATCH).expect("resealed");
+        PgCatalog::reseal(&database, tenant, &old, &new, new.id(), BATCH).expect("resealed");
         let catalog = PgCatalog::open(database.clone(), tenant, &new).expect("opens");
         reads(&catalog, 1);
         assert!(

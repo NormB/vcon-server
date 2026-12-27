@@ -46,6 +46,8 @@ crates/
         ├── masked.rs      a vCon's masked view: the one masking rule, for the console and the TUI
         ├── consent.rs     a vCon's consent record: what it may be read for, kept by uuid, and the rule that lets a read through
         ├── roles.rs       the roles a membership holds, and the scope each gives
+        ├── small_json.rs  the JSON of requests that is no vCon, with a small bound on its values
+        ├── json_memory_tests.rs  what JSON takes in memory once it is parsed, measured
         ├── settings.rs    the settings a tenant's administrator sets, and what each may hold
         ├── session.rs     a session's cookie, CSRF token and the origin a request must come from
         ├── signature.rs   whether a signed vCon needs a signature by a trusted key, and the signer the audit log names
@@ -409,6 +411,7 @@ scripts/libvcon.sh install build
 scripts/libvcon.sh test build
 scripts/libvcon.sh panic
 scripts/libvcon.sh abi
+scripts/libvcon.sh version           # needs the release tags, and builds nothing
 scripts/libvcon.sh asan
 ```
 
@@ -422,6 +425,7 @@ scripts/libvcon.sh asan
 | A panic is the result `VCON_INTERNAL` | `panic`, a build with a planted one |
 | No file, socket, thread or sleep; only libc and libgcc_s; only `vcon_*` exported | `test` |
 | The ABI of the newest release that has the library | `abi` |
+| A new version when the code changed since that release | `version` |
 
 **Verify:** each command ends with status 0.
 
@@ -433,6 +437,23 @@ version in
 
 The version of `libvcon` is its own. `release.yml` puts its archives and Debian
 packages in the server's release, built twice and compared as the server is.
+
+Raise that version once in each release that changes the library: z in 0.y.z
+when the ABI is kept. The library is built from `crates/vcon` too, so a change
+there counts. `version` compares both crates with the tag of the newest release
+in the history of the commit and names the files that changed; their test files
+do not count. It does not see a dependency that changed in `Cargo.lock` alone:
+raise the version for that when the library needs the update.
+
+`version` and `abi` fail without the release tags. A fork may have none, and its
+own CI runs then fail. With this repository as the remote `upstream`, run
+`git fetch upstream --tags`, then `git push origin --tags`. A pull request to
+this repository does not need them in the fork.
+
+Change the number in
+`crates/vcon-capi/Cargo.toml`, both `Cargo.lock` files, the README of the crate
+and [libvcon for C](@/docs/libvcon.md). Releases 0.7.0 to 0.7.3 all carried
+0.1.0, so the number did not show the security repair of 0.7.3.
 
 ## Fuzzing
 
@@ -572,7 +593,9 @@ Every stored body and every wrapped key is a blob of one layout: the
 format byte, a 12-byte nonce, the ciphertext and a 16-byte tag.
 `envelope::open_into` splits a blob read from disk or from a bucket and
 copies its ciphertext to where it is decrypted: for a wrapped key, the
-locked page the key will live in. `crates/vcon-server/src/envelope/proofs.rs`
+locked page the key will live in. Since 0.7.4 a body that the server reads is
+decrypted where it is (`open_in_place`). That works on the heap and has no
+proof; a test holds it to what `open` answers. `crates/vcon-server/src/envelope/proofs.rs`
 proves its lengths and offsets.
 
 | Proof | What holds | For |
@@ -2322,7 +2345,7 @@ publish job gives its output to `gh release create --notes-file`. Before
 a tag, see the text a release will have:
 
 ```sh
-python3 -I scripts/release_notes.py 0.7.3 --repo NormB/vcon-server
+python3 -I scripts/release_notes.py 0.7.4 --repo NormB/vcon-server
 ```
 
 `scripts/test_release_notes.py` tests the script, and that the workflow

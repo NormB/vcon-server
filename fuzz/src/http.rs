@@ -138,6 +138,10 @@ impl World {
                 inflated: INFLATED_LIMIT,
                 body_timeout: Duration::from_secs(5),
             },
+            bodies: Arc::new(vcon_server::api::Bodies::new(
+                4 * BODY_LIMIT,
+                2 * BODY_LIMIT,
+            )),
             supported: BTreeSet::from([crate::SUPPORTED.to_owned()]),
             signatures: Default::default(),
             retention_default: Retention::Years(7),
@@ -493,7 +497,7 @@ struct Described {
 
 /// A create with a key that may write is refused as too large exactly
 /// when its body or declared length is over the body limit, or its body
-/// inflates past the inflation limit.
+/// inflates past the inflation limit or holds more values than are taken.
 fn check_limits(request: &Described, status: StatusCode) {
     if request.route != CREATE || !matches!(request.key % 5, 1 | 2) {
         return;
@@ -507,12 +511,13 @@ fn check_limits(request: &Described, status: StatusCode) {
     }
     let limits = vcon::read::Limits::new(INFLATED_LIMIT);
     let supported = BTreeSet::from([crate::SUPPORTED.to_owned()]);
-    let inflated_too_far =
-        vcon::read::inspect(&request.body, request.media.as_deref(), &limits, &supported)
-            == Err(vcon::read::Rejection::TooLarge);
+    let too_large = matches!(
+        vcon::read::inspect(&request.body, request.media.as_deref(), &limits, &supported),
+        Err(vcon::read::Rejection::TooLarge | vcon::read::Rejection::TooManyValues)
+    );
     assert_eq!(
         status == StatusCode::PAYLOAD_TOO_LARGE,
-        inflated_too_far,
+        too_large,
         "413 must mean over a limit, and over a limit must mean 413 ({status})"
     );
 }

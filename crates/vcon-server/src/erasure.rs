@@ -1375,8 +1375,12 @@ struct Parser<'a> {
 }
 
 impl Parser<'_> {
-    /// Scans `src`, which must be one JSON value and nothing else.
+    /// Scans `src`, which must be one JSON value and nothing else. None too
+    /// for one whose values would take more memory than a vCon's may, which
+    /// one stored before 0.7.4 can. A node is larger than a value, so the nodes
+    /// can take up to some 1.6 times what was counted.
     fn parse(src: &str) -> Option<Node> {
+        vcon::read::json_memory(src.as_bytes(), vcon::read::MAX_JSON_MEMORY)?;
         let mut p = Parser {
             bytes: src.as_bytes(),
             pos: 0,

@@ -50,9 +50,9 @@ use super::secrets::Secrets;
 use crate::audit::{self, Action, AuditError, Entry};
 use crate::backend::pack::Place;
 use crate::backend::{
-    Catalog, CatalogTx, Checkpointed, CommitError, ExaminedRow, ExportedRow, HiddenRow, KeptRow,
-    ListedRow, LiveClock, Looked, NewPackFile, NewVersion, PackFileRow, Packed, PageQuery, Part,
-    UnpackedRow, UsageChange, VconRow, VersionRow, WrappedRow,
+    Before, Catalog, CatalogTx, Checkpointed, CommitError, ExaminedRow, ExportedRow, HiddenRow,
+    KeptRow, ListedRow, LiveClock, Looked, NewPackFile, NewVersion, PackFileRow, Packed, PageQuery,
+    Part, UnpackedRow, UsageChange, VconRow, VersionRow, WrappedRow,
 };
 use crate::config::{PostgresSettings, StorageError};
 use crate::consent::Consent;
@@ -71,7 +71,7 @@ use tree::reseal_signing_keys;
 type SealedTarget = (Option<Vec<u8>>, Option<Vec<u8>>);
 
 /// A statement's parameter with its PostgreSQL type.
-type Param<'a> = (&'a (dyn ToSql + Sync), Type);
+pub(super) type Param<'a> = (&'a (dyn ToSql + Sync), Type);
 
 /// The process's connections to the catalog database: the pool, the
 /// runtime its connections run on, and the lock a server holds.
@@ -315,15 +315,37 @@ pub(crate) enum Begin {
 /// server refuses that statement and every one after it until the
 /// rollback. The tenant's id is 32 hex digits, so it is written into the
 /// text as it is.
-pub(crate) fn begin_text(how: Begin, tenant: TenantId) -> String {
+///
+/// `key` is the id of the catalog key the transaction seals and finds rows
+/// with. A read and a write end in the same error when the catalog names
+/// another key: the tenant's key was rotated since this process opened the
+/// catalog. Without the check such a process would write rows that no
+/// later open can read, and would find no row that is there. A write looks
+/// after it has the lock row, which the rotation holds to its commit, and
+/// each statement of a read-committed block reads what is committed when
+/// it starts, so a write that waited for the rotation sees the new id.
+pub(crate) fn begin_text(how: Begin, tenant: TenantId, key: Option<KeyId>) -> String {
     let set = format!("SET LOCAL vcon.tenant = '{tenant}'");
+    let same_key = key.map_or_else(String::new, |key| {
+        format!(
+            " PERFORM 1 FROM vcon.tenant_catalog \
+             WHERE tenant = '\\x{tenant}' AND catalog_key_id = '\\x{key}'; \
+             IF NOT FOUND THEN RAISE EXCEPTION \
+             'the catalog of tenant {tenant} is not under this process''s key'; END IF;"
+        )
+    });
     match how {
         Begin::Write => format!(
             "BEGIN ISOLATION LEVEL READ COMMITTED; {set}; \
              DO $$BEGIN \
              PERFORM 1 FROM vcon.tenant_lock WHERE tenant = '\\x{tenant}' AND NOT removing FOR UPDATE; \
-             IF NOT FOUND THEN RAISE EXCEPTION 'tenant {tenant} has no lock row'; END IF; \
+             IF NOT FOUND THEN RAISE EXCEPTION 'tenant {tenant} has no lock row'; END IF;\
+             {same_key} \
              END$$"
+        ),
+        Begin::Read if key.is_some() => format!(
+            "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; {set}; \
+             DO $$BEGIN{same_key} END$$"
         ),
         Begin::Read => format!("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; {set}"),
         Begin::Create => format!("BEGIN ISOLATION LEVEL READ COMMITTED; {set}"),
@@ -339,14 +361,31 @@ pub(crate) const REGISTRY_LOCK: i64 = 0x7663_6f6e_5247_0001;
 /// transaction, the marker the registry's policies read in place of a
 /// tenant, and for a write the registry's lock, which the transaction's
 /// end gives up.
-pub(crate) fn registry_begin_text(how: Begin) -> String {
+///
+/// With `key`, the id of the catalog key the registry was opened under, a
+/// write ends in an error when the database names another one, as
+/// [`begin_text`] says for a tenant: the master key was rotated since. The
+/// two writes that compare the id themselves, the first open's and the
+/// rotation's, begin as [`Begin::Create`], which does not.
+pub(crate) fn registry_begin_text(how: Begin, key: Option<KeyId>) -> String {
     let set = "SET LOCAL vcon.tenant = 'registry'";
-    match how {
-        Begin::Write | Begin::Create => format!(
+    match (how, key) {
+        (Begin::Write, Some(key)) => format!(
+            "BEGIN ISOLATION LEVEL READ COMMITTED; {set}; \
+             SELECT pg_advisory_xact_lock({REGISTRY_LOCK}); \
+             DO $$BEGIN \
+             PERFORM 1 FROM vcon.registry_key WHERE catalog_key_id = '\\x{key}'; \
+             IF NOT FOUND THEN RAISE EXCEPTION \
+             'the registry is not under this process''s key'; END IF; \
+             END$$"
+        ),
+        (Begin::Write | Begin::Create, _) => format!(
             "BEGIN ISOLATION LEVEL READ COMMITTED; {set}; \
              SELECT pg_advisory_xact_lock({REGISTRY_LOCK})"
         ),
-        Begin::Read => format!("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; {set}"),
+        (Begin::Read, _) => {
+            format!("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; {set}")
+        }
     }
 }
 
@@ -944,12 +983,19 @@ impl PgCatalog {
     /// again. Every server is stopped for it, as for the rotation it is a
     /// step of: an open catalog holds the keys it was opened with.
     ///
+    /// Every data key must be wrapped under the tenant key `wrapped`
+    /// already. That is counted with the lock row held: a server that went
+    /// on after its lock connection was lost may have stored a version
+    /// since the last rewrap, and that version could never be read once the
+    /// old tenant key is gone.
+    ///
     /// # Errors
     ///
     /// [`CatalogError::NoTenant`] when the database has no catalog for
     /// the tenant, [`CatalogError::WrongKey`] when it is under neither
     /// key, and [`CatalogError::Io`] when a row cannot be read under
-    /// `old`, the database cannot be written, or `batch` is not positive.
+    /// `old`, a version is under a tenant key other than `wrapped`, the
+    /// database cannot be written, or `batch` is not positive.
     /// After an error nothing is changed, unless the commit got no
     /// answer: [`PgCatalog::under`] then says which key the catalog is
     /// under.
@@ -958,6 +1004,7 @@ impl PgCatalog {
         tenant: TenantId,
         old: &Key,
         new: &Key,
+        wrapped: KeyId,
         batch: i64,
     ) -> Result<(), CatalogError> {
         if batch < 1 {
@@ -973,7 +1020,16 @@ impl PgCatalog {
         let from = ColumnKeys::derive(old).map_err(|_| CatalogError::Io)?;
         let to = ColumnKeys::derive(new).map_err(|_| CatalogError::Io)?;
         let lease = database.lease().map_err(|_| CatalogError::Io)?;
-        let tx = PgTx::begin(database, lease, tenant, Some(&from), Begin::Write);
+        let mut tx = PgTx::begin(database, lease, tenant, Some(&from), Begin::Write);
+        let apart = tx.count_not_under(wrapped).map_err(|_| CatalogError::Io)?;
+        if apart > 0 {
+            tracing::error!(
+                "tenant {tenant}: {apart} versions were stored under the old key during the \
+                 rotation, so the old key is kept: stop every server of this database, then \
+                 run the rotation again"
+            );
+            return Err(CatalogError::Io);
+        }
         let moved = reseal_audit_keys(&tx, &to)
             .and_then(|()| reseal_uuids(&tx, "vcon", &to, batch))
             .and_then(|()| reseal_uuids(&tx, "tombstone", &to, batch))
@@ -1468,10 +1524,11 @@ impl<'a> PgTx<'a> {
         let Some(how) = self.pending.take() else {
             return self.database.wait(call);
         };
+        let key = self.keys.map(ColumnKeys::catalog_id);
         let begin = if self.tenant == REGISTRY {
-            registry_begin_text(how)
+            registry_begin_text(how, key)
         } else {
-            begin_text(how, self.tenant)
+            begin_text(how, self.tenant, key)
         };
         let text = format!("{begin}; {TX_CLOCK}");
         let client = self.lease.client();
@@ -2363,10 +2420,11 @@ impl CatalogTx for PgTx<'_> {
         )?;
         rows.first()
             .map(|row| {
-                let (form, gzip, _size) = self.row_sealed(row, version, 0)?;
+                let (form, gzip, size) = self.row_sealed(row, version, 0)?;
                 Ok(VersionRow {
                     form,
                     gzip,
+                    size: u64::try_from(size).map_err(|_| StoreError::Damaged)?,
                     wrapped: row.try_get(3).map_err(io)?,
                     place: PgTx::row_place(row, 4)?,
                 })
@@ -3403,14 +3461,14 @@ impl CatalogTx for PgTx<'_> {
     /// The order within one `stored_at` is the uuid's HMAC, since the
     /// uuid itself is not in the database: it is as fixed as the local
     /// catalog's uuid order, and a cursor's uuid is found by its HMAC. The
-    /// nil uuid stands before every other, which its HMAC does not: it is
-    /// given none, and no HMAC is less than NULL.
+    /// end of a time has none, and no HMAC is less than NULL.
     fn page(&mut self, query: &PageQuery) -> Result<Vec<ListedRow>, StoreError> {
-        let before_at = query.before.map(|(at, _)| at);
+        let (newest, oldest) = query.times();
+        let before_at = query.before.map(Before::at);
         let before_mac = query
             .before
-            .filter(|(_, uuid)| !uuid.is_nil())
-            .map(|(_, uuid)| self.uuid_mac(uuid).map(|mac| mac.to_vec()))
+            .and_then(Before::uuid)
+            .map(|uuid| self.uuid_mac(uuid).map(|mac| mac.to_vec()))
             .transpose()?;
         let rows = self.query(
             "SELECT c.uuid_sealed, c.uuid_mac, c.current, c.stored_at, v.stored_at,
@@ -3418,19 +3476,16 @@ impl CatalogTx for PgTx<'_> {
              FROM vcon.vcon c
              LEFT JOIN vcon.version v ON v.tenant = c.tenant AND v.version = c.current
              WHERE c.tenant = $1 AND c.current IS NOT NULL
-               AND ($2::bigint IS NULL OR c.stored_at < $2
-                    OR (c.stored_at = $2 AND c.uuid_mac < $3))
-               AND ($4::bigint IS NULL OR c.stored_at >= $4)
-               AND ($5::bigint IS NULL OR c.stored_at < $5)
-               AND (NOT $7::boolean OR c.consent_sealed IS NOT NULL)
+               AND c.stored_at <= $2 AND c.stored_at >= $3
+               AND ($4::bigint IS NULL OR c.stored_at < $4 OR c.uuid_mac < $5)
              ORDER BY c.stored_at DESC, c.uuid_mac DESC
              LIMIT $6",
             &[
                 (&self.tenant.0.as_slice(), Type::BYTEA),
+                (&newest, Type::INT8),
+                (&oldest, Type::INT8),
                 (&before_at, Type::INT8),
                 (&before_mac, Type::BYTEA),
-                (&query.since, Type::INT8),
-                (&query.until, Type::INT8),
                 (&query.rows, Type::INT8),
                 (&query.consented, Type::BOOL),
             ],
@@ -3446,7 +3501,7 @@ impl CatalogTx for PgTx<'_> {
                     consent: sealed
                         .map(|sealed| {
                             let mac: Vec<u8> = row.try_get(1).map_err(io)?;
-                            self.consent_of(&mac, &sealed)
+                            self.consent_of(&mac, &sealed).map(Box::new)
                         })
                         .transpose()?,
                 })

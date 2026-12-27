@@ -9,13 +9,32 @@ use super::super::catalog::{Begin, REGISTRY_LOCK, begin_text, registry_begin_tex
 use super::super::registry::{identity_bytes, identity_of, membership_key, setting_key};
 use super::super::schema::{COMMANDS_LOCK, SERVERS_LOCK};
 use crate::envelope::REGISTRY;
-use crate::ids::{TenantId, UserId};
+use crate::ids::{KeyId, TenantId, UserId};
 
 // What must work.
 
 #[test]
+fn a_registry_write_compares_the_registry_s_key_after_it_has_the_lock() {
+    let key = Some(KeyId([0xcd; 8]));
+    let text = registry_begin_text(Begin::Write, key);
+    let lock = text.find("pg_advisory_xact_lock").expect("the lock");
+    let compared = text
+        .find(&format!("catalog_key_id = '\\x{}'", "cd".repeat(8)))
+        .expect("the key's id");
+    assert!(
+        lock < compared && text.contains("RAISE EXCEPTION"),
+        "a write that waited for a rotation reads the id the rotation wrote: {text}"
+    );
+    assert_eq!(
+        registry_begin_text(Begin::Create, key),
+        registry_begin_text(Begin::Create, None),
+        "the first open and the rotation compare the id themselves"
+    );
+}
+
+#[test]
 fn a_registry_write_begins_read_committed_with_the_marker_and_the_lock() {
-    let text = registry_begin_text(Begin::Write);
+    let text = registry_begin_text(Begin::Write, None);
     assert!(
         text.starts_with("BEGIN ISOLATION LEVEL READ COMMITTED; "),
         "{text}"
@@ -32,7 +51,7 @@ fn a_registry_write_begins_read_committed_with_the_marker_and_the_lock() {
 
 #[test]
 fn a_registry_read_begins_repeatable_read_read_only_with_the_marker() {
-    let text = registry_begin_text(Begin::Read);
+    let text = registry_begin_text(Begin::Read, None);
     assert_eq!(
         text, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL vcon.tenant = 'registry'",
         "one consistent state, no write, and no lock"
@@ -84,11 +103,11 @@ fn identity_bytes_with_a_length_past_their_end_do_not_read() {
 #[test]
 fn no_registry_begin_names_a_tenant_or_its_lock_row() {
     for how in [Begin::Write, Begin::Read, Begin::Create] {
-        let text = registry_begin_text(how);
+        let text = registry_begin_text(how, None);
         assert!(!text.contains("tenant_lock"), "{how:?}: {text}");
         assert!(!text.contains(&REGISTRY.to_string()), "{how:?}: {text}");
     }
-    let tenant = begin_text(Begin::Write, TenantId([0xab; 16]));
+    let tenant = begin_text(Begin::Write, TenantId([0xab; 16]), None);
     assert!(
         !tenant.contains("registry") && !tenant.contains(&REGISTRY_LOCK.to_string()),
         "a tenant's write takes neither the marker nor the registry's lock: {tenant}"
@@ -149,8 +168,8 @@ fn an_operators_membership_key_is_the_user_alone() {
 #[test]
 fn a_write_that_makes_begins_as_a_write() {
     assert_eq!(
-        registry_begin_text(Begin::Create),
-        registry_begin_text(Begin::Write),
+        registry_begin_text(Begin::Create, None),
+        registry_begin_text(Begin::Write, None),
         "the registry has no row to make before its first write"
     );
 }

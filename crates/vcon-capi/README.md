@@ -11,8 +11,8 @@ complete example, the results, who owns which memory, and what a program that
 forks must share. The interface is
 [`vcon.h`](https://github.com/NormB/vcon-server/blob/main/crates/vcon-capi/assets/vcon.h).
 
-**Status: version 0.1.0, new in release 0.7.0.** The interface may change in
-any 0.y version; a changed one has a new soname.
+**Status: version 0.1.1.** The library is new in release 0.7.0 of vcon-server.
+The interface may change in any 0.y version; a changed one has a new soname.
 
 ```c
 int vcon_check(const vcon_check_opts *opts, const void *body, size_t len,
@@ -46,8 +46,10 @@ scripts/libvcon.sh test build       # needs valgrind and strace
 - `src/border.rs` reads and writes every pointer. `src/check.rs` and
   `src/call.rs` hold no unsafe code; the rules are those of the `vcon` crate.
 - The version in `Cargo.toml` is the library's own. In 0.y, raise y for a
-  change that breaks the ABI and z for any other. `scripts/libvcon.sh abi`
-  compares the ABI with the newest release.
+  change that breaks the ABI and z for any other, also one in the `vcon` crate.
+  `scripts/libvcon.sh abi` compares the ABI with the newest release, and
+  `scripts/libvcon.sh version` fails when the code changed since then and the
+  version did not.
 
 ## License
 

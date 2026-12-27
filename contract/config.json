@@ -275,6 +275,11 @@
       "required": "no",
       "type": "integer"
     },
+    "limits.body_memory": {
+      "default": "`268435456`",
+      "required": "no",
+      "type": "integer"
+    },
     "limits.connections": {
       "default": "`512`",
       "required": "no",

@@ -13,7 +13,8 @@ use crate::Form;
 use crate::form::form_of;
 use crate::identity::encrypted_identity;
 use crate::jose::check_encrypted;
-use crate::json::parse_object;
+use crate::json::{Budget, parse_object};
+use crate::read::Limits;
 use crate::rules::{Allow, Version, accept, check, check_allowing};
 
 /// What a reader allows of the examples of core-04, which have no `vcon`
@@ -95,7 +96,7 @@ fn the_signed_example_reads_as_signed() {
         Ok(Form::Signed),
         "A.6 has a JWS's payload and signatures"
     );
-    let mut budget = 1 << 20;
+    let mut budget = Budget::of(&Limits::new(1 << 20));
     assert_eq!(
         signed_identity(&object, &mut budget, &BTreeSet::new(), unversioned())
             .map(|(uuid, ..)| uuid),
@@ -113,7 +114,7 @@ fn the_signed_example_of_core_05_reads_as_signed() {
         Ok(Form::Signed),
         "B.6 has a JWS's payload and signatures"
     );
-    let mut budget = 1 << 20;
+    let mut budget = Budget::of(&Limits::new(1 << 20));
     assert_eq!(
         signed_identity(&object, &mut budget, &BTreeSet::new(), Allow::default())
             .map(|(uuid, ..)| uuid),

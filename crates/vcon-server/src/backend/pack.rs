@@ -131,7 +131,8 @@ impl Footer {
     }
 
     /// The `sealed` value of `place`, decoded from `page`, the bytes
-    /// `page` named. None: they are not a page of one value.
+    /// `page` named, and in their own buffer. None: they are not a page of
+    /// one value.
     pub(crate) fn sealed(&self, place: Place, page: Vec<u8>) -> Option<Vec<u8>> {
         let range = self.page(place)?;
         let group = usize::try_from(place.group).ok()?;
@@ -159,9 +160,13 @@ impl Footer {
             return None;
         };
         // PLAIN BYTE_ARRAY: a 4-byte little-endian length, then the value.
-        let (length, value) = buf.split_at_checked(4)?;
-        let length = u32::from_le_bytes(length.try_into().ok()?);
-        (usize::try_from(length).ok()? == value.len()).then(|| value.to_vec())
+        let length = u32::from_le_bytes(*buf.first_chunk()?);
+        let value = buf.slice(4..);
+        // The page is not compressed, so `value` is a part of the bytes
+        // read. With no other hold on them it takes their buffer, and the
+        // value is not held twice.
+        drop((pages, buf));
+        (usize::try_from(length).ok()? == value.len()).then(|| Vec::from(value))
     }
 
     /// The offset index entry of `place`'s `sealed` page.

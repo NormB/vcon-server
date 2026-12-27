@@ -6,6 +6,134 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-27
+
+### Security
+
+- **Many large bodies at once could take the server's memory.**
+  - Was: Each body was bounded, and all of them together were not. One key was
+    enough, and over HTTP/2 so was one connection.
+  - Effect: `limits.body_memory` bounds them, with the vCons that are read: by
+    default 256 MiB, or four of the largest requests. Past it: 503
+    `unavailable`.
+  - Limit: One tenant has half of it at most. Each can always have one of the
+    largest requests, but for MCP messages of many values.
+  - Do: If `LimitMEMLOCK` is a number, work it out again. A client that gets
+    this 503 waits for `Retry-After` and sends again.
+  - Docs: [Limits](https://vcon-server.com/docs/configuration/)
+- **A vCon of very many small JSON values could take the server's memory.**
+  - Was: `limits.inflated` bounds the text, and nothing bounded the values made
+    of it. One small gzipped vCon could take gigabytes.
+  - Effect: The memory is worked out before the JSON is parsed. Past 64 MiB the
+    answer is 413 `too-large`. MCP messages are held to it too.
+  - Limit: A stored vCon past it stays. It is not searched, not shown masked,
+    and no party can be erased from it.
+  - Do: Update the server, and programs that read vCons with `vcon`, `libvcon`
+    or `vcon-client`.
+  - Docs: [Fixed limits](https://vcon-server.com/docs/configuration/)
+- **A list under consent could hold back the tenant's other requests.**
+  - Was: It passed over every vCon without a consent record, however many, and
+    held the tenant's catalog meanwhile. New in 0.7.3.
+  - Effect: A page looks at 50,000 vCons at most, and at each once. It can end
+    early, with a `next` to go on with.
+  - Limit: The tenant's other requests can still wait while it does.
+- **A client that took no answer over HTTP/2 kept its connection for ever.**
+  - Was: No limit ran while an answer waited for the client. Enough such
+    connections shut out everyone else, and no key was needed.
+  - Effect: The connection is closed after `limits.timeouts.idle` seconds, and
+    it carries at most 100 requests at a time, not 200.
+- **PostgreSQL: a key rotation beside a running server could lose vCons.**
+  - Was: A server that had lost its lock, as in a failover, went on storing
+    under the old key, which the rotation removed.
+  - Effect: That server answers 500 until it is started again. The rotation
+    keeps the old key while a vCon needs it.
+  - Do: Upgrade every server of the database. Stop them all before a rotation.
+  - Docs: [Catalogs in
+    PostgreSQL](https://vcon-server.com/docs/postgres-catalog/)
+- **PostgreSQL: a tenant could be removed with a new vCon or legal hold in
+  it.**
+  - Was: Another server could store one between the check and the removal.
+  - Effect: Both are one transaction now, and such a removal answers 409.
+  - Do: Upgrade every server of the database.
+- **A start with an older catalog in place could remove newer vCons.**
+  - Was: The start removed the objects that the catalog did not name, and only
+    then found that the catalog was too old.
+  - Effect: It looks first. A tenant it refuses keeps every object and gets no
+    new key. A missing `catalog.sqlite` stops the start, naming both ways on.
+  - Limit: Without `audit.anchor.file`, an older `server.sqlite` cannot be told
+    from the newest one. A start without it now logs a warning.
+  - Do: To go back to an older copy, restore the whole data directory.
+  - Docs: [Operations](https://vcon-server.com/docs/operations/)
+- **One tenant's changes could hold back the limits of the others.**
+  - Was: With several servers, a change on one of them dropped what it had just
+    read of every tenant's limits and consent setting.
+  - Effect: Only the tenant that changed keeps its own values. The others get
+    what was read.
+- **A signature without `kid` could make the server try every trusted key.**
+  - Effect: At most 64 keys are tried for one vCon. A signature that would need
+    more is refused as `bad-signature`.
+  - Do: If you trust more than 64 keys, let the signers name theirs in `kid`.
+- **A list under consent told a time of a vCon it did not show.**
+  - Was: The cursor of a page that ended early held the time in clear.
+  - Effect: That cursor is sealed now, and good until the tenant's key is
+    rotated.
+- **A vCon with a date far from today stopped an export to Parquet.**
+  - Was: With `counts` or `full`, a date before 1677 or after 2262 ended the
+    command. So did such a `--since` or `--until` at any level.
+  - Effect: The date is NULL in the export, and the rest is written.
+- **A vCon with a very long line could make the terminal UI stand still.**
+  - Effect: The time to show it grows with its length, not with the square of
+    it. A long subject is cut as the other parts are.
+- **`libvcon` is version 0.1.1; the number 0.1.0 did not show a repair.**
+  - Was: Releases 0.7.0 to 0.7.3 all carried 0.1.0, in Debian `0.1.0-1`. So the
+    number did not show the security repair of 0.7.3.
+  - Effect: The version now rises in each release that changes the library's
+    code. The soname stays `libvcon.so.0.1`.
+  - Do: If you have 0.1.0, install 0.1.1 and restart the programs that use it.
+  - Docs: [libvcon for C](https://vcon-server.com/docs/libvcon/)
+
+### Changed
+
+- **A refusal for too many signatures, recipients or `crit` names says the
+  numbers.**
+  - Was: It named the rule and left the reader to count.
+  - Effect: `detail` gives how many there are and how many are taken. The errors
+    of `vcon` and `libvcon` carry the number too.
+- **A tenant whose `catalog.sqlite` is lost can still be removed.**
+  - Effect: `tenant remove --force --override-holds` takes it. Any other removal
+    is refused, since nobody can say what the tenant kept.
+- **`audit erasures-missing` reads the exported log once.**
+  - Was: It read the log again for each erasure in it.
+  - Effect: The time grows with the log, and no longer with the log times its
+    erasures.
+
+### Fixed
+
+- **`audit erasures-missing --since --apply` could remove a newer subject.**
+  - Was: A subject or times that were set after the erasure counted as left
+    over, and were taken again. New in 0.7.3.
+  - Effect: They stay. When a client wrote the vCon after the restore, they are
+    taken only with `--trust-index`.
+- **`vcon` signs and encrypts nothing that its own reader refuses.**
+  - Was: It took more than 16 signers or 64 recipients, and the server then
+    refused the vCon.
+  - Effect: It is an error before any key is used: `TooManySigners` or
+    `TooManyRecipients`.
+- **`vcon-client verify` compares a vCon that is past the limits of 0.7.3.**
+  - Was: It answered `not-a-vcon` for more than 16 signatures or 64
+    recipients, though the server holds the vCon.
+- **PostgreSQL: a page that ended at the uuid of zeros left vCons out.**
+  - Was: The next page went on after every vCon of that moment.
+  - Effect: It goes on within that moment.
+- **`restore --salvage` failed on a backup that holds a `SALVAGED.json`.**
+  - Was: The files were recovered, and then removed when the report could not be
+    written.
+  - Effect: The report takes the next free name, which the output gives as
+    `mark`.
+- **`rekey master` makes the new root key's file durable before it is needed.**
+  - Was: The file was, and its name in the directory was not. A power cut could
+    in theory lose the name alone.
+
 ## [0.7.3] - 2026-12-26
 
 ### Security
@@ -3285,7 +3413,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.3...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.4...HEAD
+[0.7.4]: https://github.com/NormB/vcon-server/releases/tag/v0.7.4
 [0.7.3]: https://github.com/NormB/vcon-server/releases/tag/v0.7.3
 [0.7.2]: https://github.com/NormB/vcon-server/releases/tag/v0.7.2
 [0.7.1]: https://github.com/NormB/vcon-server/releases/tag/v0.7.1

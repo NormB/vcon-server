@@ -19,44 +19,84 @@ use super::search::CHUNK;
 use super::{Caller, Store, StoreError, Tx, commit, io};
 use crate::audit::chain::Detail;
 use crate::audit::{Action, Actor, Entry};
-use crate::backend::{ListedRow, PageQuery};
+use crate::backend::{Before, ListedRow, PageQuery};
 use crate::clock::{from_nanos, nanos};
 use crate::consent::{Asked, View};
+use crate::envelope::{Key, cursor_key, hmac_sha256};
 use crate::ids::VersionId;
 use crate::query::{self, BadQuery};
 
-/// Where a page ends: the last listed vCon's first stored time and uuid.
-/// Clients get it as opaque text and send it back unchanged.
+/// Where a page ends. Clients get it as opaque text and send it back
+/// unchanged. A client can read it all the same, so it says nothing of a
+/// vCon the client is not shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Cursor {
-    stored_at: i64,
-    uuid: Uuid,
+pub struct Cursor(End);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// After the last vCon listed: its first stored time and its uuid.
+    Vcon { stored_at: i64, uuid: Uuid },
+    /// After every vCon first stored at a time, which is sealed since none
+    /// of them is shown: [`seal`].
+    Sealed([u8; SEALED]),
+}
+
+/// The bytes of a sealed time: [`SEAL_NONCE`] random ones, [`SEAL_WORD`] that
+/// prove it and the time's own, hidden.
+const SEALED: usize = SEAL_NONCE + 2 * SEAL_WORD;
+const SEAL_NONCE: usize = 4;
+const SEAL_WORD: usize = 8;
+
+/// The first bytes of a sealed cursor. Read as the first of a time they
+/// name 1677, before any vCon.
+const SEALED_MARK: [u8; 4] = [0x80, 0, 0, 0];
+
+/// HMAC-SHA256 of `parts` under `key`, cut to [`SEAL_WORD`] bytes.
+fn word(key: &Key, parts: &[&[u8]]) -> [u8; SEAL_WORD] {
+    std::array::from_fn({
+        let mac = hmac_sha256(key, &parts.concat());
+        move |at| mac[at]
+    })
+}
+
+/// `time` sealed under `key`: a random nonce, a proof made of the nonce and
+/// the time, and the time under a pad made of both. Two seals of one time
+/// differ, so that no one can learn a time by comparing.
+fn seal(key: &Key, time: i64) -> [u8; SEALED] {
+    let time = time.to_be_bytes();
+    let nonce = crate::crypto::random_bytes::<SEAL_NONCE>();
+    let proof = word(key, &[&[1], &nonce, &time]);
+    let pad = word(key, &[&[2], &nonce, &proof]);
+    let mut sealed = [0; SEALED];
+    sealed[..SEAL_NONCE].copy_from_slice(&nonce);
+    sealed[SEAL_NONCE..SEAL_NONCE + SEAL_WORD].copy_from_slice(&proof);
+    for (at, byte) in sealed[SEAL_NONCE + SEAL_WORD..].iter_mut().enumerate() {
+        *byte = time[at] ^ pad[at];
+    }
+    sealed
+}
+
+/// The time [`seal`] sealed under `key`, or None for any other bytes.
+fn open(key: &Key, sealed: &[u8; SEALED]) -> Option<i64> {
+    let (nonce, rest) = sealed.split_at(SEAL_NONCE);
+    let (proof, hidden) = rest.split_at(SEAL_WORD);
+    let pad = word(key, &[&[2], nonce, proof]);
+    let time: [u8; SEAL_WORD] = std::array::from_fn(|at| hidden[at] ^ pad[at]);
+    crate::crypto::same(&word(key, &[&[1], nonce, &time]), proof).then(|| i64::from_be_bytes(time))
 }
 
 impl Cursor {
     /// A cursor to size an answer by: every cursor's text has the same
     /// length, 24 bytes in unpadded base64url.
-    pub(crate) const ANY: Cursor = Cursor {
-        stored_at: i64::MAX,
-        uuid: Uuid::max(),
-    };
+    pub(crate) const ANY: Cursor = Cursor::at(i64::MAX, Uuid::max());
+
+    const fn at(stored_at: i64, uuid: Uuid) -> Cursor {
+        Cursor(End::Vcon { stored_at, uuid })
+    }
 
     /// The cursor of a page that ends at `last`.
     pub fn after(last: &Listed) -> Cursor {
-        Cursor {
-            stored_at: nanos(last.stored_at),
-            uuid: last.uuid,
-        }
-    }
-
-    /// The cursor of a page that ends below every vCon first stored at
-    /// `stored_at`. It names none of them: with the nil uuid each catalog
-    /// goes on with an earlier time ([`PageQuery::before`]).
-    fn below(stored_at: i64) -> Cursor {
-        Cursor {
-            stored_at,
-            uuid: Uuid::nil(),
-        }
+        Cursor::at(nanos(last.stored_at), last.uuid)
     }
 
     /// The cursor `Display` wrote, or None for any other text.
@@ -64,19 +104,30 @@ impl Cursor {
         // The engine refuses padding and spare bits, so one cursor has one
         // text.
         let bytes: [u8; 24] = URL_SAFE_NO_PAD.decode(text).ok()?.try_into().ok()?;
+        if let Some(sealed) = bytes.strip_prefix(&SEALED_MARK) {
+            return Some(Cursor(End::Sealed(sealed.try_into().ok()?)));
+        }
         let (at, uuid) = bytes.split_at(8);
-        Some(Cursor {
-            stored_at: i64::from_be_bytes(at.try_into().ok()?),
-            uuid: Uuid::from_slice(uuid).ok()?,
-        })
+        Some(Cursor::at(
+            i64::from_be_bytes(at.try_into().ok()?),
+            Uuid::from_slice(uuid).ok()?,
+        ))
     }
 }
 
 impl std::fmt::Display for Cursor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut bytes = [0; 24];
-        bytes[..8].copy_from_slice(&self.stored_at.to_be_bytes());
-        bytes[8..].copy_from_slice(self.uuid.as_bytes());
+        match &self.0 {
+            End::Vcon { stored_at, uuid } => {
+                bytes[..8].copy_from_slice(&stored_at.to_be_bytes());
+                bytes[8..].copy_from_slice(uuid.as_bytes());
+            }
+            End::Sealed(sealed) => {
+                bytes[..SEALED_MARK.len()].copy_from_slice(&SEALED_MARK);
+                bytes[SEALED_MARK.len()..].copy_from_slice(sealed);
+            }
+        }
         // Encoded straight into the formatter: a page body takes its cursor
         // with no block of its own, and the only error is the formatter's.
         std::fmt::Display::fmt(
@@ -305,22 +356,24 @@ impl Store {
     /// tenant requires consent the page holds only vCons whose record
     /// allows the masked view for it: what a list tells of a vCon is less
     /// than that view does. They are found before the record's transaction,
-    /// so that a tenant with many records in force for other purposes does
-    /// not hold up its writers; a record revoked in between is, as for a
-    /// read, one revoked just after.
+    /// in steps that each end their own (`Store::page_for`); a record
+    /// revoked in between is, as for a read, one revoked just after.
     pub fn list_for(
         &self,
         who: &Caller,
         query: &ListQuery,
         asked: &Asked,
     ) -> Result<Listing, StoreError> {
-        let consented = asked.required.then(|| {
-            let mut tx = self.catalog.snapshot()?;
-            page_for(&mut tx, query, asked, View::Masked, self.clock.now())
-        });
+        let consented = asked
+            .required
+            .then(|| self.listed_under_consent(query, asked, LOOKED_AT));
         let mut tx = self.catalog.immediate()?;
-        let listing = consented.unwrap_or_else(|| page(&mut tx, query));
-        let status = if listing.is_ok() { 200 } else { 500 };
+        let listing = consented.unwrap_or_else(|| self.page(&mut tx, query));
+        let status = match &listing {
+            Ok(_) => 200,
+            Err(StoreError::BadCursor) => 400,
+            Err(_) => 500,
+        };
         self.record_with(
             &mut tx,
             &Entry {
@@ -342,7 +395,7 @@ impl Store {
 
 #[cfg(test)]
 impl Store {
-    /// A page under consent that ends early after `most` records, for the
+    /// A page under consent that ends early after `most` vCons, for the
     /// checks each catalog has to pass.
     pub(crate) fn page_ending_after(
         &self,
@@ -350,8 +403,7 @@ impl Store {
         asked: &Asked,
         most: usize,
     ) -> Result<Listing, StoreError> {
-        let mut tx = self.catalog.snapshot()?;
-        consented_page(&mut tx, query, asked, View::Masked, self.clock.now(), most)
+        self.listed_under_consent(query, asked, most)
     }
 }
 
@@ -359,15 +411,7 @@ impl Store {
 /// nanoseconds hold.
 pub(crate) fn time_bound(text: &str) -> Result<OffsetDateTime, BadQuery> {
     let at = OffsetDateTime::parse(text, &Rfc3339).map_err(|_| BadQuery)?;
-    // The catalog holds a store time as i64 nanoseconds, about 1677 to
-    // 2262. A bound past either end says the same of every time it holds
-    // as that end does, so it is taken as that end.
-    let nanos = at.unix_timestamp_nanos();
-    let held = nanos.clamp(i128::from(i64::MIN), i128::from(i64::MAX));
-    if held == nanos {
-        return Ok(at.to_offset(time::UtcOffset::UTC));
-    }
-    OffsetDateTime::from_unix_timestamp_nanos(held).map_err(|_| BadQuery)
+    crate::clock::from_nanos(crate::clock::nanos_within(at)).ok_or(BadQuery)
 }
 
 pub(super) fn rfc3339(at: OffsetDateTime) -> String {
@@ -377,17 +421,17 @@ pub(super) fn rfc3339(at: OffsetDateTime) -> String {
 }
 
 impl Store {
-    /// The purposes that the tenant's newest `KNOWN_RECORDS` consent
-    /// records list, sorted, at most `KNOWN_PURPOSES`: what a caller that
-    /// named none is told to choose from. A record revoked or expired
-    /// allows nothing, so its purposes are not among them.
+    /// The purposes that the consent records of the tenant's newest
+    /// `KNOWN_VCONS` vCons list, sorted, at most `KNOWN_PURPOSES`: what a
+    /// caller that named none is told to choose from. A record revoked or
+    /// expired allows nothing, so its purposes are not among them.
     pub fn known_purposes(&self) -> Result<Vec<String>, StoreError> {
         let mut tx = self.catalog.snapshot()?;
         let found = tx.page(&PageQuery {
             before: None,
             since: None,
             until: None,
-            rows: KNOWN_RECORDS,
+            rows: KNOWN_VCONS,
             consented: true,
         })?;
         let now = self.clock.now();
@@ -401,96 +445,169 @@ impl Store {
     }
 }
 
-/// How many consent records [`Store::known_purposes`] reads: a refusal must
-/// stay cheap, and a tenant has few purposes.
-const KNOWN_RECORDS: i64 = 256;
+/// How many vCons [`Store::known_purposes`] looks at, with or without a
+/// record: a refusal must stay cheap, and a tenant has few purposes.
+const KNOWN_VCONS: i64 = 1_000;
 
 /// How many purposes a refusal names at most.
 const KNOWN_PURPOSES: usize = 64;
 
-/// How many consent records one page under consent reads before it ends
-/// early. The vCons it leaves out are not told, so without a bound a page of
-/// a tenant whose records allow little would read every record it has. The
-/// catalog passes over a vCon without a record by itself.
+/// How many vCons one page under consent looks at before it ends early, those
+/// without a record too. The ones it leaves out are not told, so without a
+/// bound a page of a tenant whose records allow little would read every row
+/// it has.
 const LOOKED_AT: usize = if cfg!(test) { 150 } else { 50_000 };
 
-/// The page itself, read in `tx`. One row past the limit says whether a
-/// next page exists.
-pub(super) fn page(tx: &mut Tx, query: &ListQuery) -> Result<Listing, StoreError> {
-    let found = tx.page(&PageQuery {
-        before: query.cursor.map(|c| (c.stored_at, c.uuid)),
-        since: query.since.map(nanos),
-        until: query.until.map(nanos),
-        rows: i64::from(query.limit) + 1,
-        consented: false,
-    })?;
-    let vcons = found.iter().map(listed).collect::<Result<_, _>>()?;
-    cut(vcons, query.limit)
-}
+/// The vCons of a page, each with what was read of it beside, and the cursor of
+/// the next page.
+type PageWith<T> = (Vec<(Listed, T)>, Option<Cursor>);
 
-/// The page of what `asked` is shown of each vCon's `view` at `now`: the
-/// page itself for a tenant that does not require consent, and for one that
-/// does as many of the vCons allowed as the limit takes. After
-/// [`LOOKED_AT`] records it ends with what it has, which may be nothing, and a
-/// cursor to go on with that names no vCon.
-pub(super) fn page_for(
-    tx: &mut Tx,
-    query: &ListQuery,
-    asked: &Asked,
-    view: View,
-    now: OffsetDateTime,
-) -> Result<Listing, StoreError> {
-    if !asked.required {
-        return page(tx, query);
+/// The most rows of one step of a page under consent. A tenant catalog in a
+/// file has one connection, which a step holds.
+const STEP_MOST: u32 = 2_048;
+
+impl Store {
+    /// The place `cursor` names in the list. One that release 0.7.3 gave for
+    /// the end of a time holds the nil uuid, and is read as the place of the
+    /// vCon with that uuid: a catalog in PostgreSQL may then give some vCons
+    /// of that one time again, and none is left out.
+    fn place(&self, cursor: Option<Cursor>) -> Result<Option<Before>, StoreError> {
+        match cursor {
+            None => Ok(None),
+            Some(Cursor(End::Vcon { stored_at, uuid })) => Ok(Some(Before::Vcon(stored_at, uuid))),
+            Some(Cursor(End::Sealed(sealed))) => {
+                let key = cursor_key(&self.tenant_key).map_err(io)?;
+                let time = open(&key, &sealed).ok_or(StoreError::BadCursor)?;
+                Ok(Some(Before::Time(time)))
+            }
+        }
     }
-    consented_page(tx, query, asked, view, now, LOOKED_AT)
-}
 
-/// [`page_for`] under consent, ending early after `most` records.
-fn consented_page(
-    tx: &mut Tx,
-    query: &ListQuery,
-    asked: &Asked,
-    view: View,
-    now: OffsetDateTime,
-    most: usize,
-) -> Result<Listing, StoreError> {
-    let limit = usize::try_from(query.limit).map_err(io)?;
-    // A short page is read in longer steps: a step is a round trip on
-    // PostgreSQL.
-    let rows = query.limit.max(CHUNK) + 1;
-    let mut before = query.cursor.map(|c| (c.stored_at, c.uuid));
-    let mut vcons = Vec::new();
-    let mut looked: usize = 0;
-    loop {
+    /// The page itself, read in `tx`. One row past the limit says whether a
+    /// next page exists.
+    fn page(&self, tx: &mut Tx, query: &ListQuery) -> Result<Listing, StoreError> {
         let found = tx.page(&PageQuery {
-            before,
+            before: self.place(query.cursor)?,
             since: query.since.map(nanos),
             until: query.until.map(nanos),
-            rows: i64::from(rows),
-            consented: true,
+            rows: i64::from(query.limit) + 1,
+            consented: false,
         })?;
-        let end = found.len() < usize::try_from(rows).map_err(io)?;
+        // Sized at once: collecting into a Result would grow it step by step.
+        let mut vcons = Vec::with_capacity(found.len());
         for row in &found {
-            // Between two times, so that the cursor passes over no vCon.
-            if looked >= most
-                && let Some((last, _)) = before
-                && last != row.stored_at
+            vcons.push(listed(row)?);
+        }
+        cut(vcons, query.limit)
+    }
+
+    /// The page of what `asked` is shown of each vCon's `view` at `now`, and
+    /// the cursor of the next one: the page itself for a tenant that does not
+    /// require consent, and for one that does as many of the vCons allowed as
+    /// the limit takes. After [`LOOKED_AT`] vCons it ends with what it has,
+    /// which may be nothing, and a cursor to go on with that says nothing of
+    /// the vCons passed over. With each vCon comes what `with` reads of it,
+    /// in the transaction that found it.
+    ///
+    /// The caller holds no transaction: this one takes its own.
+    pub(super) fn page_for<T>(
+        &self,
+        query: &ListQuery,
+        asked: &Asked,
+        view: View,
+        now: OffsetDateTime,
+        mut with: impl FnMut(&mut Tx, &Listed) -> T,
+    ) -> Result<PageWith<T>, StoreError> {
+        if asked.required {
+            return self.consented_page(query, asked, view, now, LOOKED_AT, with);
+        }
+        let mut tx = self.catalog.snapshot()?;
+        let listing = self.page(&mut tx, query)?;
+        let mut rows = Vec::with_capacity(listing.vcons.len());
+        for listed in listing.vcons {
+            let more = with(&mut tx, &listed);
+            rows.push((listed, more));
+        }
+        Ok((rows, listing.next))
+    }
+
+    /// The page a list under consent gives, ending early after `most` vCons.
+    fn listed_under_consent(
+        &self,
+        query: &ListQuery,
+        asked: &Asked,
+        most: usize,
+    ) -> Result<Listing, StoreError> {
+        let now = self.clock.now();
+        let (rows, next) = self.consented_page(query, asked, View::Masked, now, most, |_, _| ())?;
+        let vcons = rows.into_iter().map(|(listed, ())| listed).collect();
+        Ok(Listing { vcons, next })
+    }
+
+    /// [`Store::page_for`] under consent, ending early after `most` vCons.
+    /// Each step is a transaction of its own, so that none is long. A request
+    /// that waits for the catalog can get it between two, and need not: the
+    /// next step asks for it at once, and no one is served in order.
+    fn consented_page<T>(
+        &self,
+        query: &ListQuery,
+        asked: &Asked,
+        view: View,
+        now: OffsetDateTime,
+        most: usize,
+        mut with: impl FnMut(&mut Tx, &Listed) -> T,
+    ) -> Result<PageWith<T>, StoreError> {
+        let limit = usize::try_from(query.limit).map_err(io)?;
+        // The first step is as long as the page, and each one after it longer:
+        // a step is a round trip on PostgreSQL.
+        let mut rows = query.limit.max(CHUNK) + 1;
+        let mut before = self.place(query.cursor)?;
+        let mut vcons: Vec<(Listed, T)> = Vec::new();
+        let mut looked: usize = 0;
+        loop {
+            #[cfg(test)]
             {
-                let next = Some(Cursor::below(last));
-                return Ok(Listing { vcons, next });
-            }
-            looked += 1;
-            if asked.allows(row.consent.as_ref(), view, now) {
-                vcons.push(listed(row)?);
-                if vcons.len() > limit {
-                    return cut(vcons, query.limit);
+                let hook = self.hooks.page_step.lock().expect("hook").clone();
+                if let Some(hook) = hook {
+                    hook();
                 }
             }
-            before = Some((row.stored_at, row.uuid));
-        }
-        if end {
-            return cut(vcons, query.limit);
+            let mut tx = self.catalog.snapshot()?;
+            let found = tx.page(&PageQuery {
+                before,
+                since: query.since.map(nanos),
+                until: query.until.map(nanos),
+                rows: i64::from(rows),
+                consented: true,
+            })?;
+            let end = found.len() < usize::try_from(rows).map_err(io)?;
+            for row in &found {
+                // Between two times, so that the cursor passes over no vCon.
+                if looked >= most
+                    && let Some(last) = before.map(Before::at)
+                    && last != row.stored_at
+                {
+                    let key = cursor_key(&self.tenant_key).map_err(io)?;
+                    let next = Some(Cursor(End::Sealed(seal(&key, last))));
+                    return Ok((vcons, next));
+                }
+                looked += 1;
+                if asked.allows(row.consent.as_deref(), view, now) {
+                    // One more than the page holds: there is a next one.
+                    if vcons.len() == limit {
+                        let next = vcons.last().map(|(last, _)| Cursor::after(last));
+                        return Ok((vcons, next));
+                    }
+                    let listed = listed(row)?;
+                    let more = with(&mut tx, &listed);
+                    vcons.push((listed, more));
+                }
+                before = Some(Before::Vcon(row.stored_at, row.uuid));
+            }
+            if end {
+                return Ok((vcons, None));
+            }
+            rows = rows.saturating_mul(4).min(rows.max(STEP_MOST));
         }
     }
 }
@@ -526,6 +643,9 @@ fn cut(mut vcons: Vec<Listed>, limit: u32) -> Result<Listing, StoreError> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use serde_json::json;
     use time::macros::datetime;
 
@@ -635,7 +755,10 @@ mod tests {
                 .expect("a page");
             next = page.next.map(Some);
             if let Some(cursor) = page.next {
-                assert_eq!(cursor.uuid, Uuid::nil(), "the cursor names no vCon");
+                assert!(
+                    matches!(cursor, Cursor(End::Sealed(_))),
+                    "the cursor says nothing of a vCon: {cursor:?}"
+                );
             }
             pages.push(page);
             assert!(pages.len() < 20, "the cursors end");
@@ -649,12 +772,184 @@ mod tests {
         assert!(pages[0].vcons.is_empty(), "a page may hold nothing");
     }
 
+    /// vCons without a record are looked at too, and count: a page of a
+    /// tenant that has hardly any record would else pass over all its rows.
+    #[test]
+    fn a_page_under_consent_counts_the_vcons_without_a_record() {
+        let f = fixture();
+        for n in 1..=9 {
+            store(&f, n, at(u8::try_from(n).expect("a minute")));
+        }
+        allow(&f, 1, "support");
+        let asked = Asked {
+            purpose: Some("support".to_owned()),
+            required: true,
+        };
+        let page = |cursor| {
+            let query = ListQuery { cursor, ..query(5) };
+            f.store
+                .page_ending_after(&query, &asked, 5)
+                .expect("a page")
+        };
+        let first = page(None);
+        assert!(first.vcons.is_empty(), "9 to 5 have no record");
+        assert!(first.next.is_some(), "it ended after five");
+        let second = page(first.next);
+        assert_eq!(second.next, None, "the end");
+        assert_eq!(uuids(&[second]), [uuid(1)], "with the one allowed");
+    }
+
+    /// A page is found in few steps, and each starts where the last one ended:
+    /// the catalog goes to that place by its index, and from there passes over
+    /// no row twice. Without a bound on the time it would begin each step at
+    /// the newest vCon.
+    #[test]
+    fn a_page_under_consent_visits_rows_linear_in_the_records() {
+        let f = fixture();
+        for n in 1..=400 {
+            store(&f, n, at(0) + time::Duration::seconds(i64::from(n)));
+        }
+        let asked = Asked {
+            purpose: Some("support".to_owned()),
+            required: true,
+        };
+        let steps = |most: usize| {
+            let work = Arc::new(AtomicUsize::new(0));
+            let counted = Arc::clone(&work);
+            *f.store.hooks.page_step.lock().expect("hook") = Some(Arc::new(move || {
+                counted.fetch_add(1, Ordering::Relaxed);
+            }));
+            let page = f
+                .store
+                .page_ending_after(&query(1), &asked, most)
+                .expect("a page");
+            assert!(page.vcons.is_empty(), "no vCon has a record");
+            work.load(Ordering::Relaxed)
+        };
+        // 65, 260 and 1,040 rows.
+        assert_eq!(steps(60), 1, "one step");
+        assert_eq!(steps(300), 2, "the second is longer");
+        assert_eq!(steps(390), 3, "and so is the third");
+        *f.store.hooks.page_step.lock().expect("hook") = None;
+
+        f.store.list(&f.caller, &query(1)).expect("a page");
+        let conn = f.store.conn();
+        let pages: Vec<String> = crate::catalog::testing::prepared(&conn)
+            .into_values()
+            .filter(|sql| sql.contains("ORDER BY vcon.stored_at DESC"))
+            .collect();
+        assert_eq!(pages.len(), 2, "with the record and without: {pages:?}");
+        for sql in pages {
+            let mut statement = conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .expect("a statement");
+            let mut rows = statement.raw_query();
+            let mut plan = Vec::new();
+            while let Some(row) = rows.next().expect("a row") {
+                plan.push(row.get::<_, String>(3).expect("its text"));
+            }
+            assert!(
+                plan[0].contains("vcon_listed (stored_at>? AND stored_at<?)"),
+                "both ends by the index: {plan:?}"
+            );
+            assert!(
+                !plan.iter().any(|step| step.contains("TEMP")),
+                "nothing is sorted: {plan:?}"
+            );
+        }
+    }
+
+    /// A tenant's catalog in a file has one connection, and a list that looks
+    /// through many vCons gives it back after each step. The write here is made
+    /// between two, on the same thread, which would wait for itself if the list
+    /// held the connection. It does not show that a thread that waits gets it.
+    #[test]
+    fn the_catalog_is_free_between_the_steps_of_a_list_under_consent() {
+        let f = Arc::new(fixture());
+        for n in 1..=140 {
+            store(&f, n, at(0) + time::Duration::seconds(i64::from(n)));
+        }
+        allow(&f, 1, "support");
+        let asked = Asked {
+            purpose: Some("support".to_owned()),
+            required: true,
+        };
+        let writes = Arc::new(AtomicUsize::new(0));
+        let (inner, made) = (Arc::downgrade(&f), Arc::clone(&writes));
+        *f.store.hooks.page_step.lock().expect("hook") = Some(Arc::new(move || {
+            let f = inner.upgrade().expect("the store is open");
+            let n = made.fetch_add(1, Ordering::Relaxed);
+            store(&f, 1_000 + u32::try_from(n).expect("small"), at(30));
+        }));
+        let page = f
+            .store
+            .list_for(&f.caller, &query(5), &asked)
+            .expect("a page");
+        *f.store.hooks.page_step.lock().expect("hook") = None;
+        assert_eq!(writes.load(Ordering::Relaxed), 2, "before each step");
+        assert_eq!(uuids(&[page]), [uuid(1)], "the list is as it would be");
+    }
+
+    #[test]
+    fn a_sealed_cursor_tells_no_time_and_opens_under_its_own_key_alone() {
+        let key = |byte| Key::from_bytes([byte; 32]);
+        let time = nanos(at(7));
+        let one = seal(&key(1), time);
+        assert_eq!(open(&key(1), &one), Some(time), "the time it seals");
+        assert_eq!(open(&key(2), &one), None, "another tenant's key");
+        assert_ne!(seal(&key(1), time), one, "one time gives many cursors");
+        assert!(
+            !one.windows(4).any(|part| part == &time.to_be_bytes()[..4]),
+            "nor is the time in it"
+        );
+        for at in 0..SEALED {
+            let mut changed = one;
+            changed[at] ^= 1;
+            assert_eq!(open(&key(1), &changed), None, "byte {at} changed");
+        }
+        let cursor = Cursor(End::Sealed(one));
+        let text = cursor.to_string();
+        assert_eq!(text.len(), 32, "as long as every cursor");
+        assert_eq!(Cursor::parse(&text), Some(cursor), "it reads back");
+    }
+
+    #[test]
+    fn a_sealed_cursor_that_does_not_open_is_refused_and_recorded_as_a_bad_query() {
+        let f = fixture();
+        store(&f, 1, at(1));
+        let cursor = Some(Cursor(End::Sealed([7; SEALED])));
+        assert_eq!(
+            f.store.list(&f.caller, &ListQuery { cursor, ..query(5) }),
+            Err(StoreError::BadCursor),
+            "never read as an end or a start"
+        );
+        assert_eq!(records(&f, "list")[0]["status"], 400, "as the answer says");
+    }
+
+    /// Release 0.7.3 gave this cursor for the end of a time.
+    #[test]
+    fn a_cursor_of_an_early_end_of_release_0_7_3_goes_on_below_its_time() {
+        let f = fixture();
+        for (n, minute) in [(1, 1), (2, 2), (3, 2), (4, 3)] {
+            store(&f, n, at(minute));
+        }
+        let text = Cursor::at(nanos(at(2)), Uuid::nil()).to_string();
+        let page = f.store.list(
+            &f.caller,
+            &ListQuery {
+                cursor: Cursor::parse(&text),
+                ..query(5)
+            },
+        );
+        assert_eq!(uuids(&[page.expect("a page")]), [uuid(1)], "the rest");
+    }
+
     #[test]
     fn a_cursor_reads_back_from_its_text_and_from_nothing_else() {
-        let cursor = Cursor {
-            stored_at: 1_792_929_600_123_456_789,
-            uuid: Uuid::parse_str(&uuid(7)).expect("uuid"),
-        };
+        let cursor = Cursor::at(
+            1_792_929_600_123_456_789,
+            Uuid::parse_str(&uuid(7)).expect("uuid"),
+        );
         let text = cursor.to_string();
         assert_eq!(text.len(), 32, "24 bytes in base64url without padding");
         assert!(
@@ -662,10 +957,7 @@ mod tests {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         );
         assert_eq!(Cursor::parse(&text), Some(cursor));
-        let negative = Cursor {
-            stored_at: -1,
-            uuid: Uuid::nil(),
-        };
+        let negative = Cursor::at(-1, Uuid::nil());
         assert_eq!(Cursor::parse(&negative.to_string()), Some(negative));
         let mut other_last = text.clone().into_bytes();
         // The last character carries no spare bits at 24 bytes, so any
@@ -689,10 +981,7 @@ mod tests {
 
     #[test]
     fn a_query_takes_a_limit_of_1_to_1000_a_cursor_and_rfc_3339_times() {
-        let cursor = Cursor {
-            stored_at: 5,
-            uuid: Uuid::nil(),
-        };
+        let cursor = Cursor::at(5, Uuid::nil());
         assert_eq!(ListQuery::new(None, None, None, None), Ok(query(100)));
         assert_eq!(ListQuery::new(Some(1), None, None, None), Ok(query(1)));
         assert_eq!(
@@ -981,10 +1270,7 @@ mod tests {
 
     #[test]
     fn a_page_as_json() {
-        let cursor = Cursor {
-            stored_at: 1,
-            uuid: Uuid::nil(),
-        };
+        let cursor = Cursor::at(1, Uuid::nil());
         let version = VersionId([0xab; 16]);
         let page = Listing {
             vcons: vec![Listed {
@@ -1030,10 +1316,7 @@ mod tests {
     /// of 100 and of 1,000, with and without a next cursor, times in whole
     /// seconds, in fractions and at the ends of what a catalog holds.
     fn shapes() -> Vec<Listing> {
-        let cursor = Cursor {
-            stored_at: 1_766_000_000_123_456_789,
-            uuid: found_uuid(7),
-        };
+        let cursor = Cursor::at(1_766_000_000_123_456_789, found_uuid(7));
         let times = [
             datetime!(2026-10-25 12:00 UTC),
             datetime!(2026-10-25 12:30:00.25 UTC),
@@ -1123,10 +1406,7 @@ mod tests {
             vcons: (0..count)
                 .map(|n| listed(n, LONGEST_TIME, LONGEST_TIME))
                 .collect(),
-            next: Some(Cursor {
-                stored_at: i64::MAX,
-                uuid: found_uuid(100),
-            }),
+            next: Some(Cursor::at(i64::MAX, found_uuid(100))),
         };
         let (none, one, two) = (
             longest(0).to_body(),
@@ -1153,10 +1433,7 @@ mod tests {
             vcons: (0..100)
                 .map(|n| listed(n, LONGEST_TIME, LONGEST_TIME))
                 .collect(),
-            next: Some(Cursor {
-                stored_at: i64::MAX,
-                uuid: found_uuid(100),
-            }),
+            next: Some(Cursor::at(i64::MAX, found_uuid(100))),
         };
         let before = crate::store::group_tests::allocated();
         let body = page.to_body();

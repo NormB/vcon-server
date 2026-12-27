@@ -16,7 +16,7 @@ use proptest::prelude::{any, prop_assert_eq, proptest};
 use serde_json::{Value, json};
 use uuid::Uuid;
 use vcon::Form;
-use vcon::read::{Limits, MAX_SIGNED_LAYERS, inspect};
+use vcon::read::{Limits, MAX_RECIPIENTS, MAX_SIGNATURES, MAX_SIGNED_LAYERS, inspect};
 use vcon::write::{
     Chain, Compression, ContentEncrypter, CryptoError, Date, KeyEncrypter, Party, Sealed, Signer,
     Vcon, WriteError, Zeroizing, encrypt, sign, sign_again,
@@ -957,6 +957,48 @@ fn encrypting_needs_a_recipient_and_working_encrypters() {
     );
 }
 
+/// What the reader refuses is not written: whoever kept only that would have
+/// lost the vCon. As many as it takes are written and read.
+#[test]
+fn the_writer_refuses_more_signers_or_recipients_than_the_reader_takes() {
+    let signer = TestSigner::named("RS256");
+    let signed_by = |count: usize| {
+        let signers = vec![&signer as &dyn Signer; count];
+        sign(&base(), date(SIGNED_AT), Compression::None, &signers)
+    };
+    let most = signed_by(MAX_SIGNATURES).expect("as many as a reader takes");
+    let found = inspect(&most, None, &LIMITS, &BTreeSet::new()).map(|found| found.form);
+    assert_eq!(found, Ok(Form::Signed), "and it is read");
+    let before = signer.inputs().len();
+    assert_eq!(
+        signed_by(MAX_SIGNATURES + 1),
+        Err(WriteError::TooManySigners(MAX_SIGNATURES + 1)),
+        "one signer more"
+    );
+    assert_eq!(signer.inputs().len(), before, "no key was used");
+
+    let recipient = TestKey::new(1);
+    let encrypted_to = |count: usize| {
+        let recipients = vec![&recipient as &dyn KeyEncrypter; count];
+        let content = TestContent::new();
+        encrypt(
+            &signed_base(),
+            Compression::None,
+            &content,
+            &recipients,
+            LIMITS,
+        )
+    };
+    let most = encrypted_to(MAX_RECIPIENTS).expect("as many as a reader takes");
+    let found = inspect(&most, None, &LIMITS, &BTreeSet::new()).map(|found| found.form);
+    assert_eq!(found, Ok(Form::Encrypted), "and it is read");
+    assert_eq!(
+        encrypted_to(MAX_RECIPIENTS + 1),
+        Err(WriteError::TooManyRecipients(MAX_RECIPIENTS + 1)),
+        "one recipient more"
+    );
+}
+
 // --- WRT-16: the same inputs, the same bytes ---
 
 #[test]
@@ -990,7 +1032,15 @@ fn the_new_refusals_say_what_is_wrong() {
             "signing again would pass 64 signed layers",
         ),
         (WriteError::NoSigner, "no signer was given"),
+        (
+            WriteError::TooManySigners(17),
+            "17 signers were given, and a reader takes at most 16",
+        ),
         (WriteError::NoRecipient, "no recipient was given"),
+        (
+            WriteError::TooManyRecipients(65),
+            "65 recipients were given, and a reader takes at most 64",
+        ),
         (
             WriteError::BadChain,
             "a signer's chain is an empty x5c or an x5u that is not https",

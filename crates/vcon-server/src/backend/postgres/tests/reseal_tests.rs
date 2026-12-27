@@ -53,6 +53,10 @@ mod on_a_server {
     /// that do not set it.
     const BATCH: i64 = 1_000;
 
+    /// The tenant key [`new_version`] says the data keys are wrapped
+    /// under.
+    const TENANT_KEY: KeyId = KeyId([5; 8]);
+
     /// The tables that hold a tenant's rows and that a re-seal reads.
     const TABLES: [&str; 7] = [
         "vcon",
@@ -162,7 +166,7 @@ mod on_a_server {
             gzip: true,
             size,
             stored_at: size,
-            key: KeyId([5; 8]),
+            key: TENANT_KEY,
             wrapped: b"wrapped-key-bytes",
         }
     }
@@ -282,7 +286,7 @@ mod on_a_server {
         old: &Key,
         new: &Key,
     ) -> Result<(), CatalogError> {
-        PgCatalog::reseal(database, tenant, old, new, BATCH)
+        PgCatalog::reseal(database, tenant, old, new, TENANT_KEY, BATCH)
     }
 
     fn opened(database: &Arc<Database>, tenant: TenantId, key: &Key) -> PgCatalog {
@@ -642,7 +646,12 @@ mod on_a_server {
         while store.rewrap(&next.key(), 10).expect("rewraps") > 0 {}
         drop(store);
         space
-            .reseal(keys.tenant, &keys.catalog(), &next.catalog())
+            .reseal(
+                keys.tenant,
+                &keys.catalog(),
+                &next.catalog(),
+                next.key().id(),
+            )
             .expect("re-seals");
         assert_eq!(
             space
@@ -658,6 +667,44 @@ mod on_a_server {
     }
 
     // What must be refused.
+
+    #[test]
+    fn a_rekey_refuses_to_promote_while_a_version_is_under_the_old_key() {
+        let (_db, _database, _s3, space) = space();
+        let keys = made(&space);
+        // The rotation's own handle, and that of a server which goes on
+        // after its lock connection was lost.
+        let (rotation, server) = (open(&space, &keys), open(&space, &keys));
+        let first = store_vcon(&rotation, 1);
+        let next = Keys::of(keys.tenant);
+        while rotation.rewrap(&next.key(), 10).expect("rewraps") > 0 {}
+        // After the last batch, which found nothing more to wrap again.
+        let late = store_vcon(&server, 2);
+        let reseal = || {
+            space.reseal(
+                keys.tenant,
+                &keys.catalog(),
+                &next.catalog(),
+                next.key().id(),
+            )
+        };
+        assert!(
+            matches!(reseal(), Err(TenantError::Io)),
+            "the late version opens under the old key alone"
+        );
+        assert_eq!(
+            space
+                .catalog_under(keys.tenant, &keys.catalog(), &next.catalog())
+                .expect("reads the key's id"),
+            Under::Old,
+            "nothing was moved, so the old key stays in use"
+        );
+        while rotation.rewrap(&next.key(), 10).expect("rewraps") > 0 {}
+        reseal().expect("the rotation run again wraps it too");
+        let store = open(&space, &next);
+        assert!(reads(&store, first), "the vCon stored before the rotation");
+        assert!(reads(&store, late), "and the one stored during it");
+    }
 
     #[test]
     fn the_old_key_does_not_open_a_resealed_catalog() {
@@ -680,7 +727,12 @@ mod on_a_server {
         let keys = made(&space);
         let next = Keys::of(keys.tenant);
         space
-            .reseal(keys.tenant, &keys.catalog(), &next.catalog())
+            .reseal(
+                keys.tenant,
+                &keys.catalog(),
+                &next.catalog(),
+                next.key().id(),
+            )
             .expect("re-seals");
         assert!(
             matches!(
@@ -762,7 +814,7 @@ mod on_a_server {
         let before = state(&db, tenant);
         for batch in [0, -1, i64::MIN] {
             assert_eq!(
-                PgCatalog::reseal(&database, tenant, &old, &key(), batch),
+                PgCatalog::reseal(&database, tenant, &old, &key(), TENANT_KEY, batch),
                 Err(CatalogError::Io),
                 "a batch of {batch}"
             );
@@ -792,7 +844,7 @@ mod on_a_server {
         let before = state(&db, tenant);
         let new = key();
         assert_eq!(
-            PgCatalog::reseal(&database, tenant, &old, &new, 1),
+            PgCatalog::reseal(&database, tenant, &old, &new, TENANT_KEY, 1),
             Err(CatalogError::Io),
             "a row that cannot be read"
         );
@@ -827,7 +879,7 @@ mod on_a_server {
             );
             let before = state(&db, tenant);
             assert_eq!(
-                PgCatalog::reseal(&database, tenant, &old, &key(), 1),
+                PgCatalog::reseal(&database, tenant, &old, &key(), TENANT_KEY, 1),
                 Err(CatalogError::Io),
                 "{column} cannot be read"
             );
@@ -1005,7 +1057,7 @@ mod on_a_server {
         let (_db, _database, _s3, space) = space();
         assert!(
             matches!(
-                space.reseal(TenantId::generate(), &key(), &key()),
+                space.reseal(TenantId::generate(), &key(), &key(), TENANT_KEY),
                 Err(TenantError::Io)
             ),
             "no catalog to move"
@@ -1060,7 +1112,7 @@ mod on_a_server {
             let before = (examined(&catalog), sizes(&catalog));
             drop(catalog);
             let new = key();
-            PgCatalog::reseal(&database, tenant, &old, &new, batch).expect("re-seals");
+            PgCatalog::reseal(&database, tenant, &old, &new, TENANT_KEY, batch).expect("re-seals");
             let catalog = opened(&database, tenant, &new);
             assert_eq!(
                 (examined(&catalog), sizes(&catalog)),
@@ -1336,7 +1388,12 @@ mod on_a_server {
             while store.rewrap(&next.key(), 1).expect("rewraps") > 0 {}
             drop(store);
             space
-                .reseal(keys.tenant, &keys.catalog(), &next.catalog())
+                .reseal(
+                    keys.tenant,
+                    &keys.catalog(),
+                    &next.catalog(),
+                    next.key().id(),
+                )
                 .expect("re-seals");
             keys = next;
         }

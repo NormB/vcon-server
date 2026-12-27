@@ -5,6 +5,7 @@
 //! log taken before the restore, and, with `--apply`, the erasures it
 //! lists run again (website/content/docs/backup-and-restore.md).
 
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -86,6 +87,8 @@ pub(crate) fn erasures_missing(
         None => After::Record(newest_shared(&restored, &exported)?),
     };
     check_chain(&request.log, Log::Tenant(id), &exported, &restored, &after)?;
+    let beside = Beside::of(&exported);
+    let made = Made::of(&exported, &restored);
     let mut counts = Counts::default();
     for record in &exported {
         if !is_after(record, &after)? || !record.status.is_some_and(|s| (200..300).contains(&s)) {
@@ -94,7 +97,8 @@ pub(crate) fn erasures_missing(
         match record.action.as_str() {
             "erase_party" => {
                 counts.erasures += 1;
-                let (missing, applied) = erasure(config, &store, &exported, record, request, out)?;
+                let (missing, applied) =
+                    erasure(config, &store, &beside, &made, record, request, out)?;
                 counts.erasures_missing += usize::from(missing && !applied);
                 counts.erasures_applied += usize::from(applied);
             }
@@ -326,6 +330,105 @@ fn key_of(fingerprint: &str) -> &str {
     fingerprint.split_once(':').map_or("", |(key, _)| key)
 }
 
+/// What the erasures of a log asked for beside a party: for each target and
+/// version, the newest record that the subject was erased and the newest
+/// that the times were made coarse. An erasure's commit writes them after
+/// its own record, so they are its own when they are newer than it.
+/// Collected in one pass: a log is long, and may hold many erasures.
+#[derive(Debug, Default)]
+struct Beside<'a>(HashMap<(Option<&'a str>, Option<&'a str>), [i64; 2]>);
+
+impl<'a> Beside<'a> {
+    fn of(log: &'a [Line]) -> Self {
+        let mut newest = HashMap::<_, [i64; 2]>::new();
+        for record in log {
+            let which = if record.action == Action::EraseSubject.as_str() {
+                0
+            } else if record.action == Action::CoarsenTimes.as_str() {
+                1
+            } else {
+                continue;
+            };
+            let key = (record.target.as_deref(), record.version.as_deref());
+            let seq = &mut newest.entry(key).or_insert([i64::MIN; 2])[which];
+            *seq = record.seq.max(*seq);
+        }
+        Self(newest)
+    }
+
+    /// Whether the erasure of `record` erased the subject, and whether it
+    /// made the times coarse.
+    fn asked(&self, record: &Line) -> [bool; 2] {
+        let key = (record.target.as_deref(), record.version.as_deref());
+        self.0
+            .get(&key)
+            .map_or([false; 2], |newest| newest.map(|seq| seq > record.seq))
+    }
+}
+
+/// Which versions the logs say were made, and when: what tells a subject that
+/// an erasure missed from one that was set after it.
+#[derive(Debug, Default)]
+struct Made<'a> {
+    /// The record that made each version of the export.
+    exported: HashMap<&'a str, i64>,
+    /// The versions that only the restored log has, made by a request after
+    /// the restore.
+    since: HashSet<&'a str>,
+}
+
+/// When a version of the restored data was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum When {
+    /// Before the erasure, or by this command.
+    Before,
+    /// After it: the version was made of what the erasure left, or a caller
+    /// wrote it as it is.
+    After,
+    /// By a caller after the restore, from what no log can tell.
+    Since,
+}
+
+impl<'a> Made<'a> {
+    fn of(exported: &'a [Line], restored: &'a [Line]) -> Self {
+        let makes = |record: &Line, actions: &[Action]| {
+            record.status.is_some_and(|s| (200..300).contains(&s))
+                && actions
+                    .iter()
+                    .any(|action| record.action == action.as_str())
+        };
+        let mut made = Self::default();
+        for record in exported {
+            if makes(
+                record,
+                &[Action::Create, Action::Replace, Action::EraseParty],
+            ) && let Some(version) = record.version.as_deref()
+            {
+                made.exported.entry(version).or_insert(record.seq);
+            }
+        }
+        for record in restored {
+            if makes(record, &[Action::Create, Action::Replace])
+                && let Some(version) = record.version.as_deref()
+                && !made.exported.contains_key(version)
+            {
+                made.since.insert(version);
+            }
+        }
+        made
+    }
+
+    /// When `version` was made, by the record of an erasure at `erased`.
+    fn when(&self, version: &str, erased: i64) -> When {
+        match self.exported.get(version) {
+            Some(&seq) if seq >= erased => When::After,
+            Some(_) => When::Before,
+            None if self.since.contains(version) => When::Since,
+            None => When::Before,
+        }
+    }
+}
+
 /// Reports one `erase_party` record, and runs it again when asked and
 /// allowed. Answers whether the restored data misses the erasure, and
 /// whether it was run again.
@@ -336,7 +439,8 @@ fn key_of(fingerprint: &str) -> &str {
 fn erasure(
     config: &Config,
     store: &Store,
-    exported: &[Line],
+    beside: &Beside<'_>,
+    made: &Made<'_>,
     record: &Line,
     request: &Request,
     out: &mut dyn Write,
@@ -360,21 +464,12 @@ fn erasure(
         return Ok((false, false));
     };
     let limit = config.inflated_limit;
-    // What else the request asked for: the records its commit wrote beside
-    // this one, with its target and version.
-    let asked = |action: Action| {
-        exported.iter().any(|r| {
-            r.seq > record.seq
-                && r.action == action.as_str()
-                && r.target == record.target
-                && r.version == record.version
-        })
-    };
+    let [subject, coarse_times] = beside.asked(record);
     let again = erasure::Request {
         party: index,
         shared: request.erase_shared,
-        subject: asked(Action::EraseSubject),
-        coarse_times: asked(Action::CoarsenTimes),
+        subject,
+        coarse_times,
     };
     let look = store.look(uuid).map_err(store_failed)?;
     let party = match look {
@@ -399,9 +494,16 @@ fn erasure(
         (_, Some(_)) => None,
     };
     // The party can be gone in the restored data and the subject or the
-    // exact times still there: an earlier erasure took only the party.
+    // exact times still there: an earlier erasure took only the party. In a
+    // version made after this erasure they are new ones, which it never saw.
+    let when = match look {
+        Look::Live(version) => made.when(&version.to_string(), record.seq),
+        Look::Absent | Look::Deleted => When::Before,
+    };
     let left = match (look, &party) {
-        (Look::Live(version), Some(PartyAt::Erased)) if again.subject || again.coarse_times => {
+        (Look::Live(version), Some(PartyAt::Erased))
+            if (again.subject || again.coarse_times) && when != When::After =>
+        {
             store
                 .erasure_left(uuid, version, again, limit)
                 .map_err(store_failed)?
@@ -443,6 +545,12 @@ fn erasure(
         let outcome = match (look, compared) {
             (Look::Live(version), _) => {
                 let expect = match compared {
+                    _ if left && when == When::Since && !request.trust_index => Err(
+                        "the vCon was written again after the restore, so its subject and times \
+                         may be new ones; read it and, if they are those the erasure took, run \
+                         again with --trust-index"
+                            .to_owned(),
+                    ),
                     // No party is left to mistake for another.
                     _ if left => Ok(None),
                     Some("differs") => Err(format!(

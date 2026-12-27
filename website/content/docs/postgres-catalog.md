@@ -524,7 +524,7 @@ make version 14, release 0.4.18 makes version 15, release 0.4.19 makes
 version 16, and releases 0.4.20 to 0.4.22 make version 18.
 Releases 0.4.23 to 0.4.25 make version 21.
 Releases 0.4.26 to 0.6.6 make version 22.
-Release 0.7.3 makes version 23, as releases 0.7.0 to 0.7.2 do, so a
+Release 0.7.4 makes version 23, as releases 0.7.0 to 0.7.3 do, so a
 database that a release before 0.7.0 migrated needs the command once
 more, with the new binary and before any server starts:
 
@@ -678,7 +678,9 @@ and only then deletes the tenant's objects and rows. A write, and the
 last step of a read, on any server refuse a tenant whose row is marked,
 as a removed tenant's, so a read that races the removal is never
 answered as damaged. A removal cut off leaves the row marked, and the
-next start removes the tenant again.
+next start removes the tenant again. Since 0.7.4 the mark is set in the
+transaction that removes the tenant's row from the registry, together with
+the last look for a version or a legal hold that refuses the removal.
 
 Version 15 makes the table `pending_tenant`, where the registry records
 its tenant creates under way. A create adds a row, the tenant's id and
@@ -1085,6 +1087,13 @@ sweep before each sweep, keeps any create, write or pack file another
 server has under way for an hour, and removes the leftovers of one that
 was cut off.
 
+A tenant can be removed over HTTP while other servers serve it. Since
+0.7.4 the server that removes it looks for vCons and legal holds in the
+transaction that closes the tenant to every server. A vCon stored, or a
+hold placed, through another server before that is seen, and the removal
+answers `409`; a later one is refused. Before 0.7.4 it could be removed
+with the tenant.
+
 If it does not work:
 
 - **A server is refused at start** with a message naming a server of
@@ -1123,6 +1132,22 @@ may hold the database and exits 1. A server that stops gives its lock up
 before it ends, so the next start finds the database free. PostgreSQL
 frees the lock of a process that was killed when it closes that process's
 connection.
+
+A server that is running can lose its lock too: a restart or a failover of
+the database, or a dropped connection, ends the session that holds it. The
+server connects again and goes on serving, without the lock. A command
+that runs alone is then not refused, so **after a failover, stop every
+server yourself before such a command**. Since 0.7.4 a rotation made beside
+such a server loses nothing:
+
+- the server compares the key it opened a tenant with against the one the
+  database names, in each transaction, and answers `500` once they differ,
+  until it is started again;
+- `rekey tenant` keeps the old key, and fails, when a vCon was stored under
+  it during the rotation. Stop every server and run the command again.
+
+Before 0.7.4 such a server could store a vCon under the key that the
+rotation then removed, and that vCon could not be read again.
 
 A connection pooler in transaction mode (PgBouncer's `pool_mode =
 transaction`) gives each transaction another server connection, and a
@@ -1163,6 +1188,10 @@ server, `rekey tenant` for each tenant, `rekey master --new-master`, point
 `master_key` at the new file and check, start the server, and destroy the
 old key only once each step before has succeeded, with that page's guarded
 last step.
+
+Look on every host for a server that still runs before you begin: one that
+[lost its lock](#commands-beside-a-server-and-alone) does not stop the
+command.
 
 `rekey master` makes every row of the registry again under the new key in
 one transaction, with the database's locks held: it either moved the whole

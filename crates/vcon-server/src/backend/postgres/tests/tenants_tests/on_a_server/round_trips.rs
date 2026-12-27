@@ -187,8 +187,10 @@ const SESSION_TRIPS: (usize, usize, usize, usize) = (11, 3, 4, 7);
 /// one more, the read of the log's signing keys whose seeds the rekey
 /// seals again (was 33, 69). Recovery reads no version row when the storage
 /// lists no object, which saves one for each Store opened with recovery (was
-/// 33, 70).
-const CREATE_AND_REKEY_TRIPS: (usize, usize) = (32, 68);
+/// 33, 70). The rekey opens the Store without recovery, which it does not
+/// need, and counts the versions that are not under the new key before it
+/// seals the catalog again: 11 fewer together (was 32, 68).
+const CREATE_AND_REKEY_TRIPS: (usize, usize) = (32, 57);
 
 /// A delete under no retention, which purges the version at once. 22 from
 /// schema version 17: the version's DELETE answers its sealed size, and the

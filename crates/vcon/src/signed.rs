@@ -15,7 +15,7 @@ use crate::form::{form_of, stored_form_of};
 use crate::gzip::inflate;
 use crate::identity::parse_uuid_text;
 use crate::jose::{Profile, Syntax, check_signature, signed_advice};
-use crate::json::parse_object;
+use crate::json::{Budget, parse_within};
 use crate::read::{MAX_SIGNATURES, MAX_SIGNED_LAYERS, Rejection};
 use crate::rules::{Allow, Version, Violation};
 
@@ -34,7 +34,7 @@ use crate::rules::{Allow, Version, Violation};
 /// signatures break, and the other way round.
 pub(crate) fn signed_identity(
     object: &Map<String, Value>,
-    budget: &mut u64,
+    budget: &mut Budget,
     supported: &BTreeSet<String>,
     allow: Allow,
 ) -> Result<(Uuid, Version, Vec<Violation>), Rejection> {
@@ -74,7 +74,7 @@ pub(crate) fn signed_identity(
 /// stored.
 pub(crate) fn stored_vcon(
     object: &Map<String, Value>,
-    budget: &mut u64,
+    budget: &mut Budget,
 ) -> Result<Map<String, Value>, Rejection> {
     innermost(object, budget, stored_form_of, |_| Ok(()))
 }
@@ -83,13 +83,13 @@ pub(crate) fn stored_vcon(
 /// layers one after another, in a loop, so the stack does not grow with
 /// the depth; past [`MAX_SIGNED_LAYERS`] the body is too deep. Each layer
 /// is given to `check` before its payload is read, the outermost first.
-/// `budget` is what is left of the inflation limit and shrinks with every
-/// gzip layer, so all layers together stay within one limit. `form_of`
+/// `budget` is what is left of the limits and shrinks with every layer, so
+/// all layers together stay within one limit. `form_of`
 /// tells the form of each payload: as a received vCon's is told, or as a
 /// stored one's.
 fn innermost(
     object: &Map<String, Value>,
-    budget: &mut u64,
+    budget: &mut Budget,
     form_of: fn(&Map<String, Value>) -> Result<Form, Rejection>,
     mut check: impl FnMut(&Map<String, Value>) -> Result<(), Rejection>,
 ) -> Result<Map<String, Value>, Rejection> {
@@ -110,10 +110,11 @@ fn innermost(
     }
 }
 
-/// The payload of one JWS layer as a JSON object, inflated within `budget`.
+/// The payload of one JWS layer as a JSON object, inflated and parsed within
+/// `budget`.
 fn payload_of(
     object: &Map<String, Value>,
-    budget: &mut u64,
+    budget: &mut Budget,
 ) -> Result<Map<String, Value>, Rejection> {
     let Some(Value::String(payload)) = object.get("payload") else {
         return Err(Rejection::BadPayload);
@@ -121,11 +122,11 @@ fn payload_of(
     let bytes = URL_SAFE_NO_PAD
         .decode(payload)
         .map_err(|_| Rejection::BadPayload)?;
-    let (inner, gzip) = inflate(&bytes, None, *budget)?;
+    let (inner, gzip) = inflate(&bytes, None, budget.inflated)?;
     if gzip {
-        *budget -= inner.len() as u64;
+        budget.inflated -= inner.len() as u64;
     }
-    parse_object(&inner).map_err(|r| match r {
+    parse_within(&inner, &mut budget.values).map_err(|r| match r {
         Rejection::NotJson => Rejection::BadPayload,
         other => other,
     })
@@ -142,11 +143,12 @@ fn check_signatures(
     uuids: &mut Vec<Value>,
 ) -> Result<(), Rejection> {
     match layer.get("signatures") {
-        Some(Value::Array(signatures)) if (1..=MAX_SIGNATURES).contains(&signatures.len()) => {
-            signatures
-                .iter()
-                .try_for_each(|entry| check_signature(entry, profile, uuids))
+        Some(Value::Array(signatures)) if signatures.len() > MAX_SIGNATURES => {
+            Err(Rejection::TooManySignatures(signatures.len()))
         }
+        Some(Value::Array(signatures)) if !signatures.is_empty() => signatures
+            .iter()
+            .try_for_each(|entry| check_signature(entry, profile, uuids)),
         _ => Err(Rejection::BadJws),
     }
 }
@@ -154,6 +156,7 @@ fn check_signatures(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::read::Limits;
     use base64::Engine;
     use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
     use flate2::Compression;
@@ -201,7 +204,7 @@ mod tests {
             panic!("object")
         };
         let supported = supported.iter().map(|s| s.to_string()).collect();
-        let mut budget = limit;
+        let mut budget = Budget::of(&Limits::new(limit));
         // The vCons here have no `vcon` member, as 0.4.0 producers wrote.
         let unversioned = Allow::default().with_unversioned(true);
         signed_identity(map, &mut budget, &supported, unversioned).map(|(uuid, ..)| uuid)
@@ -541,7 +544,7 @@ mod tests {
             let Value::Object(outer) = outer else {
                 panic!("an object")
             };
-            let mut budget = LIMIT;
+            let mut budget = Budget::of(&Limits::new(LIMIT));
             assert_eq!(
                 stored_vcon(&outer, &mut budget).map(Value::Object),
                 Ok(unsigned()),

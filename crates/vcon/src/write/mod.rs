@@ -4671,8 +4671,15 @@ pub enum WriteError {
     TooManyLayers,
     /// No signer was given.
     NoSigner,
+    /// This many signers were given, more than
+    /// [`crate::read::MAX_SIGNATURES`]: a reader refuses what they would sign.
+    TooManySigners(usize),
     /// No recipient was given.
     NoRecipient,
+    /// This many recipients were given, more than
+    /// [`crate::read::MAX_RECIPIENTS`]: a reader refuses what would be
+    /// encrypted to them.
+    TooManyRecipients(usize),
     /// A signer's chain is an empty `x5c` or an `x5u` that is not https.
     BadChain,
     /// A signer's `alg` is `none`, which a signed vCon never uses
@@ -4763,7 +4770,17 @@ impl fmt::Display for WriteError {
                 crate::read::MAX_SIGNED_LAYERS
             ),
             WriteError::NoSigner => f.write_str("no signer was given"),
+            WriteError::TooManySigners(count) => write!(
+                f,
+                "{count} signers were given, and a reader takes at most {}",
+                crate::read::MAX_SIGNATURES
+            ),
             WriteError::NoRecipient => f.write_str("no recipient was given"),
+            WriteError::TooManyRecipients(count) => write!(
+                f,
+                "{count} recipients were given, and a reader takes at most {}",
+                crate::read::MAX_RECIPIENTS
+            ),
             WriteError::BadChain => {
                 f.write_str("a signer's chain is an empty x5c or an x5u that is not https")
             }

@@ -7,7 +7,7 @@ weight = 79
 group = "project"
 +++
 
-vcon-server 0.7.3 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.7.4 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases).
 [The 1.0 checklist](@/docs/production-checklist.md) lists the work planned
@@ -793,6 +793,12 @@ directory under `clients/` needs a row.
 - **A warning about vCons that never expire** (since 0.7.3): one line at start
   counts the tenants that have not set `live_retention`. See
   [expiry of live vCons](@/docs/retention-and-holds.md#expiry-of-live-vcons).
+- **A bound on the bodies held at once** (since 0.7.4): `limits.body_memory`,
+  with half of it for one tenant at most. See
+  [the bodies held at once](@/docs/configuration.md#the-bodies-held-at-once).
+- **A bound on the memory of a vCon's JSON values** (since 0.7.4): 64 MiB, worked
+  out before the JSON is parsed. See
+  [fixed limits](@/docs/configuration.md#fixed-limits).
 
 ## The PostgreSQL catalog preview
 

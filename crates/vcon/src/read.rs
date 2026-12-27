@@ -40,15 +40,19 @@
 //!         BadJwe => "bad-jwe", MissingAlgorithm => "missing-algorithm",
 //!         AlgNone => "alg-none", MissingChain => "missing-chain",
 //!         RepeatedHeaderParameter => "repeated", BadChain => "bad-chain",
+//!         TooManySignatures(_) => "signatures", TooManyRecipients(_) => "recipients",
+//!         TooManyValues => "values",
 //!         Rule(_) => "rule",
 //!     }
 //! }
 //! ```
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use uuid::Uuid;
 
+use crate::json::Budget;
 use crate::rules::{Allow, Kind, Location, Version, Violation};
 use crate::{Form, analysis, form, gzip, identity, jose, json, rules, signed, voice};
 
@@ -66,19 +70,56 @@ pub const MAX_SIGNED_LAYERS: usize = 64;
 /// so too deep is told apart from not JSON.
 pub const MAX_JSON_DEPTH: usize = 64;
 
+/// The most memory, in bytes, that the values of one body may take once it is
+/// parsed, beside the text of its strings ([`json_memory`]): 64 MiB, for the
+/// body and the payload of each signed layer together. A small value takes
+/// many times its text, an object of one member about a hundred times, so a
+/// bound on the text alone bounds no memory. It holds a transcript of some
+/// 75,000 words, each an object with its times, which is eight hours of
+/// speech. More is refused as [`Rejection::TooManyValues`] before the body is
+/// parsed.
+pub const MAX_JSON_MEMORY: usize = 64 << 20;
+
+/// The memory, in bytes, that the JSON `text` takes once it is parsed into
+/// [`serde_json::Value`]s, beside the text of its strings; None when that is
+/// more than `most`. It allocates nothing, so a caller that parses JSON it did
+/// not write can ask first. A text that is not JSON gives some number.
+///
+/// The number is for a 64-bit build and for `serde_json` without its feature
+/// `preserve_order`. A program in which another crate turns that on can take
+/// some 2.5 times as much for small objects.
+///
+/// ```
+/// use vcon::read::{MAX_JSON_MEMORY, json_memory};
+///
+/// let many = format!("[{}0]", r#"{"":0},"#.repeat(100_000));
+/// assert!(many.len() < 1 << 20, "less than a mebibyte of text");
+/// assert_eq!(json_memory(many.as_bytes(), MAX_JSON_MEMORY), None, "more than 64 MiB");
+/// ```
+#[must_use]
+pub fn json_memory(text: &[u8], most: usize) -> Option<usize> {
+    json::memory(text, most)
+}
+
 /// The most signatures one signed (JWS) layer may have. Each one that a
 /// reader checks costs a hash of the whole payload, so their number is
 /// bounded before the first is checked. One signature is the rule, and a
 /// second or third is there for a change of algorithm; 16 is far above that.
-/// More is refused as [`Rejection::BadJws`].
+/// More is refused as [`Rejection::TooManySignatures`].
 pub const MAX_SIGNATURES: usize = 16;
 
 /// The most recipients an encrypted (JWE) vCon may have. A reader with a
 /// private key may have to try each one, at some milliseconds a try, so
 /// their number is bounded before the first is tried: 64 allows a vCon for
 /// each member of a large call and keeps a read under a second. More is
-/// refused as [`Rejection::BadJwe`].
+/// refused as [`Rejection::TooManyRecipients`].
 pub const MAX_RECIPIENTS: usize = 64;
+
+/// The most names the `crit` of a signature or of an encrypted vCon may
+/// list. Every well-formed list is refused, as this crate knows no
+/// extension, so the bound only keeps the comparison of its names short.
+/// [`inspect`] does not look at `crit`; `vcon::verify` and `vcon::decrypt` do.
+pub const MAX_CRIT_NAMES: usize = 16;
 
 /// Bounds on the work one inspection may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,11 +217,7 @@ pub fn inspect_allowing(
     allow: Allow,
 ) -> Result<Inspection, Rejection> {
     let (inflated, gzip) = gzip::inflate(body, content_type, limits.inflated)?;
-    let mut budget = limits.inflated;
-    if gzip {
-        budget -= inflated.len() as u64;
-    }
-    let object = json::parse_object(&inflated)?;
+    let (object, mut budget) = outermost(&inflated, gzip, limits)?;
     let form = form::form_of(&object)?;
     let (uuid, version, mut warnings) = match form {
         Form::Unsigned => {
@@ -217,6 +254,59 @@ pub fn inspect_allowing(
         version,
         warnings,
     })
+}
+
+/// Reads a `body` that was stored once, by any release, as [`fields`] reads
+/// one: what it is, without the rules a body is held to when it is received.
+/// A vCon stored before a rule or a limit was added is still told, such as
+/// one with more than [`MAX_SIGNATURES`] or [`MAX_RECIPIENTS`]. Neither the
+/// signatures nor their headers are read, so a `uuid` in one is not compared.
+///
+/// The [`Inspection`] has no warnings, and its `version` is the one the vCon
+/// names, `0.4.0` for one that names none, and `0.5.0` for an encrypted one.
+///
+/// # Errors
+///
+/// The [`Rejection`] for a body that is too large or too deep, is bad gzip,
+/// is not a vCon of a known form, or has no `uuid` that can be read.
+pub fn inspect_stored(body: &[u8], limits: &Limits) -> Result<Inspection, Rejection> {
+    let (inflated, gzip) = gzip::inflate(body, None, limits.inflated)?;
+    let (object, mut budget) = outermost(&inflated, gzip, limits)?;
+    let form = form::stored_form_of(&object)?;
+    let named = |vcon: &serde_json::Map<String, serde_json::Value>| {
+        let version = match jose::Syntax::of(vcon) {
+            jose::Syntax::V05 => Version::V0_5_0,
+            jose::Syntax::V04 | jose::Syntax::Undeclared => Version::V0_4_0,
+        };
+        identity::unsigned_identity(vcon).map(|uuid| (uuid, version))
+    };
+    let (uuid, version) = match form {
+        Form::Unsigned => named(&object)?,
+        Form::Signed => named(&signed::stored_vcon(&object, &mut budget)?)?,
+        Form::Encrypted => (identity::encrypted_identity(&object)?, Version::V0_5_0),
+    };
+    Ok(Inspection {
+        form,
+        gzip,
+        uuid,
+        version,
+        warnings: Vec::new(),
+    })
+}
+
+/// The JSON object `inflated` holds, a body that was gzip or not, and what is
+/// left of `limits` for the signed layers inside it.
+fn outermost(
+    inflated: &[u8],
+    gzip: bool,
+    limits: &Limits,
+) -> Result<(serde_json::Map<String, serde_json::Value>, Budget), Rejection> {
+    let mut budget = Budget::of(limits);
+    if gzip {
+        budget.inflated -= inflated.len() as u64;
+    }
+    let object = json::parse_within(inflated, &mut budget.values)?;
+    Ok((object, budget))
 }
 
 pub use crate::redacted::{Piece, RedactedStrings, Redaction};
@@ -268,11 +358,7 @@ pub struct Party {
 /// too deep, is bad gzip, or is not a vCon of a known form.
 pub fn fields(body: &[u8], limits: &Limits) -> Result<Option<Fields>, Rejection> {
     let (inflated, gzip) = gzip::inflate(body, None, limits.inflated)?;
-    let mut budget = limits.inflated;
-    if gzip {
-        budget -= inflated.len() as u64;
-    }
-    let object = json::parse_object(&inflated)?;
+    let (object, mut budget) = outermost(&inflated, gzip, limits)?;
     Ok(match form::stored_form_of(&object)? {
         Form::Unsigned => Some(crate::fields::fields_of(&object)),
         Form::Signed => Some(crate::fields::fields_of(&signed::stored_vcon(
@@ -374,11 +460,7 @@ fn judged<T>(
     judge: impl Fn(&serde_json::Map<String, serde_json::Value>) -> T,
 ) -> Result<T, Rejection> {
     let (inflated, gzip) = gzip::inflate(body, None, limits.inflated)?;
-    let mut budget = limits.inflated;
-    if gzip {
-        budget -= inflated.len() as u64;
-    }
-    let object = json::parse_object(&inflated)?;
+    let (object, mut budget) = outermost(&inflated, gzip, limits)?;
     Ok(match form::stored_form_of(&object)? {
         Form::Unsigned => judge(&object),
         Form::Signed => judge(&signed::stored_vcon(&object, &mut budget)?),
@@ -392,6 +474,9 @@ fn judged<T>(
 pub enum Rejection {
     /// Inflating a gzip body passed the configured limit.
     TooLarge,
+    /// The values of the body would take more than [`MAX_JSON_MEMORY`] once
+    /// parsed. None was.
+    TooManyValues,
     /// The body nests deeper than [`MAX_SIGNED_LAYERS`] signed layers, or a
     /// JSON text in it deeper than [`MAX_JSON_DEPTH`].
     TooDeep,
@@ -421,21 +506,25 @@ pub enum Rejection {
     /// support; they are listed in order of first appearance.
     UnsupportedCritical(Vec<String>),
     /// `signatures` of a signed vCon is not an array of one Signature Object
-    /// or more, or has more than [`MAX_SIGNATURES`], or one of them lacks
-    /// `header` or `signature`, or a member of
+    /// or more, or one of them lacks `header` or `signature`, or a member of
     /// one is not of its type: `header` an object, `signature` base64url,
     /// `protected` base64url of a JSON object, `alg` a string. Or the
     /// `protected` member is not as the vCon's version asks: absent from a
     /// signature of a 0.4.0 vCon, or there for an empty protected header in
     /// a 0.5.0 one.
     BadJws,
+    /// A signed layer has this many signatures, more than
+    /// [`MAX_SIGNATURES`]. None of them was read.
+    TooManySignatures(usize),
     /// An encrypted vCon lacks `unprotected`, `recipients`, `iv`,
     /// `ciphertext` or `tag`, or a member of it is not of its type:
     /// `unprotected` and a recipient's `header` objects, `recipients` an
-    /// array of one object or more and at most [`MAX_RECIPIENTS`],
-    /// `protected` base64url of a JSON object
+    /// array of one object or more, `protected` base64url of a JSON object
     /// with a member, `alg` and `enc` strings, the others base64url.
     BadJwe,
+    /// An encrypted vCon has this many recipients, more than
+    /// [`MAX_RECIPIENTS`]. None of them was read.
+    TooManyRecipients(usize),
     /// `alg` is in neither header of a signature; or, in an encrypted vCon,
     /// `enc` is in neither the protected header nor `unprotected`, or `alg`
     /// in neither of those nor in the `header` of each recipient.
@@ -468,7 +557,7 @@ impl Rejection {
     #[must_use]
     pub const fn slug(&self) -> &'static str {
         match self {
-            Rejection::TooLarge => "too-large",
+            Rejection::TooLarge | Rejection::TooManyValues => "too-large",
             Rejection::TooDeep => "too-deep",
             Rejection::BadGzip => "bad-gzip",
             Rejection::NotJson => "not-json",
@@ -482,8 +571,8 @@ impl Rejection {
             Rejection::UuidMismatch => "uuid-mismatch",
             Rejection::BadCritical => Kind::BadCritical.slug(),
             Rejection::UnsupportedCritical(_) => Kind::UnsupportedExtension.slug(),
-            Rejection::BadJws => "bad-jws",
-            Rejection::BadJwe => "bad-jwe",
+            Rejection::BadJws | Rejection::TooManySignatures(_) => "bad-jws",
+            Rejection::BadJwe | Rejection::TooManyRecipients(_) => "bad-jwe",
             Rejection::MissingAlgorithm => "missing-algorithm",
             Rejection::AlgNone => "alg-none",
             Rejection::RepeatedHeaderParameter => "repeated-header-parameter",
@@ -498,7 +587,7 @@ impl Rejection {
     #[must_use]
     pub const fn title(&self) -> &'static str {
         match self {
-            Rejection::TooLarge => "The body is over the size limit",
+            Rejection::TooLarge | Rejection::TooManyValues => "The body is over the size limit",
             Rejection::TooDeep => "The body nests too deeply",
             Rejection::BadGzip => "The body is marked gzip but is not",
             Rejection::NotJson => "The body is not one JSON object",
@@ -512,8 +601,12 @@ impl Rejection {
             Rejection::UuidMismatch => "A signature names another uuid",
             Rejection::BadCritical => Kind::BadCritical.title(),
             Rejection::UnsupportedCritical(_) => Kind::UnsupportedExtension.title(),
-            Rejection::BadJws => "A signature lacks a member or has a malformed one",
-            Rejection::BadJwe => "The encrypted vCon lacks a member or has a malformed one",
+            Rejection::BadJws | Rejection::TooManySignatures(_) => {
+                "A signature lacks a member or has a malformed one"
+            }
+            Rejection::BadJwe | Rejection::TooManyRecipients(_) => {
+                "The encrypted vCon lacks a member or has a malformed one"
+            }
             Rejection::MissingAlgorithm => "No header names alg or enc",
             Rejection::AlgNone => "A signature's alg is none",
             Rejection::RepeatedHeaderParameter => "A header parameter is in two headers",
@@ -522,7 +615,43 @@ impl Rejection {
             Rejection::Rule(broken) => broken.kind.title(),
         }
     }
+
+    /// What more there is to say than the [`title`](Rejection::title): the
+    /// number found and the limit it passes, or what the broken rule asks.
+    /// The `detail` of the problem vcon-server answers with. It repeats
+    /// nothing of the body.
+    ///
+    /// ```
+    /// let refused = vcon::read::Rejection::TooManySignatures(17);
+    /// assert_eq!(
+    ///     refused.detail().as_deref(),
+    ///     Some("A signed layer has 17 signatures, and at most 16 are taken."),
+    ///     "the number and the limit"
+    /// );
+    /// ```
+    #[must_use]
+    pub fn detail(&self) -> Option<Cow<'static, str>> {
+        match self {
+            Rejection::TooManyValues => Some(Cow::Borrowed(TOO_MANY_VALUES)),
+            Rejection::TooManySignatures(count) => Some(Cow::Owned(format!(
+                "A signed layer has {count} signatures, and at most {MAX_SIGNATURES} are taken."
+            ))),
+            Rejection::TooManyRecipients(count) => Some(Cow::Owned(format!(
+                "The encrypted vCon has {count} recipients, and at most {MAX_RECIPIENTS} are \
+                 taken."
+            ))),
+            Rejection::Rule(broken) => {
+                rules::stated(broken.version, broken.rule).map(Cow::Borrowed)
+            }
+            _ => None,
+        }
+    }
 }
+
+/// The detail of [`Rejection::TooManyValues`].
+const TOO_MANY_VALUES: &str = "The JSON of the body has so many small values that it would take \
+                               more than 64 MiB of memory.";
+const _: () = assert!(MAX_JSON_MEMORY == 64 << 20, "TOO_MANY_VALUES says it");
 
 #[cfg(test)]
 mod tests {
@@ -566,6 +695,8 @@ mod tests {
     fn refused_as(rejection: &Rejection) -> Vec<u8> {
         match rejection {
             Rejection::TooLarge => gz(&vec![b' '; (LIMITS.inflated + 1) as usize]),
+            // 100,000 objects of one member, in 700,000 bytes.
+            Rejection::TooManyValues => gz(&many_values(100_000)),
             Rejection::TooDeep => format!(
                 "{}{}",
                 "[".repeat(MAX_JSON_DEPTH + 1),
@@ -618,6 +749,17 @@ mod tests {
             }
             Rejection::BadJws => br#"{"payload": "", "signatures": []}"#.to_vec(),
             Rejection::BadJwe => br#"{"ciphertext": "", "recipients": []}"#.to_vec(),
+            Rejection::TooManySignatures(count) => {
+                json!({"payload": "", "signatures": vec![json!({}); *count]})
+                    .to_string()
+                    .into_bytes()
+            }
+            Rejection::TooManyRecipients(count) => json!({
+                "unprotected": {}, "iv": "AA", "ciphertext": "AA", "tag": "AA",
+                "recipients": vec![json!({}); *count]
+            })
+            .to_string()
+            .into_bytes(),
             Rejection::MissingAlgorithm => jws(&signed_payload(), &json!({"x5c": ["Yw=="]})),
             Rejection::AlgNone => jws(&signed_payload(), &json!({"alg": "none", "x5c": ["Yw=="]})),
             Rejection::RepeatedHeaderParameter => json!({
@@ -638,6 +780,40 @@ mod tests {
         }
     }
 
+    /// An unsigned vCon with `count` objects of one member.
+    fn many_values(count: usize) -> Vec<u8> {
+        let mut vcon = unsigned();
+        vcon["x_many"] = json!(vec![json!({"": 0}); count]);
+        vcon.to_string().into_bytes()
+    }
+
+    /// The layers of a signed vCon share one bound, so that not each of them
+    /// may take all of it.
+    #[test]
+    fn the_values_of_all_signed_layers_are_counted_together() {
+        let half = many_values(50_000);
+        assert_eq!(
+            run(&half).map(|(form, ..)| form),
+            Ok(Form::Unsigned),
+            "one half"
+        );
+        let mut outer: Value =
+            serde_json::from_slice(&jws(&b64(&half), &json!({"alg": "RS256", "x5c": ["Yw=="]})))
+                .expect("JSON");
+        outer["signatures"][0]["protected"] = json!("");
+        assert_eq!(
+            run(outer.to_string().as_bytes()).map(|(form, ..)| form),
+            Ok(Form::Signed),
+            "one half, signed"
+        );
+        outer["more"] = json!(vec![json!({"": 0}); 50_000]);
+        assert_eq!(
+            run(outer.to_string().as_bytes()),
+            Err(Rejection::TooManyValues),
+            "two halves"
+        );
+    }
+
     /// The payload of a JWS that holds `unsigned()`.
     fn signed_payload() -> String {
         b64(unsigned().to_string().as_bytes())
@@ -650,11 +826,87 @@ mod tests {
             .into_bytes()
     }
 
+    /// A body stored before a limit was set is told by `inspect_stored`,
+    /// and what tells one form from another holds for it all the same.
+    #[test]
+    fn a_stored_body_is_read_past_the_limits_of_today() {
+        let id: Uuid = ID.parse().expect("a uuid");
+        let mut unversioned = unsigned();
+        unversioned
+            .as_object_mut()
+            .expect("an object")
+            .remove("vcon");
+        let mut of_five = unsigned();
+        of_five["vcon"] = json!("0.5.0");
+        let signed = |vcon: &Value, signatures: usize| {
+            json!({
+                "payload": b64(vcon.to_string().as_bytes()),
+                "signatures": vec![json!({}); signatures],
+            })
+        };
+        let encrypted = |recipients: usize| {
+            json!({
+                "unprotected": {"uuid": ID},
+                "iv": "AA", "ciphertext": "AA", "tag": "AA",
+                "recipients": vec![json!({}); recipients],
+            })
+        };
+        let cases = [
+            (unsigned(), Form::Unsigned, Version::V0_4_0),
+            (unversioned.clone(), Form::Unsigned, Version::V0_4_0),
+            (of_five.clone(), Form::Unsigned, Version::V0_5_0),
+            (
+                signed(&unversioned, MAX_SIGNATURES + 1),
+                Form::Signed,
+                Version::V0_4_0,
+            ),
+            (
+                signed(&of_five, MAX_SIGNATURES + 1),
+                Form::Signed,
+                Version::V0_5_0,
+            ),
+            (
+                encrypted(MAX_RECIPIENTS + 1),
+                Form::Encrypted,
+                Version::V0_5_0,
+            ),
+        ];
+        for (body, form, version) in cases {
+            let body = body.to_string();
+            for (gzip, bytes) in [
+                (false, body.as_bytes().to_vec()),
+                (true, gz(body.as_bytes())),
+            ] {
+                let told = inspect_stored(&bytes, &LIMITS).expect("a stored vCon is told");
+                assert_eq!(
+                    (told.form, told.gzip, told.uuid, told.version),
+                    (form, gzip, id, version),
+                    "{form:?}, gzip {gzip}"
+                );
+            }
+        }
+        for (body, rejection) in [
+            (b"{}".to_vec(), Rejection::NoForm),
+            (b"[]".to_vec(), Rejection::NotJson),
+            (
+                gz(&vec![b' '; (LIMITS.inflated + 1) as usize]),
+                Rejection::TooLarge,
+            ),
+        ] {
+            assert_eq!(
+                inspect_stored(&body, &LIMITS).map(|told| told.form),
+                Err(rejection),
+                "what is no vCon, or too large to read, is still refused"
+            );
+        }
+    }
+
     #[test]
     fn every_rejection_is_reachable() {
         // Every variant, each once; refused_as names each of them too.
         let every = [
             Rejection::TooLarge,
+            Rejection::TooManyValues,
             Rejection::TooDeep,
             Rejection::BadGzip,
             Rejection::NotJson,
@@ -670,6 +922,8 @@ mod tests {
             Rejection::UnsupportedCritical(vec!["x".to_owned()]),
             Rejection::BadJws,
             Rejection::BadJwe,
+            Rejection::TooManySignatures(MAX_SIGNATURES + 1),
+            Rejection::TooManyRecipients(MAX_RECIPIENTS + 1),
             Rejection::MissingAlgorithm,
             Rejection::AlgNone,
             Rejection::RepeatedHeaderParameter,

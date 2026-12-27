@@ -951,7 +951,11 @@ each with a page and a status, none repeating any part of the vCon:
   twice where the erasure reads.
 
 Since 0.6.3 a tenant's directory that takes no more files is
-[`directory-full`](@/problems/directory-full.md) (507).
+[`directory-full`](@/problems/directory-full.md) (507). Since 0.7.4 the vCon
+takes room among
+[the bodies held at once](@/docs/configuration.md#the-bodies-held-at-once), and
+without room the answer is [`unavailable`](@/problems/unavailable.md) (503) with
+`Retry-After`.
 
 **MCP.** No tool, as no tool sets a consent record. The destruction of data
 is for a person who sent an HTTP request.

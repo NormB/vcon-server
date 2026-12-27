@@ -84,6 +84,7 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
             inflated: 1 << 20,
             body_timeout: Duration::from_secs(5),
         },
+        bodies: Arc::new(vcon_server::api::Bodies::new(4 << 20, 1 << 20)),
         supported: BTreeSet::new(),
         signatures: Default::default(),
         retention_default: Retention::Years(7),

@@ -10,7 +10,7 @@ use super::{
     SALVAGED, SealedError, Standing, Value, Verify, Write, crypto, json, keygen, keys, restore,
     seal_key, verify, write_new,
 };
-use crate::seal::restore::tests::{files, key, server, signers, whole};
+use crate::seal::restore::tests::{files, key, sealed_files, server, signers, whole};
 
 /// A directory with a sealed backup and the keys it needs, as files.
 struct World {
@@ -375,6 +375,42 @@ fn an_unknown_signer_is_never_taken_in_silence() {
             Err(SealedError::NeedsAFile(_))
         ),
         "from a file only"
+    );
+}
+
+/// The mark is no file of the backup's, so it says so under another name.
+#[test]
+fn a_backup_with_files_named_as_the_mark_is_salvaged_beside_it() {
+    let world = World::new();
+    let held: [(&str, &[u8]); 3] = [
+        ("SALVAGED-1.json", b"one"),
+        (SALVAGED, b"whole, they say"),
+        ("notes", b"a note"),
+    ];
+    let mut damaged = sealed_files(&held);
+    let end = damaged.len();
+    damaged[end - 1] ^= 1;
+    std::fs::write(world.at("backup"), &damaged).expect("written");
+    let request = Restore {
+        salvage: true,
+        ..world.restore()
+    };
+    let (said, done) = run(|to| restore(&request, to));
+    assert!(matches!(done, Err(SealedError::Incomplete)), "{done:?}");
+    assert_eq!(said["mark"], "SALVAGED-2.json", "{said}");
+    let mut wanted: Vec<(String, Vec<u8>)> = held
+        .iter()
+        .map(|(name, content)| ((*name).to_owned(), content.to_vec()))
+        .collect();
+    wanted.push((
+        "SALVAGED-2.json".to_owned(),
+        format!("{said}\n").into_bytes(),
+    ));
+    wanted.sort();
+    assert_eq!(
+        files(&world.at("restored")),
+        wanted,
+        "every file of the backup, and the report"
     );
 }
 

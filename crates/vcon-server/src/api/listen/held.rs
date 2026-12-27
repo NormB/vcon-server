@@ -3,6 +3,7 @@
 //! What a held connection is doing, and from that the limit it is under
 //! and what the listener does when the limit is reached.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ pub(super) enum End {
 }
 
 /// What a connection is doing, as far as its limits ask.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Doing {
     /// Whether it speaks HTTP/2, where bytes that arrive between requests
     /// need not be a request head: they may be a ping or a setting.
@@ -32,6 +33,11 @@ pub(super) struct Doing {
     requests: bool,
     /// The requests being answered now.
     in_flight: usize,
+    /// The number of the last request, by which its answer is known below.
+    last: u64,
+    /// The answers with a part made that the other side has not taken: since
+    /// when, and the request's number. The one that waits longest is first.
+    untaken: BTreeSet<(Instant, u64)>,
     /// When the first bytes of a request head arrived, on HTTP/1.1, while
     /// no request was being answered.
     head_begun: Option<Instant>,
@@ -49,6 +55,8 @@ impl Doing {
             h2,
             requests: false,
             in_flight: 0,
+            last: 0,
+            untaken: BTreeSet::new(),
             head_begun: None,
             free_since: now,
             told: None,
@@ -64,12 +72,30 @@ impl Doing {
         true
     }
 
-    /// A request head arrived whole, over HTTP/2 when `h2`.
-    pub(super) fn begin(&mut self, h2: bool) {
+    /// A request head arrived whole, over HTTP/2 when `h2`. The request's
+    /// number.
+    pub(super) fn begin(&mut self, h2: bool) -> u64 {
         self.h2 |= h2;
         self.requests = true;
         self.in_flight += 1;
         self.head_begun = None;
+        self.last += 1;
+        self.last
+    }
+
+    /// A part of the answer to `request` waits since `since` for the other
+    /// side to take it. Whether the connection's limit changed.
+    pub(super) fn offer(&mut self, request: u64, since: Instant) -> bool {
+        self.untaken.insert((since, request));
+        self.untaken.first() == Some(&(since, request))
+    }
+
+    /// That part was taken, or the answer was given up. Whether the
+    /// connection's limit changed.
+    pub(super) fn take(&mut self, request: u64, since: Instant) -> bool {
+        let first = self.untaken.first() == Some(&(since, request));
+        self.untaken.remove(&(since, request));
+        first
     }
 
     /// The answer to a request ended at `now`.
@@ -86,11 +112,17 @@ impl Doing {
     }
 
     /// When the connection reaches a limit, and how it is then ended.
-    /// None while a request is being answered: an answer may take as long
-    /// as it needs.
+    /// None while the server works on an answer: that may take as long as it
+    /// needs. An answer made that the other side does not take is under the
+    /// idle limit, whatever else goes on: over HTTP/2 a client can leave an
+    /// answer no room, and it would hold the connection and the answer's
+    /// memory for ever.
     pub(super) fn due(&self, limits: &ConnectionLimits) -> Option<(Instant, End)> {
         if self.in_flight > 0 {
-            return None;
+            return self
+                .untaken
+                .first()
+                .map(|(since, _)| (*since + limits.idle, End::Close));
         }
         if let Some(told) = self.told {
             return Some((told.max(self.free_since) + limits.goodbye, End::Close));
@@ -167,9 +199,13 @@ impl Held {
     /// A request head arrived whole. The request is counted as being
     /// answered until what is returned is dropped.
     pub(super) fn begin(self: &Arc<Self>, h2: bool) -> InFlight {
-        self.change(|doing| doing.begin(h2));
+        let request = self.change(|doing| doing.begin(h2));
         self.changed.notify_one();
-        InFlight(self.clone())
+        InFlight {
+            held: self.clone(),
+            request,
+            offered: None,
+        }
     }
 
     /// The connection was told to close.
@@ -195,12 +231,39 @@ impl Held {
 
 /// A request that is being answered. Dropped when its answer ends.
 #[derive(Debug)]
-pub(super) struct InFlight(Arc<Held>);
+pub(super) struct InFlight {
+    held: Arc<Held>,
+    request: u64,
+    /// Since when a part of the answer waits to be taken.
+    offered: Option<Instant>,
+}
+
+impl InFlight {
+    /// A part of the answer was made, and waits to be taken until
+    /// [`InFlight::taken`] or the answer's end.
+    pub(super) fn offer(&mut self) {
+        let since = Instant::now();
+        self.offered = Some(since);
+        if self.held.change(|doing| doing.offer(self.request, since)) {
+            self.held.changed.notify_one();
+        }
+    }
+
+    /// The part that waited was taken, if one did.
+    pub(super) fn taken(&mut self) {
+        if let Some(since) = self.offered.take()
+            && self.held.change(|doing| doing.take(self.request, since))
+        {
+            self.held.changed.notify_one();
+        }
+    }
+}
 
 impl Drop for InFlight {
     fn drop(&mut self) {
-        self.0.change(|doing| doing.end(Instant::now()));
-        self.0.changed.notify_one();
+        self.taken();
+        self.held.change(|doing| doing.end(Instant::now()));
+        self.held.changed.notify_one();
     }
 }
 
@@ -358,6 +421,49 @@ mod tests {
             Some((start + secs(124), End::Goodbye)),
             "idle from the end of the last"
         );
+    }
+
+    #[test]
+    fn an_answer_the_other_side_does_not_take_is_under_the_idle_limit() {
+        let start = Instant::now();
+        let mut doing = Doing::new(start, true);
+        let request = doing.begin(true);
+        assert!(doing.offer(request, start + secs(300)), "a limit begins");
+        assert_eq!(
+            doing.due(&LIMITS),
+            Some((start + secs(420), End::Close)),
+            "from when the part was made, not from the request"
+        );
+        assert!(doing.take(request, start + secs(300)), "and ends");
+        assert_eq!(doing.due(&LIMITS), None, "the server makes the next part");
+    }
+
+    #[test]
+    fn an_answer_that_stalls_is_not_excused_by_another_that_goes_on() {
+        let start = Instant::now();
+        let mut doing = Doing::new(start, true);
+        let (stalled, other) = (doing.begin(true), doing.begin(true));
+        doing.offer(stalled, start + secs(1));
+        for second in 2..100 {
+            assert!(!doing.offer(other, start + secs(second)), "{second}");
+            assert!(!doing.take(other, start + secs(second)), "{second}");
+        }
+        assert_eq!(
+            doing.due(&LIMITS),
+            Some((start + secs(121), End::Close)),
+            "the limit of the one that stalls"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_given_up_waits_for_no_one() {
+        let held = Held::new(true);
+        let mut request = held.begin(true);
+        let _other = held.begin(true);
+        request.offer();
+        assert!(held.due(&LIMITS).is_some(), "a part waits");
+        drop(request);
+        assert_eq!(held.due(&LIMITS), None, "the other is worked on");
     }
 
     #[test]

@@ -183,7 +183,7 @@ fn a_vcon_with_too_many_signatures_is_refused() {
     );
     assert_eq!(
         read("one more", &signed(MAX_SIGNATURES + 1), &[]),
-        Err(Rejection::BadJws),
+        Err(Rejection::TooManySignatures(MAX_SIGNATURES + 1)),
         "refused"
     );
 }
@@ -227,7 +227,7 @@ fn a_jwe_with_too_many_recipients_is_refused_before_any_key_operation() {
     );
     assert_eq!(
         opened(MAX_RECIPIENTS + 1),
-        (Some(DecryptError::NotEncrypted), 0),
+        (Some(DecryptError::TooManyRecipients(MAX_RECIPIENTS + 1)), 0),
         "one more, and none is"
     );
     assert_eq!(
@@ -237,7 +237,7 @@ fn a_jwe_with_too_many_recipients_is_refused_before_any_key_operation() {
     );
     assert_eq!(
         read("one more", &encrypted(MAX_RECIPIENTS + 1), &[]),
-        Err(Rejection::BadJwe),
+        Err(Rejection::TooManyRecipients(MAX_RECIPIENTS + 1)),
         "and refuses the second"
     );
 }

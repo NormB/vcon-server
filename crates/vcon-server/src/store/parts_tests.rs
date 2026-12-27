@@ -75,7 +75,10 @@ fn recovery_reads_the_version_rows_a_part_at_a_time() {
     rows(&f, 2 * PART_ROWS, false);
     // A leftover, so recovery reads to the end of the rows.
     let leftover = VersionId::generate();
-    f.store.objects.put(leftover, b"left").expect("put");
+    f.store
+        .objects
+        .put(leftover, b"left".to_vec())
+        .expect("put");
     f.store.recover(Writers::Maybe).expect("recovers");
     assert_eq!(
         holds.times(By::Recovery, Class::Read),

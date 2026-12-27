@@ -14,7 +14,7 @@ use super::super::catalog::{
 use tokio_postgres::error::Severity;
 
 use crate::backend::CommitError;
-use crate::ids::TenantId;
+use crate::ids::{KeyId, TenantId};
 use crate::store::StoreError;
 
 const TENANT: TenantId = TenantId([0xab; 16]);
@@ -28,7 +28,7 @@ fn file_id() -> Option<Vec<u8>> {
 fn a_write_begins_read_committed_sets_the_tenant_and_locks_its_row() {
     let hex = "ab".repeat(16);
     assert_eq!(
-        begin_text(Begin::Write, TENANT),
+        begin_text(Begin::Write, TENANT, None),
         format!(
             "BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL vcon.tenant = '{hex}'; \
              DO $$BEGIN \
@@ -42,9 +42,38 @@ fn a_write_begins_read_committed_sets_the_tenant_and_locks_its_row() {
 }
 
 #[test]
+fn a_write_compares_the_catalog_s_key_after_it_has_the_lock_row() {
+    let text = begin_text(Begin::Write, TENANT, Some(KeyId([0xcd; 8])));
+    let lock = text.find("FOR UPDATE").expect("the lock row");
+    let key = text
+        .find(&format!("catalog_key_id = '\\x{}'", "cd".repeat(8)))
+        .expect("the key's id");
+    assert!(
+        lock < key,
+        "a write that waited for a rotation reads the id the rotation wrote: {text}"
+    );
+    assert_eq!(
+        text.matches("RAISE EXCEPTION").count(),
+        2,
+        "no lock row, or another key: {text}"
+    );
+}
+
+#[test]
+fn a_read_compares_the_catalog_s_key_and_takes_no_lock() {
+    let text = begin_text(Begin::Read, TENANT, Some(KeyId([0xcd; 8])));
+    assert!(
+        text.contains(&format!("catalog_key_id = '\\x{}'", "cd".repeat(8)))
+            && text.contains("RAISE EXCEPTION"),
+        "rows are found by an HMAC under the key, so another key finds none: {text}"
+    );
+    assert!(!text.contains("FOR UPDATE"), "no lock: {text}");
+}
+
+#[test]
 fn only_a_write_asks_for_the_lock_row() {
     for how in [Begin::Read, Begin::Create] {
-        let text = begin_text(how, TENANT);
+        let text = begin_text(how, TENANT, None);
         assert!(
             !text.contains("tenant_lock") && !text.contains("DO $$"),
             "a read takes no lock, and the write that makes the row cannot hold it yet: {text}"
@@ -54,7 +83,7 @@ fn only_a_write_asks_for_the_lock_row() {
 
 #[test]
 fn a_read_begins_repeatable_read_read_only_and_sets_the_tenant() {
-    let text = begin_text(Begin::Read, TENANT);
+    let text = begin_text(Begin::Read, TENANT, None);
     assert!(
         text.starts_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; "),
         "one consistent state, and no write: {text}"
@@ -67,7 +96,7 @@ fn a_read_begins_repeatable_read_read_only_and_sets_the_tenant() {
 
 #[test]
 fn the_write_that_makes_a_tenant_sets_the_tenant_and_writes() {
-    let text = begin_text(Begin::Create, TENANT);
+    let text = begin_text(Begin::Create, TENANT, None);
     assert!(
         text.contains("READ COMMITTED") && !text.contains("READ ONLY"),
         "it writes: {text}"
@@ -327,7 +356,7 @@ fn a_place_at_the_largest_row_group_reads_and_one_past_it_is_damage() {
 
 #[test]
 fn the_tenant_of_all_zeros_is_written_as_thirty_two_digits() {
-    let text = begin_text(Begin::Write, TenantId([0; 16]));
+    let text = begin_text(Begin::Write, TenantId([0; 16]), None);
     assert!(
         text.contains(&format!("'\\x{}'", "0".repeat(32))),
         "the lock row's key in full: {text}"
@@ -374,7 +403,7 @@ pub(super) mod on_a_server {
     use crate::audit::{Action, Actor, AuditError, Entry};
     use crate::backend::conformance::{self, Harness, TestClock};
     use crate::backend::s3::remote::{AgeFor, CatalogAndS3, CatalogFor, bucket, on_the_test_clock};
-    use crate::backend::{Catalog, CommitError, NewVersion, PageQuery};
+    use crate::backend::{Before, Catalog, CommitError, NewVersion, PageQuery};
     use crate::config::StorageError;
     use crate::consent::{Consent, Scope as ConsentScope};
     use crate::envelope::Key;
@@ -1006,7 +1035,7 @@ pub(super) mod on_a_server {
                 })
                 .expect("a page");
             let Some(last) = page.last() else { break };
-            before = Some((last.stored_at, last.uuid));
+            before = Some(Before::Vcon(last.stored_at, last.uuid));
             seen.extend(page.iter().map(|row| row.uuid));
         }
         assert_eq!(seen.len(), 7, "seven vCons over three pages: {seen:?}");
@@ -2250,6 +2279,48 @@ pub(super) mod on_a_server {
         tx.commit().expect("commits");
     }
 
+    /// The nil uuid is a uuid like any other: its HMAC puts it anywhere
+    /// among the vCons of one time, and a page after it goes on from there.
+    /// Release 0.7.3 took it for the end of that time, and left out every
+    /// vCon after it.
+    #[test]
+    fn a_page_after_the_nil_uuid_goes_on_within_its_time() {
+        let (_db, database) = database();
+        let (_, _, catalog) = tenant_catalog(&database);
+        let mut all = vec![Uuid::nil()];
+        all.extend((1..=20).map(a_uuid));
+        for uuid in &all {
+            store_one(&catalog, *uuid, 50);
+        }
+        let page = |before| {
+            catalog
+                .snapshot()
+                .expect("begins")
+                .page(&PageQuery {
+                    before,
+                    since: None,
+                    until: None,
+                    rows: 1,
+                    consented: false,
+                })
+                .expect("a page")
+        };
+        let mut seen = Vec::new();
+        let mut before = None;
+        while let Some(row) = page(before).pop() {
+            before = Some(Before::Vcon(row.stored_at, row.uuid));
+            seen.push(row.uuid);
+            assert!(seen.len() <= all.len(), "none is given twice");
+        }
+        seen.sort_unstable();
+        all.sort_unstable();
+        assert_eq!(seen, all, "each is given once");
+        assert!(
+            page(Some(Before::Time(50))).is_empty(),
+            "and none after the end of their time"
+        );
+    }
+
     #[test]
     fn a_page_with_no_vcon_and_a_cursor_past_the_last_are_empty() {
         let (_db, database) = database();
@@ -2276,7 +2347,7 @@ pub(super) mod on_a_server {
             catalog
                 .snapshot()
                 .expect("begins")
-                .page(&query(Some((50, a_uuid(1)))))
+                .page(&query(Some(Before::Vcon(50, a_uuid(1)))))
                 .expect("a page")
                 .len(),
             0,

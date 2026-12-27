@@ -14,7 +14,7 @@ extensions the caller does not support. Reading does no I/O and returns no
 bytes. The API may change in any release before 1.0. A program in C uses it
 through [`libvcon`](@/docs/libvcon.md).
 
-This page describes vcon 0.7.3. In 0.1.0, the first release,
+This page describes vcon 0.7.4. In 0.1.0, the first release,
 `inspect`, `Inspection`, `Limits`, `Rejection`,
 `MAX_SIGNED_LAYERS` and `MAX_JSON_DEPTH` are at the crate root rather than in
 `vcon::read`, and limits are written `Limits { inflated: 1 << 20 }`.
@@ -464,9 +464,21 @@ The reason is `UnknownCrit` when it names an extension, since the library
 knows none, and `MalformedCrit` when it is not as the RFC says. Reading with
 `inspect` does not look at `crit`.
 
+From release 0.7.4 a refusal for a number says it: `TooManySignatures`,
+`TooManyRecipients` and `TooManyCritNames` hold how many there are, and their
+text says how many are taken. `Rejection::detail()` gives the text that
+vcon-server answers as `detail`.
+
+A signature should name its key with `kid`. For one that does not, `verify`
+tries the trusted key that its first `x5c` certificate holds, then the others
+of its algorithm. From release 0.7.4 it tries at most 64 keys for one vCon,
+beyond the first for each signature, and answers `KeysUntried` when that was
+not enough.
+
 vcon-server checks
 [signed vCons](@/docs/configuration.md#signed-vcons) with the same code. The
-certificates a signature names are not looked at.
+certificates a signature names are not checked: the keys you name are the ones
+that count.
 
 CI checks the output with [jwcrypto](https://github.com/latchset/jwcrypto),
 a JOSE library this crate does not use: it verifies each `RS256` signature, opens

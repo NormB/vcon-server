@@ -394,6 +394,12 @@ sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
   again only with `--trust-index`, after you have read the restored vCon
   and found the person meant at that index. So is a fingerprint made under
   a tenant key rotated between the backup and the erasure.
+- **A new subject or new times stay.** An erasure can take the subject and the
+  exact times with the party. A vCon that was written again after it, before
+  the backup, has new ones, which `--since` does not bring into question:
+  since 0.7.4 they are not reported as missing. When a client wrote the vCon
+  again after the restore, no log says whether they are the old ones. They are
+  reported, and taken only with `--trust-index`, after you have read them.
 - **The export must be the log, whole.** The command checks the export's
   hash chain before it reads a record: each record's `leaf`, each place
   from the first, and, up to the newest record the restored log still

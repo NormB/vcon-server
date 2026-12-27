@@ -34,7 +34,7 @@ pub(crate) fn move_objects(from: &dyn Objects, to: &dyn Objects) -> Result<u64, 
             continue;
         };
         let bytes = from.get(version).map_err(MoveError::From)?;
-        to.put(version, &bytes).map_err(MoveError::To)?;
+        to.put(version, bytes.clone()).map_err(MoveError::To)?;
         if to.get(version).map_err(MoveError::To)? != bytes {
             return Err(MoveError::Differs(version));
         }
@@ -73,16 +73,15 @@ mod tests {
     }
 
     impl Objects for Faulty {
-        fn put(&self, version: VersionId, blob: &[u8]) -> Result<(), ObjectError> {
+        fn put(&self, version: VersionId, mut blob: Vec<u8>) -> Result<(), ObjectError> {
             let n = self.writes.fetch_add(1, Ordering::SeqCst);
             if n >= self.fail_after {
                 return Err(ObjectError::Io(std::io::Error::other("the storage failed")));
             }
-            let mut bytes = blob.to_vec();
             if n >= self.good {
-                *bytes.last_mut().expect("a byte") ^= 1;
+                *blob.last_mut().expect("a byte") ^= 1;
             }
-            self.inner.put(version, &bytes)
+            self.inner.put(version, blob)
         }
         fn get(&self, version: VersionId) -> Result<Vec<u8>, ObjectError> {
             self.inner.get(version)

@@ -30,8 +30,9 @@ pub(super) struct Confirm {
     /// The version read, or None when the first step found the vCon
     /// deleted or not there.
     pub(super) version: Option<VersionId>,
-    /// Whether the version's body opened.
-    pub(super) opened: bool,
+    /// The status to record of a version that is still current: 200 when
+    /// its body opened, 503 when there was no room to read it, else 500.
+    pub(super) status: u16,
     /// The version's place when it was read, if it is packed.
     pub(super) place: Option<Packed>,
     /// The purpose the read named, which its record states.
@@ -318,14 +319,13 @@ fn one(store: &Store, tx: &mut Tx, read: &Confirm) -> Result<Confirmed, StoreErr
         // answer.
         State::Live(now)
             if Some(now) == read.version
-                && !read.opened
+                && read.status == 500
                 && matches!(version_row(tx, now), Ok(r) if r.place != read.place) =>
         {
             Ok(Confirmed::Again)
         }
         State::Live(now) if Some(now) == read.version => {
-            let status = if read.opened { 200 } else { 500 };
-            store.record_with(tx, &entry(status, Some(now)), detail)?;
+            store.record_with(tx, &entry(read.status, Some(now)), detail)?;
             Ok(Confirmed::Answer)
         }
         // Another version, or a vCon stored since the first step found

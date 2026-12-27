@@ -43,20 +43,18 @@ pub(crate) fn check(
 /// The refusal as vcon-server answers it: the last part of the problem type,
 /// and of a broken rule its id, its place and what it asks.
 fn refused(rejection: &Rejection) -> Failure {
-    let (rule, at, text) = match rejection {
-        Rejection::Rule(broken) => (
-            broken.rule,
-            broken.at.to_string(),
-            stated(broken.version, broken.rule).unwrap_or(rejection.title()),
-        ),
-        _ => ("", String::new(), rejection.title()),
+    let (rule, at) = match rejection {
+        Rejection::Rule(broken) => (broken.rule, broken.at.to_string()),
+        _ => ("", String::new()),
     };
     Failure {
         result: VCON_INVALID,
         kind: rejection.slug(),
         rule,
         at,
-        text: Cow::Borrowed(text),
+        text: rejection
+            .detail()
+            .unwrap_or(Cow::Borrowed(rejection.title())),
     }
 }
 

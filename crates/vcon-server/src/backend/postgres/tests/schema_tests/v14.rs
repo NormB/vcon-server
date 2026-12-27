@@ -241,7 +241,7 @@ fn the_migration_says_why_the_lock_row_is_marked() {
 #[test]
 fn a_write_begins_only_on_an_unmarked_lock_row() {
     use super::super::super::catalog::{Begin, begin_text};
-    let text = begin_text(Begin::Write, crate::ids::TenantId([0xab; 16]));
+    let text = begin_text(Begin::Write, crate::ids::TenantId([0xab; 16]), None);
     assert!(
         text.contains("AND NOT removing FOR UPDATE"),
         "the begin takes the lock row only when it is not marked: {text}"

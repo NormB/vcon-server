@@ -45,6 +45,9 @@ const CATALOG_LABEL: &[u8] = b"vcon-server/v1 catalog";
 /// The HKDF info that makes the key of an erased party's fingerprint.
 const FINGERPRINT_LABEL: &[u8] = b"vcon-server/v1 party fingerprint";
 
+/// The HKDF info of a tenant's list cursor key.
+const CURSOR_LABEL: &[u8] = b"vcon-server/v1 list cursor";
+
 /// A 256-bit key. Its bytes live only in a page of their own that is locked
 /// in memory, so they never reach swap, and that core dumps leave out; they
 /// are zeroed when the key is dropped. A key cannot be copied, and Debug
@@ -364,6 +367,31 @@ pub fn open(data_key: &Key, ctx: &Context, blob: &[u8]) -> Result<Vec<u8>, OpenE
     Ok(text)
 }
 
+/// As [`open`], in `blob`'s own buffer: a body as large as `limits.body` is
+/// not held twice.
+///
+/// # Errors
+///
+/// [`OpenError`] as [`open`] gives it.
+pub(crate) fn open_in_place(
+    data_key: &Key,
+    ctx: &Context,
+    mut blob: Vec<u8>,
+) -> Result<Vec<u8>, OpenError> {
+    const HEAD: usize = 1 + NONCE_LEN;
+    let (&mut format, rest) = blob.split_first_mut().ok_or(OpenError)?;
+    let (&mut nonce, sealed) = rest.split_first_chunk_mut::<NONCE_LEN>().ok_or(OpenError)?;
+    let len = gcm_open(
+        data_key.bytes(),
+        nonce,
+        &ctx.associated_data(format),
+        sealed,
+    )?;
+    blob.copy_within(HEAD..HEAD + len, 0);
+    blob.truncate(len);
+    Ok(blob)
+}
+
 /// Wraps `key` under `wrapping`, bound to `ctx`: a blob like [`seal`]'s,
 /// whose plaintext is the key.
 #[must_use]
@@ -514,6 +542,27 @@ pub fn fingerprint_key(tenant: &Key) -> Result<Key, KeyError> {
         &[],
         tenant.bytes(),
         FINGERPRINT_LABEL,
+        &mut page.bytes_mut()[..KEY_LEN],
+    );
+    Ok(Key { page })
+}
+
+/// The key that seals the cursor of a list that ended where no vCon is
+/// shown, for a tenant whose key is `tenant`: HKDF-SHA256 of the tenant key
+/// with no salt and the info `vcon-server/v1 list cursor`, made in a locked
+/// page of its own and never stored. It changes when the tenant key is
+/// rotated.
+///
+/// # Errors
+///
+/// [`KeyError::Memory`] if the key's page cannot be locked or kept out
+/// of core dumps.
+pub(crate) fn cursor_key(tenant: &Key) -> Result<Key, KeyError> {
+    let mut page = LockedPage::new().map_err(KeyError::Memory)?;
+    hkdf_sha256(
+        &[],
+        tenant.bytes(),
+        CURSOR_LABEL,
         &mut page.bytes_mut()[..KEY_LEN],
     );
     Ok(Key { page })
@@ -749,6 +798,41 @@ mod tests {
         );
     }
 
+    /// `open_in_place` says of every blob what `open` says of it: a sealed
+    /// one, one cut to any length, one with any byte changed, and one under
+    /// another context.
+    #[test]
+    fn a_blob_opens_in_place_as_it_does_into_a_new_buffer() {
+        let key = Key::generate().expect("key");
+        let ctx = version_ctx();
+        for body in [&b""[..], b"a", b"a body", &[0xa5; 100_000]] {
+            assert_eq!(
+                open_in_place(&key, &ctx, seal(&key, &ctx, body)).as_deref(),
+                Ok(body),
+                "a body of {} bytes",
+                body.len()
+            );
+        }
+        let blob = seal(&key, &ctx, b"a body");
+        for len in 0..blob.len() {
+            assert_eq!(
+                open_in_place(&key, &ctx, blob[..len].to_vec()),
+                Err(OpenError),
+                "first {len} bytes"
+            );
+        }
+        for i in 0..blob.len() {
+            let mut bad = blob.clone();
+            bad[i] ^= 0x01;
+            assert_eq!(open_in_place(&key, &ctx, bad), Err(OpenError), "byte {i}");
+        }
+        assert_eq!(
+            open_in_place(&key, &Context::Tenant { tenant: TENANT }, blob),
+            Err(OpenError),
+            "another context"
+        );
+    }
+
     #[test]
     fn another_context_or_key_fails() {
         let key = Key::generate().expect("key");
@@ -956,6 +1040,19 @@ mod tests {
             key.bytes(),
             catalog_key(&tenant).expect("derives").bytes(),
             "not the catalog key of the same tenant key"
+        );
+    }
+
+    /// The expected key was computed with Python's hmac and hashlib: HKDF
+    /// with no salt and the info "vcon-server/v1 list cursor". Changing
+    /// either would refuse every cursor given before, so this pins both.
+    #[test]
+    fn a_cursor_key_is_hkdf_of_the_tenant_key_with_its_own_label() {
+        let key = cursor_key(&Key::from_bytes([0x44; KEY_LEN])).expect("derives");
+        assert_eq!(
+            key.bytes(),
+            hex("5c85b382b939c9cc9c805349a1e331aeaba846751176140cb93a8a5da22939ab"),
+            "the value Python's HKDF gives for this parent and label"
         );
     }
 
