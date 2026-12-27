@@ -65,15 +65,15 @@ fn the_crates_io_job_matches_the_trusted_publisher_on_crates_io() {
 }
 
 #[test]
-fn a_tag_publishes_only_after_the_github_release_and_never_twice() {
+fn a_tag_publishes_only_after_the_signature_and_never_twice() {
     let job = code(&job(&release_yml(), "crates-io"));
     assert!(
-        job.contains("needs: [version, publish]"),
-        "after the GitHub release"
+        job.contains("needs: [version, sign]"),
+        "after the files are verified and signed, beside the GitHub release"
     );
     assert!(
-        job.contains("needs.publish.result == 'success'"),
-        "a tag publishes only when the GitHub release succeeded"
+        job.contains("(github.ref_type == 'tag' && needs.sign.result == 'success')"),
+        "a tag publishes only when the files of its commit are verified and signed"
     );
     assert!(
         job.contains("for crate in vcon vcon-server vcon-client; do"),
@@ -87,7 +87,22 @@ fn a_tag_publishes_only_after_the_github_release_and_never_twice() {
         job.contains("already on crates.io"),
         "a version there is skipped"
     );
-    assert!(job.contains("cargo publish --locked -p \"$crate\""));
+    assert!(job.contains("cargo publish --locked --no-verify -p \"$crate\""));
+}
+
+/// `--no-verify` leaves out cargo's build of the package, so the same
+/// build must be a job without which no tag is released.
+#[test]
+fn what_a_tag_uploads_unbuilt_was_built_from_its_package_by_ci() {
+    let ci = workflow("ci.yml");
+    assert!(
+        code(&job(&ci, "packages")).contains("check_package"),
+        "the job builds each crate from its .crate"
+    );
+    assert!(
+        needs(&ci, "ci-extended-success").contains(&"packages".to_owned()),
+        "tier 2's verdict, which the release gate asks for, needs it"
+    );
 }
 
 #[test]
@@ -175,7 +190,7 @@ fn a_dry_run_names_each_crate_and_never_publishes() {
         "a dry run uploads nothing: {dry}"
     );
     assert!(
-        real.contains("cargo publish --locked -p \"$crate\""),
+        real.contains("cargo publish --locked --no-verify -p \"$crate\""),
         "{real}"
     );
 }
@@ -585,7 +600,7 @@ fn the_archives_binary_is_compared_with_the_second_build_for_each_target() {
 #[test]
 fn nothing_is_attested_or_published_before_the_comparison() {
     let yml = release_yml();
-    for later in ["attest", "publish", "crates-io"] {
+    for later in ["attest", "sign", "publish", "crates-io"] {
         assert!(
             waits_for(&yml, later, "reproduced"),
             "{later} waits for the comparison"
@@ -593,8 +608,63 @@ fn nothing_is_attested_or_published_before_the_comparison() {
     }
     assert!(
         !code(&job(&yml, "reproduced")).contains("if:"),
-        "the comparison runs on a tag, on a pull request and by hand"
+        "the comparison runs wherever the builds do"
     );
+}
+
+/// The files of a release are built and attested at its merge, and the tag
+/// takes them from that run. The run that built must be the one that
+/// attests, and what the tag takes must be attested for its own commit.
+#[test]
+fn a_tag_publishes_only_files_attested_for_its_commit_by_the_run_that_built_them() {
+    let yml = release_yml();
+    let version = code(&job(&yml, "version"));
+    assert!(
+        version.contains("scripts/release_run.py \"$GITHUB_REPOSITORY\" \"$GITHUB_SHA\""),
+        "the run is the one of the tagged commit"
+    );
+    for built in ["build", "rebuild"] {
+        assert!(
+            code(&job(&yml, built)).contains("if: needs.version.outputs.build == 'true'"),
+            "{built} runs unless such a run succeeded"
+        );
+    }
+    let attest = code(&job(&yml, "attest"));
+    assert!(
+        attest.contains("actions/attest-build-provenance@") && !attest.contains("run-id:"),
+        "a run attests only what it built itself"
+    );
+    for good in ["smoke", "reproduced"] {
+        assert!(
+            waits_for(&yml, "attest", good),
+            "the files a tag may take exist only after {good}"
+        );
+    }
+    let sign = code(&job(&yml, "sign"));
+    assert!(
+        !sign.contains("actions/attest"),
+        "the tag's run says nothing of files it did not build"
+    );
+    let taken = sign
+        .find("run-id: ${{ needs.version.outputs.built_run || github.run_id }}")
+        .expect("the files of main's run, or of this one");
+    let verified = sign
+        .find("--source-digest \"$GITHUB_SHA\" --source-ref \"$BUILT_REF\"")
+        .expect("each file is asked for its commit and branch");
+    let signed = sign.find("cosign sign-blob").expect("the signature");
+    assert!(
+        taken < verified && verified < signed,
+        "verified before anything is signed"
+    );
+    assert!(
+        sign.contains(
+            "(needs.version.outputs.built_run != '' || needs.attest.result == 'success')"
+        ),
+        "with no such run, this run's own files must have been attested"
+    );
+    for later in ["publish", "crates-io"] {
+        assert!(waits_for(&yml, later, "sign"), "{later} waits for it");
+    }
 }
 
 #[test]

@@ -155,7 +155,7 @@ Evidence:
 The scale harness, `vcon-scale`, measures the ingest rate, the read
 latency percentiles, the bytes on disk per vCon and the server's peak
 memory against a running server over HTTPS. CI runs it at 100,000 vCons on
-each push to `main`, each night and on each release pull request, and
+each change and each night, and
 fails on any request answered with an error. The
 [scale numbers](@/docs/scale.md) page shows each committed result with its
 machine and commit; a test holds the page to the result files. CI also

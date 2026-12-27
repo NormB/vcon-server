@@ -108,18 +108,13 @@ class Workflow(unittest.TestCase):
         self.assertIn("ci-success does not need: " + ", ".join(sorted(j for j in JOBS if j != "rust")), ci_success.workflow_problems(wf))
 
     def test_without_always_a_failure_would_skip_the_aggregator_and_a_skip_passes(self):
-        for found in ("success()", "${{ !cancelled() }}", "always()"):
+        for found in ("success()", "${{ !cancelled() }}"):
             self.assertEqual(ci_success.workflow_problems(workflow(**{"if": found})), [f"ci-success must run with if: {ci_success.NAME_IF}, not {found}"])
 
     def test_a_missing_condition_is_found(self):
         wf = workflow()
         del wf["jobs"]["ci-success"]["if"]
         self.assertEqual(ci_success.workflow_problems(wf), [f"ci-success must run with if: {ci_success.NAME_IF}, not (none)"])
-
-    def test_a_tier_1_job_a_proven_round_leaves_out_is_of_its_tier(self):
-        wf = workflow()
-        wf["jobs"]["rust"]["if"] = ci_success.TIER1
-        self.assertEqual(ci_success.workflow_problems(wf), [])
 
     def test_the_check_name_the_ruleset_requires_is_kept(self):
         self.assertEqual(ci_success.workflow_problems(workflow(name="CI ok")), ["ci-success must be named 'CI success', not 'CI ok'"])
@@ -211,6 +206,19 @@ class ReleasePullRequest(unittest.TestCase):
         wf["jobs"]["ci-full-success"]["if"] = "always()"
         self.assertEqual(ci_success.workflow_problems(wf), [f"ci-full-success must run with if: {ci_success.RELEASE_IF}, not always()"])
 
+    def test_only_a_release_x_y_0_runs_tier_3(self):
+        # GitHub's functions, on the names of release branches.
+        def runs(branch, same=True):
+            rule = ci_success.RELEASE_PR.replace("||", "or").replace("&&", "and")
+            rule = rule.replace("github.event.pull_request.head.repo.full_name == github.repository", str(same)).replace("github.head_ref", repr(branch))
+            return eval(rule, {"startsWith": str.startswith, "endsWith": str.endswith})
+
+        for branch in ("release/0.8.0", "release-1.0.0"):
+            self.assertTrue(runs(branch), branch)
+            self.assertFalse(runs(branch, same=False), f"{branch} of a fork")
+        for branch in ("release/0.7.4", "release/0.7.10", "feature/0.8.0"):
+            self.assertFalse(runs(branch), branch)
+
 
 def full(**changes):
     steps = [{"env": {"NEEDS": "${{ toJSON(needs) }}", "EVENT": "${{ github.event_name }}", "NAME": ci_success.FULL_DISPLAY}, "run": "python3 -I scripts/ci_success.py round"}]
@@ -228,14 +236,14 @@ class Full(unittest.TestCase):
     def test_ci_full_as_written_passes(self):
         self.assertEqual(ci_success.full_problems(full()), [])
 
-    def test_the_call_must_ask_for_every_tier_not_proven(self):
-        for given in ({}, {"full": True}, {"full": True, "tiers_proven": True}):
+    def test_the_call_must_ask_for_every_tier(self):
+        for given in ({}, {"full": False}, {"full": True, "other": True}):
             wf = full()
             wf["jobs"]["ci"]["with"] = given
             self.assertEqual(ci_success.full_problems(wf), [f"ci-full.yml job ci does not call ci.yml with {ci_success.CALL_WITH}"])
 
-    def test_the_call_is_left_out_only_when_every_tier_is_proven(self):
-        for change in ({"if": "needs.proof.outputs.proven == ''"}, {"needs": []}):
+    def test_the_call_is_left_out_only_when_a_pull_request_proved_the_tree(self):
+        for change in ({"if": "needs.proof.outputs.proven != 'full'"}, {"needs": []}):
             wf = full()
             wf["jobs"]["ci"].update(change)
             self.assertEqual(ci_success.full_problems(wf), [f"ci-full.yml job ci must need proof and run with if: {ci_success.CALL_IF}"])
@@ -275,19 +283,18 @@ class Round(unittest.TestCase):
 
     def test_what_passes(self):
         self.assertEqual(self.problems("success", "success"), [], "nothing proven, everything ran")
-        self.assertEqual(self.problems("success", "success", "tiers"), [], "tier 3 ran")
+        self.assertEqual(self.problems("success", "skipped", "tiers"), [], "tier 3 left to the night")
         self.assertEqual(self.problems("success", "skipped", "full"), [], "all proven")
         for event in ("schedule", "workflow_dispatch"):
             self.assertEqual(self.problems("success", "success", event=event), [], event)
 
-    def test_a_skipped_call_passes_only_when_every_tier_is_proven(self):
+    def test_a_skipped_call_passes_only_when_the_tree_is_proven(self):
         self.assertEqual(self.problems("success", "skipped"), ["ci: skipped, not success"])
-        self.assertEqual(self.problems("success", "skipped", "tiers"), ["ci: skipped, not success"])
 
     def test_a_red_call_fails_whatever_was_proven(self):
-        for proven in ("", "tiers"):
+        for proven, expected in (("", "success"), ("tiers", "skipped"), ("full", "skipped")):
             for result in ("failure", "cancelled"):
-                self.assertEqual(self.problems("success", result, proven), [f"ci: {result}, not success"])
+                self.assertEqual(self.problems("success", result, proven), [f"ci: {result}, not {expected}"])
 
     def test_a_refused_commit_message_fails_a_proven_round(self):
         self.assertEqual(self.problems("failure", "skipped", "full"), ["proof: failure"])

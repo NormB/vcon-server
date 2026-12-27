@@ -164,6 +164,7 @@ def notes(changelog, version, repo):
         f"{section(changelog, version)}\n\n"
         "## Verify a download\n\n"
         f"Verify a download with: gh attestation verify <file> --repo {repo}. "
+        "It says who built the file; the signed SHA256SUMS.txt says that it is this release. "
         "SHA256SUMS.txt.sigstore.json signs SHA256SUMS.txt; SECURITY.md has the cosign command.\n"
     )
     if len(text) > LIMIT:

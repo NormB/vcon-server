@@ -41,8 +41,8 @@ passed or failed, leaves the server's log as DIR/server.log.
 Run with: python3 -I scripts/api_fuzz.py run ... (from anywhere); the
 schemathesis tree is pinned with hashes in
 scripts/schemathesis-requirements.txt. scripts/test_api_fuzz.py tests the
-rules; CI's api-fuzz job runs the whole fuzz on each push to main and
-every night (CI full), not on a pull request.
+rules; CI's api-fuzz job runs the whole fuzz on a pull request from a
+branch of this repository and every night (CI full).
 """
 
 from __future__ import annotations

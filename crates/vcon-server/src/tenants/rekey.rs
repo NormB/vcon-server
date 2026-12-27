@@ -276,6 +276,7 @@ mod rekey_tests {
 
     use super::super::tests::{Fixture, fixture};
     use super::*;
+    use crate::backend::conformance::parties_vcon;
     use crate::catalog::{self, CatalogError};
     use crate::envelope::{self, Context, Key};
     use crate::ids::VersionId;
@@ -407,6 +408,71 @@ mod rekey_tests {
             "the copy names the tenant"
         );
         assert_eq!(f.master_wraps(), 2, "the new tenant key's wrap is counted");
+    }
+
+    /// An erasure holds its tenant's Store from its first step to its last,
+    /// and a rotation waits for whoever holds it: the new version is never
+    /// stored under a key that is gone.
+    #[test]
+    fn a_rekey_waits_for_an_erasure_between_its_steps() {
+        let f = fixture();
+        let id = f.tenants.create(Actor::Cli, "acme", None).expect("made");
+        let old = f.tenant_key(id).id();
+        let store = f.tenants.store(id).expect("store");
+        let (found, body) = parties_vcon("01a07da8-c2bb-83e5-b9a2-279e0d16bc46", "kept");
+        let Ok(Created::New(first)) = store.create(&CALLER, &found, &body) else {
+            panic!("a new vCon")
+        };
+        let (by, request) = (Actor::Key(CALLER.key), crate::erasure::Request::default());
+        let read = store
+            .to_erase(by, found.uuid, first, request, &|_| true)
+            .expect("reads");
+        let rewritten = store.rewrite(read, None, 1 << 20).expect("rewrites");
+
+        std::thread::scope(|s| {
+            let (done, ended) = std::sync::mpsc::channel();
+            let tenants = &f.tenants;
+            s.spawn(move || {
+                done.send(tenants.rekey_tenant(Actor::Cli, id))
+                    .expect("the test listens");
+            });
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while tenants.store(id).is_ok() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the rotation closes the tenant"
+                );
+                std::thread::yield_now();
+            }
+            assert!(
+                ended
+                    .recv_timeout(std::time::Duration::from_millis(100))
+                    .is_err(),
+                "it waits for the erasure"
+            );
+            store.write_erasure(rewritten).expect("the erasure ends");
+            drop(store);
+            ended
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .expect("the rotation ends once the erasure has")
+                .expect("rotated");
+        });
+
+        assert_ne!(f.tenant_key(id).id(), old, "the tenant has a new key");
+        let store = f.tenants.store(id).expect("store");
+        let read = store.get(&CALLER, found.uuid).expect("reads");
+        let now: serde_json::Value = serde_json::from_slice(&read.body).expect("JSON");
+        assert_eq!(
+            now["parties"][0],
+            serde_json::json!({}),
+            "the party is erased"
+        );
+        assert_eq!(now["parties"][1]["name"], "Bob", "and the other is not");
+        assert_eq!(
+            store.rows_under_other_keys(),
+            Ok(0),
+            "nothing is left under the old key"
+        );
     }
 
     #[test]

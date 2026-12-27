@@ -51,8 +51,9 @@ warnings=(-O1 -g -Wall -Wextra -Werror)
 die() { echo "libvcon.sh: $*" >&2; exit 1; }
 rules() { python3 -I "$root/scripts/libvcon_rules.py" "$@"; }
 
-# The version a Cargo.toml on standard input gives.
-number() { sed -n 's/^version = "\(.*\)"$/\1/p' | head -1; }
+# The version a Cargo.toml on standard input gives. All of it is read: a
+# writer whose reader ends early fails, and with it the pipe.
+number() { sed -n 's/^version = "\(.*\)"$/\1/p' | sed -n 1p; }
 
 version() { number < "$crate/Cargo.toml"; }
 

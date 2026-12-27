@@ -28,7 +28,7 @@ def run(status="completed", conclusion="success", name="CI full success", app="g
 
 HEAD = "c" * 40
 BY = f"PR #7, head {HEAD}"
-FULL, TIERS = f"CI full proven by {BY}", f"CI full success, tiers 1 and 2 proven by {BY}"
+FULL, TIERS = f"CI full proven by {BY}", f"CI tiers 1 and 2 proven by {BY}, tier 3 left to the night"
 
 
 def proof(level="full", pr=7, head=HEAD, why=""):
@@ -39,71 +39,85 @@ def no_proof():
     raise AssertionError("a round that ran needs no proof")
 
 
+def verdict(check_runs, prove, tier_3=False):
+    return gate.verdict(check_runs, prove, tier_3)
+
+
 class ProvenRounds(unittest.TestCase):
     """The names that say a pull request proved the round are checked."""
 
     def test_a_round_proven_whole_passes_when_the_proof_holds(self):
-        self.assertEqual(gate.verdict([run(name=FULL)], proof)[0], "pass")
+        for tier_3 in (False, True):
+            self.assertEqual(verdict([run(name=FULL)], proof, tier_3)[0], "pass")
 
-    def test_tier_3_run_here_passes_with_the_two_others_proven(self):
-        for level in ("tiers", "full"):
-            self.assertEqual(gate.verdict([run(name=TIERS)], lambda: proof(level))[0], "pass", level)
+    def test_tiers_1_and_2_are_enough_for_a_patch_release_alone(self):
+        self.assertEqual(verdict([run(name=TIERS)], lambda: proof("tiers"))[0], "pass")
+        state, why = verdict([run(name=TIERS)], lambda: proof("tiers"), True)
+        self.assertEqual(state, "fail")
+        self.assertIn("tier 3 did not run on the tree", why)
+
+    def test_tier_3_passed_later_on_the_head_or_the_commit_is_enough_for_any(self):
+        self.assertEqual(verdict([run(name=TIERS)], lambda: proof("full"), True)[0], "pass")
+        self.assertEqual(verdict([run(name=TIERS), run(id=2)], lambda: proof("tiers"), True)[0], "pass")
+        running = run(status="in_progress", conclusion=None, id=2)
+        self.assertEqual(verdict([run(name=TIERS), running], lambda: proof("tiers"), True)[0], "wait")
+
+    def test_which_tags_need_tier_3(self):
+        for tag, needed in (("v0.8.0", True), ("v1.0.0", True), ("v0.8.0-rc.1", True), ("v0.7.4", False), ("v0.7.10", False), ("v0.7.4-rc.0", False)):
+            self.assertIs(gate.needs_tier_3(tag), needed, tag)
 
     def test_a_name_that_claims_more_than_the_proof_gives_does_not_pass(self):
-        state, why = gate.verdict([run(name=FULL)], lambda: proof("tiers"))
+        state, why = verdict([run(name=FULL)], lambda: proof("tiers"))
         self.assertEqual(state, "wait")
         self.assertIn("the proof does not hold", why)
 
     def test_another_pull_request_or_head_does_not_pass(self):
         for other in (proof(pr=8), proof(head="e" * 40), proof("", None, "", "another tree")):
-            self.assertEqual(gate.verdict([run(name=FULL)], lambda: other)[0], "wait", other)
+            self.assertEqual(verdict([run(name=FULL)], lambda: other)[0], "wait", other)
 
     def test_a_red_proven_round_fails(self):
-        self.assertEqual(gate.verdict([run(name=FULL, conclusion="failure")], no_proof)[0], "fail")
+        self.assertEqual(verdict([run(name=FULL, conclusion="failure")], no_proof)[0], "fail")
 
     def test_a_name_that_only_begins_so_is_another_check(self):
         for name in (FULL + "0", "x " + FULL, "CI full proven by PR #7", "ci / CI full success"):
-            self.assertEqual(gate.verdict([run(name=name)], no_proof), ("wait", "no CI full success check on the commit yet"), name)
+            self.assertEqual(verdict([run(name=name)], no_proof), ("wait", "no CI full success check on the commit yet"), name)
 
     def test_the_names_are_those_ci_full_yml_reports(self):
-        spec = importlib.util.spec_from_file_location("ci_success", HERE / "ci_success.py")
-        ci_success = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(ci_success)
-        said = [ci_success.full_name(level, BY) for level in ("", "tiers", "full")]
+        said = [gate.ci_success.full_name(level, BY) for level in ("", "tiers", "full")]
         self.assertEqual([gate.claim(n) for n in said], [("", ""), ("tiers", BY), ("full", BY)])
 
 
 class Verdict(unittest.TestCase):
     def test_a_success_passes(self):
-        self.assertEqual(gate.verdict([run()], no_proof)[0], "pass")
+        self.assertEqual(verdict([run()], no_proof)[0], "pass")
 
     def test_a_success_beside_an_older_failure_passes(self):
         # A failed run, then its rerun that passed.
-        self.assertEqual(gate.verdict([run(conclusion="failure", id=1), run(id=2)], no_proof)[0], "pass")
+        self.assertEqual(verdict([run(conclusion="failure", id=1), run(id=2)], no_proof)[0], "pass")
 
     def test_no_check_yet_waits(self):
-        self.assertEqual(gate.verdict([], no_proof)[0], "wait")
+        self.assertEqual(verdict([], no_proof)[0], "wait")
 
     def test_a_running_check_waits(self):
-        self.assertEqual(gate.verdict([run(status="in_progress", conclusion=None)], no_proof)[0], "wait")
+        self.assertEqual(verdict([run(status="in_progress", conclusion=None)], no_proof)[0], "wait")
 
     def test_a_failure_with_a_rerun_in_progress_waits(self):
-        self.assertEqual(gate.verdict([run(conclusion="failure"), run(status="queued", conclusion=None, id=2)], no_proof)[0], "wait")
+        self.assertEqual(verdict([run(conclusion="failure"), run(status="queued", conclusion=None, id=2)], no_proof)[0], "wait")
 
     def test_only_failures_fail(self):
-        state, why = gate.verdict([run(conclusion="failure", id=1, at="2026-12-17T09:00:00Z"), run(conclusion="cancelled", id=2)], no_proof)
+        state, why = verdict([run(conclusion="failure", id=1, at="2026-12-17T09:00:00Z"), run(conclusion="cancelled", id=2)], no_proof)
         self.assertEqual(state, "fail")
         self.assertIn("cancelled", why, "the newest ending is named")
 
     def test_a_skipped_check_does_not_pass(self):
         # A skipped aggregator would pass a ruleset; it must not pass here.
-        self.assertEqual(gate.verdict([run(conclusion="skipped")], no_proof)[0], "fail")
+        self.assertEqual(verdict([run(conclusion="skipped")], no_proof)[0], "fail")
 
     def test_another_apps_check_of_that_name_does_not_count(self):
-        self.assertEqual(gate.verdict([run(app="someone-else")], no_proof)[0], "wait")
+        self.assertEqual(verdict([run(app="someone-else")], no_proof)[0], "wait")
 
     def test_another_check_does_not_count(self):
-        self.assertEqual(gate.verdict([run(name="CI success")], no_proof)[0], "wait")
+        self.assertEqual(verdict([run(name="CI success")], no_proof)[0], "wait")
 
 
 class Clock:
@@ -156,7 +170,7 @@ UNREADABLE = gate.proven_tree.Unreadable("HTTP 502")
 class Wait(unittest.TestCase):
     def go(self, answers, max_wait=300, poll=60):
         clock, out, err, github = Clock(), io.StringIO(), io.StringIO(), FakeGitHub(answers)
-        code = gate.wait(github, SHA, max_wait, poll, clock=clock, sleep=clock.sleep, out=out, err=err)
+        code = gate.wait(github, SHA, "v0.7.4", max_wait, poll, clock=clock, sleep=clock.sleep, out=out, err=err)
         return code, clock, out.getvalue(), err.getvalue(), github.reads
 
     def test_it_waits_for_the_run_to_pass(self):
@@ -188,7 +202,7 @@ class Wait(unittest.TestCase):
 
     def test_bad_arguments_exit_2(self):
         err = io.StringIO()
-        self.assertEqual(gate.main(["ci_full_gate.py", "wait", "r", SHA, "--poll", "0"], github=FakeGitHub, err=err), 2)
+        self.assertEqual(gate.main(["ci_full_gate.py", "wait", "r", SHA, "v0.7.4", "--poll", "0"], github=FakeGitHub, err=err), 2)
 
 
 NOW = datetime.datetime(2026, 12, 25, 12, tzinfo=datetime.timezone.utc)
@@ -260,7 +274,8 @@ class Nights(unittest.TestCase):
     def test_no_run_or_an_old_one_refuses(self):
         self.assertIn("no finished run", self.problem([]))
         self.assertIn("no finished run", self.problem([night(event="pull_request")]))
-        self.assertIn("9 days ago", self.problem([night(at="2026-12-16T03:17:00Z")]))
+        self.assertIn("2 days ago", self.problem([night(at="2026-12-23T03:17:00Z")]))
+        self.assertIsNone(self.problem([night(at="2026-12-24T03:17:00Z")]), "last night's has not run yet")
 
     def test_only_a_later_success_on_the_proven_head_clears_a_red_night(self):
         self.assertIsNone(self.problem([night("failure")], [on_pr()]))
@@ -268,7 +283,7 @@ class Nights(unittest.TestCase):
         self.assertIsNotNone(self.problem([night("failure")], [on_pr("failure")]))
         self.assertIsNotNone(self.problem([night("failure")], [on_pr()], proven=""))
 
-    def test_five_minutes_of_fuzzing_do_not_clear_a_red_hour(self):
+    def test_a_minute_of_fuzzing_does_not_clear_a_red_hour(self):
         self.assertIn("ended failure", self.problem([night("failure")], [on_pr()], "clusterfuzzlite.yml"))
         self.assertIsNone(self.problem([night("failure")], [on_pr(event="workflow_dispatch")], "clusterfuzzlite.yml"))
         # Nor an hour that failed on the same head.
@@ -276,10 +291,30 @@ class Nights(unittest.TestCase):
         self.assertIn("tagged tree ended failure", self.problem([night()], [hour, on_pr(at="2026-12-25T09:00:00Z")], "clusterfuzzlite.yml"))
         self.assertIsNone(self.problem([night()], [on_pr()], "clusterfuzzlite.yml"), "a green one holds nothing")
 
-    def go(self, pulls=(), head=None, **changed):
-        runs = {(w, "main"): [night()] for w in gate.NIGHTS} | {(k, "main"): v for k, v in changed.items()} | {(k, "head"): v for k, v in (head or {}).items()}
+    def test_a_push_run_of_ci_full_says_nothing_of_tier_3(self):
+        push = night(at="2026-12-25T10:00:00Z", event="push", id=3)
+        self.assertIn("ended failure", self.problem([push, night("failure")], workflow="ci-full.yml"))
+        self.assertIsNone(self.problem([push, night("failure")]), "kani.yml's runs what it always runs")
+        # After a fast-forward merge the head is the tagged commit, and the
+        # push run is one of the head's.
+        of_head = on_pr(at="2026-12-25T10:00:00Z", event="push")
+        self.assertIn("ended failure", self.problem([push, night("failure")], [of_head], "ci-full.yml", proven=SHA))
+        self.assertIn("ended failure", self.problem([push, night("failure")], [of_head], "ci-full.yml"))
+        by_hand = on_pr(event="workflow_dispatch")
+        self.assertIsNone(self.problem([night("failure")], [by_hand], "ci-full.yml"))
+
+    def go(self, pulls=(), head=None, check=TIERS, **changed):
+        every = (*gate.NIGHTS, gate.TIER3_NIGHT)
+        runs = {(w, "main"): [night()] for w in every} | {(k, "main"): v for k, v in changed.items()} | {(k, "head"): v for k, v in (head or {}).items()}
         out, err = io.StringIO(), io.StringIO()
-        return gate.nights(FakeGitHub(runs=runs, pulls=pulls), SHA, now=NOW, out=out, err=err), err.getvalue()
+        return gate.nights(FakeGitHub([[run(name=check)]], runs, pulls), SHA, now=NOW, out=out, err=err), err.getvalue()
+
+    def test_a_red_night_of_tier_3_holds_only_a_tree_tier_3_did_not_pass_on(self):
+        red = {"ci-full.yml": [night("failure")]}
+        code, err = self.go(**red)
+        self.assertEqual(code, 1)
+        self.assertIn("gh workflow run ci-full.yml --ref main", err)
+        self.assertEqual(self.go(check="CI full success", **red), (0, ""))
 
     def test_a_red_check_of_the_merged_head_is_found_though_nothing_is_proven(self):
         for fork in (False, True):
@@ -299,7 +334,7 @@ class Nights(unittest.TestCase):
 
     def test_every_workflow_is_asked_and_one_red_is_enough(self):
         self.assertEqual(self.go(), (0, ""))
-        for workflow in gate.NIGHTS:
+        for workflow in (*gate.NIGHTS, gate.TIER3_NIGHT):
             prove, gate.proven_tree.prove = gate.proven_tree.prove, lambda github, sha: proof("", None, "")
             try:
                 code, err = self.go(**{workflow: [night("failure")]})
@@ -325,7 +360,7 @@ class TheReleaseWorkflow(unittest.TestCase):
         steps = [s for s in version["steps"] if "scripts/ci_full_gate.py wait" in str(s.get("run", ""))]
         self.assertEqual(len(steps), 1, "one step runs the gate")
         step = steps[0]
-        self.assertIn('"$GITHUB_SHA"', step["run"])
+        self.assertIn('"$GITHUB_SHA" "$GITHUB_REF_NAME"', step["run"])
         self.assertIn("refs/tags/", str(step.get("if", "")), "only a tag is held to it")
         self.assertEqual(version["permissions"], {"contents": "read", "checks": "read", "pull-requests": "read", "actions": "read"})
         nights = [s for s in version["steps"] if "scripts/ci_full_gate.py nights" in str(s.get("run", ""))]

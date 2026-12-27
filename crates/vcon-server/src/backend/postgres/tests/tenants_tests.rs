@@ -65,8 +65,8 @@ mod on_a_server {
     use crate::fs::OsFs;
     use crate::ids::{TenantId, VersionId};
     use crate::retention::Retention;
-    use crate::store::Caller;
     use crate::store::pending::Writers;
+    use crate::store::{Caller, Created, EraseError, StoreError};
     use crate::tenants::{BackupError, RegistryError, Removal, TenantError, Tenants};
 
     /// A deployment: a migrated database, a bucket, a data directory and a
@@ -350,6 +350,38 @@ mod on_a_server {
         found.uuid
     }
 
+    /// Ends the session that holds the server's lock, as a failover ends it,
+    /// and rotates the key of `tenant` with a command that then has the
+    /// database to itself. The server's other connections go on.
+    fn rotate_beside_the_server(w: &World, tenant: TenantId) -> (Catalogs, Tenants) {
+        let ended = wait(async {
+            let admin = w.db.admin().await;
+            admin
+                .query_one(
+                    "SELECT count(pg_terminate_backend(l.pid, 10000)) FROM pg_locks l \
+                     JOIN pg_database d ON d.oid = l.database \
+                     WHERE d.datname = current_database() AND l.locktype = 'advisory'",
+                    &[],
+                )
+                .await
+                .expect("ends the session")
+                .get::<_, i64>(0)
+        });
+        assert_eq!(ended, 1, "the one connection that held a lock");
+        let (catalogs, objects) = w.places(Sharing::Alone);
+        let command = Tenants::open_in(
+            &w.data(),
+            w.master("master.key"),
+            Arc::new(OsFs),
+            TestClock::at(conformance::START),
+            objects,
+            &catalogs,
+        )
+        .expect("the command has the database to itself");
+        command.rekey_tenant(Actor::Cli, tenant).expect("rotates");
+        (catalogs, command)
+    }
+
     fn names(tenants: &Tenants) -> Vec<String> {
         tenants
             .list(Actor::Cli)
@@ -490,33 +522,7 @@ mod on_a_server {
         let id = server.create(Actor::Cli, "acme", None).expect("makes");
         let uuid = store_one(&server, id, 1);
         let store = server.store(id).expect("the server's open store");
-        // The session that holds the server's lock ends, as a failover ends
-        // it; the pool's other connections go on.
-        let ended = wait(async {
-            let admin = w.db.admin().await;
-            admin
-                .query_one(
-                    "SELECT count(pg_terminate_backend(l.pid, 10000)) FROM pg_locks l \
-                     JOIN pg_database d ON d.oid = l.database \
-                     WHERE d.datname = current_database() AND l.locktype = 'advisory'",
-                    &[],
-                )
-                .await
-                .expect("ends the session")
-                .get::<_, i64>(0)
-        });
-        assert_eq!(ended, 1, "the one connection that held a lock");
-        let (catalogs, objects) = w.places(Sharing::Alone);
-        let command = Tenants::open_in(
-            &w.data(),
-            w.master("master.key"),
-            Arc::new(OsFs),
-            TestClock::at(conformance::START),
-            objects,
-            &catalogs,
-        )
-        .expect("the command has the database to itself");
-        command.rekey_tenant(Actor::Cli, id).expect("rotates");
+        let (catalogs, command) = rotate_beside_the_server(&w, id);
 
         let who = Caller {
             key: Key::generate().expect("key").id(),
@@ -542,6 +548,58 @@ mod on_a_server {
                 .is_ok(),
             "the vCon reads under the new key"
         );
+        stop((catalogs, command));
+    }
+
+    /// An erasure destroys every other version of its vCon. One that ended
+    /// under a rotated key would leave a single version that no key opens.
+    #[test]
+    fn an_erasure_does_not_end_under_a_key_rotated_between_its_steps() {
+        let w = world();
+        let (_catalogs, server) = w.serve();
+        let id = server.create(Actor::Cli, "acme", None).expect("makes");
+        let store = server.store(id).expect("the server's open store");
+        let who = conformance::caller();
+        let mut kept = Vec::new();
+        let [with_object, without] = [1, 2].map(|n| {
+            let (found, body) = conformance::parties_vcon(&conformance::uuid(n), "kept");
+            let Ok(Created::New(first)) = store.create(&who, &found, &body) else {
+                panic!("vCon {n} is new")
+            };
+            let request = crate::erasure::Request::default();
+            let read = store
+                .to_erase(Actor::Key(who.key), found.uuid, first, request, &|_| true)
+                .expect("reads");
+            kept.push((found.uuid, first, body));
+            store.rewrite(read, None, 1 << 20).expect("rewrites")
+        });
+
+        // The key is rotated when the first erasure has stored its object.
+        // The second one has not begun to write.
+        let mut rotated = None;
+        let ended = conformance::stopped(
+            &store,
+            |store| store.write_erasure(with_object),
+            || rotated = Some(rotate_beside_the_server(&w, id)),
+        );
+        let (catalogs, command) = rotated.expect("rotated between the steps");
+        let refused = Err(EraseError::Store(StoreError::Io));
+        assert_eq!(ended, refused, "the one that had stored its object");
+        assert_eq!(
+            store.write_erasure(without),
+            refused,
+            "the one that had stored nothing"
+        );
+
+        assert_eq!(w.rows(id, "version"), 2, "none was added or destroyed");
+        let under_new = command.store(id).expect("the store");
+        for (n, (uuid, first, body)) in (1..).zip(kept) {
+            let read = under_new.get(&who, uuid).expect("reads under the new key");
+            assert_eq!(read.version, first, "vCon {n} is at the version it had");
+            assert_eq!(read.body, body, "vCon {n} is whole");
+        }
+        assert_eq!(under_new.check(), Ok(vec![]), "no version lost its object");
+        drop(under_new);
         stop((catalogs, command));
     }
 

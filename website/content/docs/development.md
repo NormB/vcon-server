@@ -487,6 +487,7 @@ sanitizer error. Fuzzing needs the nightly toolchain named in
 cargo install cargo-fuzz --version 0.13.2 --locked
 scripts/fuzz.sh list                  # the targets
 scripts/fuzz.sh run inspect 60        # run one target for 60 seconds
+scripts/fuzz.sh smoke 60              # build once, run every target for 60 seconds
 scripts/fuzz.sh plant inspect         # plant a panic, expect the target to find it
 ```
 
@@ -683,10 +684,16 @@ that was to be destroyed, or accepts what was to be refused:
 | `erasure` | `erasure.rs`, the rewrite that erases one party from a body | 306 | the unit tests of `vcon-server` |
 | `keys` | `envelope.rs` and `envelope/` (sealing, wrapping, the locked page, the column blobs), `key_wrap.rs` and `key_wrap/` (the root key's backend), `secret_file.rs` | 237 | the unit tests of `vcon-server` |
 | `signature` | `signature.rs`, whether a signed vCon needs a signature by a trusted key; the verifying is in the `vcon` library | 17 | the unit tests of `vcon-server` |
-| `vcon` | the `vcon` library: what the server accepts as a vCon (form, `critical`, gzip, JSON, uuid), whether a trusted key signed it, and what it writes | 1785 | every test of `vcon` |
+| `vcon` | the `vcon` library: what the server accepts as a vCon (form, `critical`, gzip, JSON, uuid), whether a trusted key signed it, and what it writes | 1785 | every test of `vcon`, with the `aws-lc` feature |
 
 The counts are of 2026-12-18; `scripts/mutants.sh list <group>` prints
-today's.
+today's. The code for OpenSSL and the tests against live services are left
+out: no test build of these runs compiles them.
+
+The unit tests of `vcon-server` run under cargo-nextest, each in a process
+of its own. Each test program may take 3 GiB of memory (`MUTANTS_MEMORY`, in
+bytes), so a mutant that takes memory without end is caught and does not
+take the machine with it.
 
 ```sh
 cargo install --locked cargo-mutants --version 27.1.0
@@ -850,7 +857,7 @@ git config core.hooksPath .githooks
   suite: CI's job "fmt, clippy, tests", which "CI success" needs, runs the
   workspace's tests under nextest (each test under the deadline in
   `.config/nextest.toml`), the doc tests and the fuzz package's own tests;
-  the job "postgres feature tests, packages", which "CI extended success"
+  the job "postgres and fleet feature tests", which "CI extended success"
   needs, runs the server's tests again with the `postgres` feature, which
   is off by default (every target; without `backend-tests` none of them
   needs a database, and `scripts/check_test_runner.py` holds CI to a run
@@ -948,10 +955,11 @@ signed and shows as verified on GitHub.
 scenarios have not passed on the pushed commit. A push to any other branch
 names the scenarios it needs (`docs scenarios: <names>: not required before
 a push to refs/heads/<branch>; CI runs them on <commit> ...`) and passes:
-a pull request runs the few scenarios of `PULL_REQUEST_SCENARIOS`, which
-"CI success" needs. A release pull request runs every scenario, and so does
-CI full (`ci-full.yml`) at night; on `main` it runs those the pull request
-did not (see [What runs when](#what-runs-when)). Until the gate audit of 2026-12-02 every
+a pull request runs the scenarios of `PULL_REQUEST_JOBS`, which
+"CI success" needs, and one of `NIGHT_SCENARIOS` when it changes that
+scenario's own commands. CI full (`ci-full.yml`) runs every scenario at
+night, and so does the pull request of a release X.Y.0 (see [What runs
+when](#what-runs-when)). Until the gate audit of 2026-12-02 every
 branch push needed them too, a repeat of those jobs that took 1086 seconds
 (median) and waited 398 seconds for the build slot. A landing of a head CI
 ran green needs no local run (CI's job on the tip counts, below). To run
@@ -1236,9 +1244,33 @@ release commit on, before the release exists. It holds no download command
 with a version.
 
 The steps of a release are therefore: land the release commit (its Pages
-run ends held), wait for `main`'s CI, push the signed tag, and let
-`release.yml` run to its end, its job `site` included; the site names the
-release when that job has passed.
+run ends held), push the signed tag, and let `release.yml` run to its end,
+its job `site` included; the site names the release when that job has
+passed. The merge itself starts the release's builds: `release.yml` runs on
+`main` when the version has no tag yet, and attests what it built. The tag's
+run waits for CI full and for that run (`scripts/release_run.py` finds it,
+and asks that its latest attempt compared, tried and attested the files),
+verifies that each file has an attestation of this workflow for the tagged
+commit, signs the checksums, and
+publishes the GitHub release and the crates side by side. When that run
+failed or its files are gone (they are kept for 30 days), the tag's run makes
+its own.
+
+When the tag's job `sign` refuses the files of `main`'s run, nothing is
+published. To make the tag build its own, run all jobs of `main`'s run again:
+the tag exists, so it builds nothing, and the tag no longer takes its files.
+When it has ended, run all jobs of the tag's run again:
+
+```sh
+SHA=$(git rev-parse "v$VERSION^{commit}")
+gh run list --workflow release.yml --commit "$SHA"    # both runs, with their ids
+gh run rerun <id of main's run>
+gh run watch <id of main's run>
+gh run rerun <id of the tag's run>
+```
+
+A run by hand on `main` before the tag proves nothing more, unless
+`release.yml` itself changed since the last release.
 
 ```sh
 npm ci --prefix site-tests
@@ -1381,7 +1413,10 @@ own PostgreSQL, and the container page with Docker on the runner. The
 how-to scenarios get the server built from the commit under test; a
 scenario whose pages need a cargo feature the default build lacks names it
 (`features`), and CI gives it a server built with that feature
-(`docs_test.py artifact <scenario>` names the artifact). The release scenarios download the release that the install page
+(`docs_test.py artifact <scenario>` names the artifact). A job of CI runs
+the scenarios of one line of `docs_test.py jobs`, each also after another
+failed: the run's page shows an error `how-to <scenario> failed` for each,
+and the job's log has a group for it. The release scenarios download the release that the install page
 names. Until that release is published and its assets are pinned, they
 download the newest pinned release and say so.
 
@@ -1437,6 +1472,7 @@ that is not one of the pins.
 python3 -I scripts/test_docs_test.py                    # the runner's own tests
 python3 -I scripts/docs_test.py lint                    # the rules every tested page keeps
 python3 -I scripts/docs_test.py list                    # the scenarios
+python3 -I scripts/docs_test.py jobs                    # CI's jobs of them
 cargo build -p vcon-server
 python3 -I scripts/docs_test.py run foreground --binary target/debug/vcon-server
 ```
@@ -1469,7 +1505,8 @@ coverage summary for the deploy, and fails if the test output cannot be
 counted); the console's
 browser tests; the package check; the scan for AI attribution and personal
 data over every tracked file; the `.bestpractices.json` link check; `scripts/check-site.sh`;
-and `scripts/icons.py --check`. A coverage job runs the same tests under
+and `scripts/icons.py --check`. The checks that build nothing are steps of
+one job, `scan`. A coverage job runs the same tests under
 `cargo llvm-cov` and sends the result to Codecov. Each Friday, by hand,
 and on a pull request that changes the workflow or
 `scripts/published_metrics.py`, `.github/workflows/branch-coverage.yml`
@@ -1479,16 +1516,20 @@ writes the share of branches the tests take to the run's summary
 (`scripts/published_metrics.py --branch-coverage`); it holds no floor yet,
 and fails only when a test fails or no branch was counted. The how-to jobs run `scripts/docs_test.py`
 for each scenario it lists, against the server built from the commit (see
-[the how-to pages are tested](#the-how-to-pages-are-tested)). One fuzz job per target
-runs it for 60 seconds, then `scripts/fuzz.sh plant` for it; the targets are
-read from `fuzz/Cargo.toml`, so a new one joins with no list to edit. A
-crash input is kept as a workflow artifact for 7 days.
+[the how-to pages are tested](#the-how-to-pages-are-tested)). Every night,
+four fuzz jobs run `scripts/fuzz.sh plant` for a quarter of the targets
+each; the targets are
+read from `fuzz/Cargo.toml`, so a new one joins with no list to edit.
 `.github/workflows/kani.yml` runs the [proofs](#proofs) and their planted
 faults.
 [ClusterFuzzLite](https://google.github.io/clusterfuzzlite/) builds the same
 targets in its own image (`.clusterfuzzlite/`) and runs them for an hour in
-all every night, and for five minutes on a pull request that changes a
-module they call (`.github/workflows/clusterfuzzlite.yml`). Each action and
+all every night. On a pull request that changes a module they call, the same
+workflow (`.github/workflows/clusterfuzzlite.yml`) runs `scripts/fuzz.sh
+smoke 60` instead, which builds the targets once and runs each for 60
+seconds; a crash input is kept as a workflow artifact for 7 days. A change
+to `.clusterfuzzlite/` is first built at night, or by hand on its branch:
+`gh workflow run clusterfuzzlite.yml --ref <branch>`. Each action and
 each downloaded tool is pinned by commit or by sha256; for actions, the scan
 job and the commit hook check it (see
 [adding a GitHub Action](#adding-a-github-action)), and for release assets,
@@ -1498,24 +1539,26 @@ job and the commit hook check it (see
 ### What runs when
 
 **Purpose:** each change is checked once, on the tree that lands, and the
-slow checks run where they do not hold a change up. Nothing is left out.
+slow checks run where they do not hold a change up. Nothing is left out: what
+a pull request does not run, the next night does, and a red night holds the
+next release.
 
 | Workflow | Pull request | Push to `main` | Schedule (UTC) |
 |---|---|---|---|
-| CI (`ci.yml`) | tiers 1 and 2; all three on a release branch | as CI full | |
-| CI full (`ci-full.yml`) | | the tiers the pull request did not pass on the same tree, and always the messages of the commits pushed | every night, all of it |
+| CI (`ci.yml`) | tiers 1 and 2; all three for a release X.Y.0 | as CI full | |
+| CI full (`ci-full.yml`) | | all of it when no pull request proved the tree, and always the messages of the commits pushed | every night, all of it |
 | CodeQL | yes | when no pull request proved the tree | every night |
 | OSV-Scanner | yes | yes | Wednesdays |
 | DCO, Contract | yes | | |
 | Sanitizers (Miri, AddressSanitizer) | when it changes unsafe code, `libvcon` or a `Cargo` file | | every night |
 | Kani proofs | when it changes the code under proof | | every night |
-| ClusterFuzzLite | when it changes a module a fuzz target calls | | every night |
+| ClusterFuzzLite | when it changes a module a fuzz target calls: each target for 60 seconds | | every night, an hour |
 | Mutation testing | | | Sundays |
 | Branch coverage, reproducible build, upgrade matrix | branch coverage and the matrix, when their own files change | | weekly |
 | OpenSSF Scorecard | | yes | Mondays |
 | CI images | when an image changes | when an image changes | |
 | Website (`pages.yml`) | | after CI full passed | |
-| Release (`release.yml`) | when it changes the build; nothing is published | | a tag |
+| Release (`release.yml`) | when it changes the build; nothing is published | when the version has no tag yet: the builds the tag will publish | a tag |
 
 Every scheduled workflow also runs by hand:
 `gh workflow run <file> --ref main`.
@@ -1535,6 +1578,7 @@ the push when GitHub's answers show all of this:
 - `CI extended success` passed there, which proves tiers 1 and 2. When `CI
   full success` passed too, all three tiers are proven.
 
+Tier 3 is left to the night when only the first two are proven.
 Anything else proves nothing, and everything runs: a direct push, another
 tree, a missing, skipped or red check, an answer that cannot be read.
 A squash has a message no pull request checked, so CI full's first job
@@ -1547,7 +1591,7 @@ differ:
 | Name of the check | Meaning |
 |---|---|
 | `CI full success` | every tier ran on this commit |
-| `CI full success, tiers 1 and 2 proven by PR #N, head <sha>` | tier 3 ran on this commit; the others passed in the pull request |
+| `CI tiers 1 and 2 proven by PR #N, head <sha>, tier 3 left to the night` | tiers 1 and 2 passed in the pull request; nothing ran on this commit |
 | `CI full proven by PR #N, head <sha>` | every tier passed in the pull request |
 
 To see why a push was not proven, read the step "Has the pull request passed
@@ -1564,13 +1608,17 @@ To run everything on a proven commit all the same, run CI full by hand:
 **When a night is red.** The run's last job opens the issue "Nightly
 <workflow> failed", or comments on the one still open
 (`scripts/night_issue.py`); a night that its time limit canceled counts as
-failed. For Sanitizers, Kani and ClusterFuzzLite,
+failed. For Sanitizers, Kani, ClusterFuzzLite and, unless tier 3 passed on
+the tagged tree, CI full,
 `scripts/ci_full_gate.py nights` then refuses a release tag. It refuses one
 too while the newest run on the tagged tree, on `main` or on the head of the
-merged pull request, is red or still running. Fix the cause, then run the
-workflow on `main`. A later green run on a pull request's head whose tree is
+merged pull request, is red or still running, and when the last finished
+night is more than 2 days old. The refusal names the command that runs the
+workflow on `main` now, `gh workflow run <file> --ref main`: fix the cause,
+run it, then run the release's failed job again; no need to wait for the
+night. A later green run on a pull request's head whose tree is
 the tagged one clears a red night as well, but for ClusterFuzzLite, which
-fuzzes a pull request for five minutes only.
+runs each target of a pull request for a minute only.
 `scripts/test_heavy_checks.py` holds the paths that start these workflows on
 a pull request to the source: a file that gains `unsafe`, a proof or a fuzz
 target must be on the list.
@@ -1579,28 +1627,33 @@ target must be on the list.
 
 A pull request waits for one required check of `ci.yml`, `CI success`,
 and the jobs it needs took from 11 to 32 minutes in the pull requests'
-green runs of 2026-12-18, by how busy GitHub's runners were.
+green runs of 2026-12-18, by how busy GitHub's runners were: the account runs
+20 jobs at once, over all its repositories, so a job saved is a wait saved.
 Each job of `ci.yml` is in one tier, by its job-level condition
 (`scripts/ci_success.py check` holds the rule):
 
 | Tier | Runs | Verdict | Jobs |
 |---|---|---|---|
-| 1 | every pull request | `CI success`, required | fmt, clippy, tests; the client examples; the perf gate; the scan; commit messages; cargo-deny; the website (two parts); the logo files; the console; the CI images; the Lean model; the JOSE cross-check; the how-to runner and the scenarios `foreground`, `foreground-fedora` and `systemd` |
-| 2 | a pull request from a branch of this repository, never a fork's | `CI extended success`, not required | the `postgres` feature's tests and the package check, and the git hooks, on aarch64; coverage, RustFS, the PostgreSQL catalog (18), the key backends (OpenBao and Vault transit), and the server on the system's OpenSSL (Debian 13) |
-| 3 | a release pull request (head branch `release/...` or `release-...` of this repository), and `ci-full.yml`: each night at 02:07 UTC, by hand, and each push to `main` that no release pull request proved | `CI full success` | every job of tiers 1 and 2, every how-to scenario, the fuzz targets, MinIO, the scale harness and the API schema fuzz |
+| 1 | every pull request | `CI success`, required | fmt, clippy, tests; the client examples; the perf gate; the scan, with commit messages, the logo files and the CI images; cargo-deny; the website (two parts); the console; the Lean model; the JOSE cross-check; `libvcon`; the how-to scenarios of `PULL_REQUEST_JOBS`, in two jobs |
+| 2 | a pull request from a branch of this repository, never a fork's | `CI extended success`, not required | the `postgres` and `fleet` features' tests, the package check and the git hooks, on aarch64; coverage, RustFS, MinIO, the PostgreSQL catalog (18), the key backends (OpenBao and Vault transit), the API schema fuzz, the scale harness, and the server on the system's OpenSSL (Debian 13) |
+| 3 | the pull request of a release X.Y.0 (head branch `release/X.Y.0` or `release-X.Y.0` of this repository), and `ci-full.yml`: each night at 02:07 UTC, by hand, and a push to `main` that no pull request proved | `CI full success` | every job of tiers 1 and 2; the planted panic of each fuzz target; the how-to scenarios of `NIGHT_SCENARIOS` (Let's Encrypt, and the install with cargo and from source) |
 
-Which job went where follows what each caught in the 20 pull requests
-before 2026-12-17: a job that caught a defect no other job caught stayed
-in tier 1, and a job that never failed, or failed only beside a tier-1 job,
-moved out. The three scenarios of tier 1 caught #435's defect; the other
-scenarios never failed alone.
+**The rule for tier 3** is at the top of `scripts/ci_success.py`: a check goes
+there when it takes long and found nothing in 60 days that another check did
+not find. The night runs it, and a red night is an issue and holds the next
+tag. A how-to scenario of tier 3 also runs on the pull request that changes
+its own commands. Which job is where follows what each caught in the 60
+days before 2026-12-27.
 
-A release tag is built only from a commit whose tree passed all three
-tiers: `release.yml`'s version job runs `scripts/ci_full_gate.py wait`,
+A release tag is built only from a commit whose tree passed tiers 1 and 2,
+and for a release X.Y.0 tier 3 too; for another release the newest night of
+tier 3 must be green. `release.yml`'s version job runs
+`scripts/ci_full_gate.py wait`,
 which waits up to two hours for CI full's check of the GitHub Actions app on
 the tagged commit and refuses the tag when it failed or did not come. When
 the check's name says that a pull request proved the commit, the job makes
-that proof again. When the tagged commit is `main`'s tip and has no run, run
+that proof again. When the tagged commit is `main`'s tip and has no run, or a
+release X.Y.0 lacks tier 3, run
 it by hand: `gh workflow run ci-full.yml --ref main`. `pages.yml` deploys
 from CI full's run of the commit it deploys, and takes the home page's
 numbers from the run that tested its tree
@@ -1643,8 +1696,8 @@ to `ghcr.io/normb/vcon-server/<name>` with an attestation of its build
 provenance. Jobs name each image by digest. To change an image, edit its
 Dockerfile, push the branch, take the new digest from that run's summary,
 and replace the old digest wherever
-`python3 -I scripts/ci_images.py check-refs` finds it. CI's `ci images`
-job fails while a pinned image's label is not the sha256 of this tree's
+`python3 -I scripts/ci_images.py check-refs` finds it. CI's `scan` job
+fails while a pinned image's label is not the sha256 of this tree's
 Dockerfile and target.
 
 A new image has no digest until its first push publishes it, and
@@ -1919,15 +1972,19 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
 - **Verify.** `compare` prints one line per count, the baseline's number,
   the measured one and the change, then `every metric is inside its
   tolerance`, and exits 0.
-- **Troubleshoot.** Exit 1 names each count that is `worse` or `better`
+- **Troubleshoot.** Exit 1 names each count that is `worse`
   past its tolerance, measured with other inputs, or not held. A change
-  that costs more or less on purpose commits the new baseline. Take it
-  from the job's `perf-measured` artifact, or the baseline `compare`
-  prints on stdout, and write it with `python3 -I scripts/perf_gate.py
-  update scripts/perf-baseline.json perf-measured.json`. That command
-  keeps each tolerance. The commit says why the count moved; CI never
-  writes the baseline. `better` fails too, so the baseline follows an
-  improvement down and a later regression cannot hide in the gap. Exit 2:
+  that costs more on purpose commits the new baseline: the file
+  `perf-baseline.json` of the job's `perf-measured` artifact, which
+  `compare` also prints on stdout, or `python3 -I scripts/perf_gate.py
+  update scripts/perf-baseline.json perf-measured.json`. Both
+  keep each tolerance. The commit says why the count moved; CI never
+  writes the baseline. A count that is `better` past its tolerance passes,
+  with a notice on the run's page and a new baseline that moves only such
+  counts. Commit it with the next change: until then a regression can hide
+  in the gap, so the night opens the issue "The performance baseline can go
+  down" with that baseline in it, or updates it. That night is not red.
+  Exit 2:
   a run failed or a file cannot be read, and the message says which.
   `scripts/test_perf_gate.py`, run by the commit hook, tests every rule
   without valgrind.
@@ -2234,15 +2291,21 @@ the binaries out of the archives and compares each with the second build:
 `identical: <sha256>` and the path, or `NOT reproducible`, both digests and
 the first bytes that differ, and then ends with exit code 1. The jobs that
 attest, release and publish wait for `reproduced`, so a release whose two
-builds differ publishes nothing. The comparison runs for a tag, for a pull
-request that changes what the build reads, and for a run by hand.
+builds differ publishes nothing. The comparison runs at the merge of a
+release, for a pull request that changes what the build reads, for a run by
+hand, and for a tag that finds no such run of its commit. The run that builds
+attests, so the provenance names the run that made the files: `main`'s for a
+release after 0.7.4. The signature over the checksums is made by the tag's
+run, under the identity `release.yml@refs/tags/v<version>` that
+[SECURITY.md](https://github.com/NormB/vcon-server/blob/main/SECURITY.md#verifying-a-release)
+tells users to ask for.
 
 From 0.7.2 `scripts/client-package.sh` packs the client: `archive` makes its
 archive from the release build, and `deb` the Debian package of that archive.
 `reproduced` installs the package on each run, and `attest` makes the ones that
 are released, with their checksums, attestations and SBOM.
 
-What a run proves is in its log: an `identical:` line for each binary and target,
+What a run that built proves is in its log: an `identical:` line for each binary and target,
 with the digest of the binary in that run's archive. Release 0.4.6 was
 made before this job existed. Its `x86_64-unknown-linux-gnu` binary was
 compared afterward by a run of `reproducible.yml` on the tag (the two
@@ -2443,7 +2506,7 @@ The script runs in three places:
 |---|---|---|
 | pre-commit | `index` | HEAD, MERGE_HEAD during a merge, and the merge base of HEAD and `origin/main` |
 | commit-msg | `message <file>` | HEAD's pin: a moved pin is named in the message |
-| pre-push and CI's commit messages job | `commits <sha>...` | each parent of each commit |
+| pre-push and CI's `scan` job | `commits <sha>...` | each parent of each commit |
 
 A refusal names each line of the released part that differs, with its
 line number and the release heading it is under:
@@ -2564,7 +2627,7 @@ gh release download v<version> --repo NormB/vcon-server -p SHA256SUMS.txt -O -
 Publish a release's scale run in the same pull request: the artifact goes
 after 90 days, and a test (crates/vcon-scale/tests/page.rs) asks for the
 run of each release from 0.6.0 on. Take the `scale-t0` artifact of the run
-that tested the release's tree: CI's run of the release pull request (after
+that tested the release's tree: CI's run of the release's pull request (after
 a direct push, the "CI full" run of the commit). Change its label and
 nothing else, and add the row the test prints and the file's entry to
 [scale numbers](@/docs/scale.md#results):

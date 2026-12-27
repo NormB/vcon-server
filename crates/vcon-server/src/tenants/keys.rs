@@ -490,6 +490,28 @@ mod tests {
     }
 
     #[test]
+    fn a_key_is_known_as_revoked_only_after_it_was() {
+        let f = fixture();
+        let t = tenant(&f, "acme");
+        let make = |name| {
+            f.tenants
+                .create_key(Actor::Cli, Some(t), vcon_scopes(), name)
+                .expect("made")
+                .id
+        };
+        let (kept, gone) = (make("kept"), make("gone"));
+        assert_eq!(f.tenants.key_revoked(gone), Ok(Some(false)), "a live key");
+        f.tenants.revoke_key(Actor::Cli, gone).expect("revoked");
+        assert_eq!(f.tenants.key_revoked(gone), Ok(Some(true)), "revoked");
+        assert_eq!(f.tenants.key_revoked(kept), Ok(Some(false)), "the other");
+        assert_eq!(
+            f.tenants.key_revoked(KeyId::generate()),
+            Ok(None),
+            "a key the registry never had"
+        );
+    }
+
+    #[test]
     fn an_operator_key_holds_only_admin_and_only_the_command_line_makes_one() {
         let f = fixture();
         let key = f

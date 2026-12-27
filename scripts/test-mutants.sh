@@ -29,9 +29,11 @@ mkdir -p "$tree/scripts"
   printf '%s\t%s\t%s\t%s\n' vcon vcon 1 'crates/vcon/src/**/*.rs'
 } > "$tree/scripts/mutants-groups.txt"
 
-# The fake cargo. `cargo mutants --version` prints FAKE_VERSION's line. Any
-# other `cargo mutants` appends its arguments, one call per line, to
-# FAKE_ARGS, writes a mutants.out under its --output as FAKE_MODE says, and
+# The fake cargo. `cargo mutants --version` prints FAKE_VERSION's line, and
+# `cargo nextest --version` that of FAKE_NEXTEST. Any other `cargo mutants`
+# appends its arguments, one call per line, to FAKE_ARGS, writes the runner
+# of the test programs to FAKE_ARGS.runner and a mutants.out under its
+# --output as FAKE_MODE says, and
 # exits as cargo-mutants does: `caught` 0, every mutant caught; `missed` 2,
 # one of three missed; `timeout` 3, one of three out of time; `baseline` 4,
 # no mutant tested; `slow` sleeps past any time limit after testing one of
@@ -43,8 +45,10 @@ if [ "${1:-}" = mutants ] && [ "${2:-}" = --version ]; then
   [ -n "${FAKE_VERSION:-}" ] || { echo "error: no such command: mutants" >&2; exit 101; }
   echo "cargo-mutants $FAKE_VERSION"; exit 0
 fi
+if [ "${1:-}" = nextest ] && [ "${2:-}" = --version ]; then echo "cargo-nextest $FAKE_NEXTEST"; exit 0; fi
 [ "${1:-}" = mutants ] || { echo "fake cargo: unexpected $*" >&2; exit 99; }
 echo "$*" >> "$FAKE_ARGS"
+env | sed -n 's/^\(CARGO_TARGET_.*_RUNNER=\)/\1/p' > "$FAKE_ARGS.runner"
 out=""
 list=0
 while [ $# -gt 0 ]; do
@@ -65,10 +69,15 @@ case "${FAKE_MODE:-caught}" in
   slow) echo a > "$out/caught.txt"; exec sleep 600 ;;
 esac
 SH
-chmod +x "$work/bin/cargo"
+cat > "$work/bin/rustc" <<'SH'
+#!/usr/bin/env bash
+printf 'rustc 1.0.0\nhost: x86_64-unknown-linux-gnu\n'
+SH
+chmod +x "$work/bin/cargo" "$work/bin/rustc"
 export FAKE_ARGS="$work/args"
-fake() { PATH="$work/bin:$PATH" MUTANTS_ROOT="$tree" MUTANTS_OUT="$work/out" FAKE_VERSION="${FAKE_VERSION-$pin}" "$@"; }
-fresh() { rm -rf "$work/args" "$work/out"; }
+nextest="$(bash "$here/nextest.sh" version)"
+fake() { PATH="$work/bin:$PATH" MUTANTS_ROOT="$tree" MUTANTS_OUT="$work/out" FAKE_VERSION="${FAKE_VERSION-$pin}" FAKE_NEXTEST="${FAKE_NEXTEST-$nextest}" "$@"; }
+fresh() { rm -rf "$work/args" "$work/args.runner" "$work/out"; }
 
 # groups and matrix: every shard of every group, and no other.
 [ "$(fake bash "$here/mutants.sh" groups)" = "$(printf '%s\n' 'scope vcon-server 2' 'vcon vcon 1')" ] && ok || bad "groups prints each group, its package and its shards"
@@ -132,15 +141,22 @@ fresh
 fake bash "$here/mutants.sh" run scope 1/2 > "$work/stdout" 2> "$work/err" && ok || bad "a run with every mutant caught passes"
 line="$(cat "$work/args" 2> /dev/null || true)"
 for word in "--no-shuffle" "--package vcon-server" "--file crates/vcon-server/src/access.rs" "--file crates/vcon-server/src/roles.rs" \
-  "--exclude **/proofs.rs" "--shard 1/2" "--profile mutants" "--jobs 1" "--output $work/out/scope-1-of-2"; do
+  "--exclude **/proofs.rs" "--exclude **/live.rs" "--exclude **/crypto/openssl.rs" "--test-tool nextest" "--shard 1/2" "--profile mutants" "--jobs 1" "--output $work/out/scope-1-of-2"; do
   case " $line " in *" $word "*) ok ;; *) bad "the run's command holds '$word': $line" ;; esac
 done
 case "$line" in *" -- --lib") ok ;; *) bad "vcon-server's mutants are judged by --lib: $line" ;; esac
+runner="$(cat "$work/args.runner" 2> /dev/null || true)"
+[ "$runner" = "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=prlimit --data=3221225472 --" ] && ok || bad "a test program's memory is limited: '$runner'"
+fresh
+if FAKE_NEXTEST=0.0.1 fake bash "$here/mutants.sh" run scope 1/2 > /dev/null 2> "$work/err"; then bad "run refuses another cargo-nextest"; else
+  [ ! -e "$work/args" ] && ok || bad "nothing ran without the pinned cargo-nextest"; fi
 grep -q "scope 1/2: 3 of 3 mutants tested: 2 caught, 0 missed, 0 timed out, 1 unviable" "$work/stdout" && ok || bad "a run prints its counts: $(cat "$work/stdout")"
 fresh
 fake bash "$here/mutants.sh" run vcon > /dev/null 2> "$work/err" && ok || bad "a run of a whole group passes"
 line="$(cat "$work/args" 2> /dev/null || true)"
 case "$line" in *" -- "* | *"--shard"*) bad "vcon's mutants are judged by every test, in no shard: $line" ;; *) ok ;; esac
+case " $line " in *" --features aws-lc "*) ok ;; *) bad "vcon's mutants are judged with a cryptographic library: $line" ;; esac
+case " $line " in *" --test-tool "*) bad "vcon's doc tests judge its mutants too, which nextest does not run: $line" ;; *) ok ;; esac
 case " $line " in *" --file crates/vcon/src/**/*.rs "*) ok ;; *) bad "a glob reaches cargo-mutants as written: $line" ;; esac
 [ -f "$work/out/vcon/mutants.out/mutants.json" ] && ok || bad "a whole group's results are under its name"
 
@@ -202,7 +218,7 @@ else
 fi
 
 # Nothing in this script fetches a release asset except fetch-pinned.sh.
-if grep -vE '^\s*#' "$here/mutants.sh" | grep -qE '\b(curl|wget)\b'; then bad "mutants.sh runs curl or wget itself"; else ok; fi
+if grep -qE '\b(curl|wget)\b' <<<"$(grep -vE '^\s*#' "$here/mutants.sh")"; then bad "mutants.sh runs curl or wget itself"; else ok; fi
 
 # The workflow never runs on a pull request or a push, and has no floor to
 # trip: its triggers are the schedule and a run by hand.

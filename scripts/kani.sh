@@ -193,7 +193,7 @@ plant() {
   while IFS=$'\t' read -r package file anchor fault harnesses; do
     case "$package" in '' | '#'*) continue ;; esac
     for harness in $harnesses; do
-      if ! printf '%s\n' "$list" | grep -qxF -- "$package $harness"; then
+      if ! grep -qxF -- "$package $harness" <<<"$list"; then
         echo "kani.sh: a plant names '$harness', which is no proof of $package" >&2
         failed=1
       fi
@@ -213,7 +213,9 @@ plant() {
   local n=0 caught=0
   while IFS=$'\t' read -r package file anchor fault harnesses; do
     case "$package" in '' | '#'*) continue ;; esac
-    printf '%s\n' "${wanted[@]}" | grep -qx -- "$package" || continue
+    # No `printf | grep -q`: grep ends at its match, and under pipefail a
+    # printf that still writes then fails, and the plant would be left out.
+    case " ${wanted[*]} " in *" $package "*) ;; *) continue ;; esac
     n=$((n + 1))
     local path="$root/$file" copy="$scratch/copy-$n"
     cp -p "$path" "$copy"

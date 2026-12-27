@@ -49,13 +49,16 @@ other tenants of its host. CI's "scale" job reports it.
             the measurement build's cfg (PERF_GATE_DRY prints it instead).
   measure --server S --scale B --out FILE [--count N --reads R --pages P]
             runs the eight servers and writes the measured file.
-  compare BASELINE MEASURED [--other-arch-report-only]
-            exit 0 when every metric is inside its tolerance; exit 1
-            naming each metric that is worse, better past its tolerance
-            (the baseline then ratchets down, in a reviewed commit),
+  compare BASELINE MEASURED [--other-arch-report-only] [--new-baseline F]
+            exit 1 naming each metric that is worse past its tolerance,
             missing or not held, or measured with other inputs or on
-            another arch; stdout then has the baseline that would hold the
-            measured numbers. Exit 2 when a file cannot be read.
+            another arch. Exit 0 when there is none; a metric that is
+            better past its tolerance is then a notice of the run: until a
+            reviewed commit takes the baseline down, a later rise as far
+            as the old one passes. After a failure stdout and F have the
+            baseline that would hold the measured numbers; after a notice
+            only the better ones are new in it. Exit 2 when a file cannot
+            be read.
   update BASELINE MEASURED
             writes the baseline that holds MEASURED, keeping each
             tolerance, to BASELINE. Only a reviewed commit changes the
@@ -314,9 +317,11 @@ def _number(value, what: str) -> float:
 
 
 def compare(baseline: dict, measured: dict, other_arch_report_only: bool = False):
-    """(failures, notes): each failure fails the gate; the notes are the
-    report."""
+    """(failures, better, notes): each failure fails the gate, each count
+    in `better` is past its tolerance on the good side, and the notes are
+    the report."""
     failures: list[str] = []
+    better: list[str] = []
     notes: list[str] = []
     if measured.get("arch") != baseline.get("arch"):
         why = (
@@ -364,18 +369,17 @@ def compare(baseline: dict, measured: dict, other_arch_report_only: bool = False
         if value > base * (1 + tolerance) + slack + EPSILON:
             failures.append(f"{name}: worse, {value} against {base} ({change}; {band})")
         elif value < base * (1 - tolerance) - slack - EPSILON:
-            failures.append(
-                f"{name}: better, {value} against {base} ({change}): commit the baseline with {value}"
-            )
+            better.append(f"{name}: better, {value} against {base} ({change}): commit the baseline with {value}")
     if other_arch_report_only and measured.get("arch") != baseline.get("arch"):
         # Nothing of another arch fails; each would-be failure is reported.
-        notes.extend(f"report only: {f}" for f in failures)
-        failures = []
-    return failures, notes
+        notes.extend(f"report only: {f}" for f in failures + better)
+        failures, better = [], []
+    return failures, better, notes
 
 
-def updated_baseline(baseline: dict, measured: dict) -> dict:
-    """The baseline that holds `measured`, each tolerance kept."""
+def updated_baseline(baseline: dict, measured: dict, only=None) -> dict:
+    """The baseline that holds `measured`, each tolerance kept; with `only`,
+    those metrics alone, and each other one as it was held."""
     held = baseline.get("metrics", {})
     metrics = {}
     for name, value in measured["metrics"].items():
@@ -388,6 +392,8 @@ def updated_baseline(baseline: dict, measured: dict) -> dict:
             tolerance = 0.0
         else:
             tolerance = DEFAULT_TOLERANCE
+        if only is not None and name not in only:
+            value = held[name]["value"]
         metrics[name] = {"value": value, "tolerance": tolerance}
         if name in held and "slack" in held[name]:
             metrics[name]["slack"] = held[name]["slack"]
@@ -752,6 +758,7 @@ def main(argv: list[str], out=sys.stdout, err=sys.stderr) -> int:
         c.add_argument("measured")
         if name == "compare":
             c.add_argument("--other-arch-report-only", action="store_true")
+            c.add_argument("--new-baseline", type=pathlib.Path)
     try:
         args = parser.parse_args(argv)
     except SystemExit:
@@ -780,18 +787,27 @@ def main(argv: list[str], out=sys.stdout, err=sys.stderr) -> int:
         if args.command == "update":
             pathlib.Path(args.baseline).write_text(baseline_text(updated_baseline(baseline, measured)))
             return 0
-        failures, notes = compare(baseline, measured, args.other_arch_report_only)
+        failures, better, notes = compare(baseline, measured, args.other_arch_report_only)
     except GateError as e:
         print(f"perf_gate: {e}", file=err)
         return 2
     for note in notes:
         print(note, file=err)
+    for failure in failures:
+        print(f"perf_gate: FAILED: {failure}", file=err)
+    for name in better:
+        print(f"::notice title=Performance::{name}", file=err)
+    if failures or better:
+        # An improvement moves no other count, or the ones that rose inside
+        # their tolerance would get room to rise again.
+        only = None if failures else {line.partition(": ")[0] for line in better}
+        text = baseline_text(updated_baseline(baseline, measured, only))
+        print(text, end="", file=out)
+        if args.new_baseline:
+            args.new_baseline.write_text(text, encoding="utf-8")
     if failures:
-        for failure in failures:
-            print(f"perf_gate: FAILED: {failure}", file=err)
-        print(baseline_text(updated_baseline(baseline, measured)), end="", file=out)
         return 1
-    print("perf_gate: every metric is inside its tolerance", file=err)
+    print(f"perf_gate: {'no metric is worse' if better else 'every metric is inside its tolerance'}", file=err)
     return 0
 
 

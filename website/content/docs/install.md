@@ -13,7 +13,8 @@ vcon-server is one binary, `vcon-server`. This page puts it at
 then makes its account, its keys and its configuration, and starts it.
 
 CI runs the commands on this page, but for the build without network access,
-on each push to `main`, each night and on each release pull request. Each install path runs in a
+every night. It runs those of the release path on each change too, and those
+of the two others when a change is to them. Each install path runs in a
 fresh Debian 13 container and a fresh Fedora 44 container. The release path
 also runs in a fresh Ubuntu 24.04 container. Each command must print what this
 page shows.
@@ -237,8 +238,10 @@ verified
 ```
 
 `gh` exits 0 for a file that this repository's release workflow attested
-and that has not changed since. Run without `>/dev/null`, it also prints the
-workflow and the commit. A changed file has no attestation, so `gh` exits 1
+and that has not changed since. That says who built the file, not that it was
+released: a build of `main` can have an attestation too. The signed checksums
+[below](#check-the-signed-checksums) say that it is the release. Run without
+`>/dev/null`, `gh` also prints the workflow and the commit. A changed file has no attestation, so `gh` exits 1
 and says so:
 
 <!-- docs-test: only release -->

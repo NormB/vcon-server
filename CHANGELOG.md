@@ -6,6 +6,25 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **A release's archives are built when its commit lands, not at its tag.**
+  - Was: The tag's run built everything, and published the crates after the
+    GitHub release.
+  - Effect: The run that builds attests. The tag's run verifies each file's
+    attestation, signs the checksums, and publishes files and crates together.
+  - Limit: A patch release no longer waits for the fuzz targets' planted panics
+    and six install and Let's Encrypt guides. They run every night.
+  - Do: Nothing; the commands to verify a release stay the same. Only a check
+    of the provenance's source branch must ask for `main`, not the tag.
+  - Docs: [Verifying a
+    release](https://github.com/NormB/vcon-server/blob/main/SECURITY.md)
+- **A tenant has at most 16 erasures of a party running at once.**
+  - Effect: One more gets 503 `unavailable` with `Retry-After`, and is recorded.
+    On a server with more than 16 CPUs the limit is one for each.
+  - Do: If you send more at a time, send the refused ones again later.
+  - Docs: [Fixed limits](https://vcon-server.com/docs/configuration/)
+
 ## [0.7.4] - 2026-12-27
 
 ### Security

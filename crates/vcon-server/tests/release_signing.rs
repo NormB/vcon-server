@@ -9,14 +9,15 @@
 //! and counts a signature by suffix (`probes/releasesAreSigned/impl.go`)
 //! and provenance by suffix (`probes/releasesHaveProvenance/impl.go`).
 //!
-//! So the `attest` job, from its own OIDC identity and with no stored
-//! key, must copy the bundle `attest-build-provenance` writes to an
-//! `.intoto.jsonl` file, sign `dist/SHA256SUMS.txt` with
-//! `cosign sign-blob` into a `.sigstore.json` bundle, and verify both
-//! the way SECURITY.md tells a user to. Both land in `dist/`, which the
-//! job uploads and the `publish` job releases. The `attest` job also
-//! runs on a run started by hand, which publishes nothing, so signing
-//! and verifying are proven before a tag.
+//! So the `attest` job, in the run that builds, must copy the bundle
+//! `attest-build-provenance` writes to an `.intoto.jsonl` file, and the
+//! `sign` job, in the tag's run, must sign `dist/SHA256SUMS.txt` with
+//! `cosign sign-blob` into a `.sigstore.json` bundle; each from its own
+//! OIDC identity, with no stored key, and each must verify what it made
+//! the way SECURITY.md tells a user to. Both files land in `dist/`, which
+//! each job uploads and the `publish` job releases. Both jobs also run
+//! on a run started by hand, which publishes nothing, so signing and
+//! verifying are proven before a tag.
 //!
 //! The checker is a pure function of the workflow text. The fixtures
 //! at the bottom drive it with each fault it exists to catch.
@@ -171,6 +172,21 @@ fn find_command(steps: &[String], from: usize, prefix: &str) -> Option<(usize, V
     })
 }
 
+/// The steps of a job, the place of its last upload among them, and the
+/// `path:` that upload hands on; none when the job uploads nothing.
+fn handed_on(job: &str) -> Option<(Vec<String>, usize, Vec<String>)> {
+    let steps = job_steps(job);
+    let upload = steps
+        .iter()
+        .rposition(|s| s.contains("actions/upload-artifact@"))?;
+    let paths = steps[upload]
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("path:"))
+        .map(|p| p.trim().to_string())
+        .collect();
+    Some((steps, upload, paths))
+}
+
 /// Every reason the workflow would publish a release Scorecard cannot
 /// see as signed and attested. Empty means none.
 fn signing_gaps(workflow: &str) -> Vec<String> {
@@ -188,57 +204,66 @@ fn signing_gaps(workflow: &str) -> Vec<String> {
     else {
         return vec!["no job runs `gh release create`".to_string()];
     };
-    if !attest_job.lines().any(|l| l.trim() == "id-token: write") {
-        gaps.push(format!(
-            "the `{attest_name}` job does not grant `id-token: write`"
-        ));
+    // The job that signs: another than the one that attests, or the same.
+    let Some((sign_name, sign_job)) = all.iter().find(|(_, body)| {
+        job_steps(body)
+            .iter()
+            .flat_map(|s| commands(s))
+            .any(|c| c.starts_with("cosign sign-blob"))
+    }) else {
+        return vec!["no job runs `cosign sign-blob`".to_string()];
+    };
+    let mut signers = vec![(attest_name, attest_job)];
+    if sign_name != attest_name {
+        signers.push((sign_name, sign_job));
     }
-    if attest_job
-        .lines()
-        .any(|l| l.trim().starts_with("if:") && l.contains("ref_type == 'tag'"))
-    {
-        gaps.push(format!(
-            "the `{attest_name}` job runs only on a tag, so nothing proves signing before one"
-        ));
+    for (name, job) in &signers {
+        if !job.lines().any(|l| l.trim() == "id-token: write") {
+            gaps.push(format!("the `{name}` job does not grant `id-token: write`"));
+        }
+        if job
+            .lines()
+            .any(|l| l.trim().starts_with("if:") && l.contains("ref_type == 'tag'"))
+        {
+            gaps.push(format!(
+                "the `{name}` job runs only on a tag, so nothing proves signing before one"
+            ));
+        }
     }
-    let steps = job_steps(attest_job);
-    // What the attest job hands on: the `path:` of its upload step.
-    let Some(upload) = steps
-        .iter()
-        .rposition(|s| s.contains("actions/upload-artifact@"))
-    else {
+    let Some((steps, upload, attested)) = handed_on(attest_job) else {
         return vec![format!("the `{attest_name}` job uploads no artifact")];
     };
-    let handed_on: Vec<String> = steps[upload]
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("path:"))
-        .map(|p| p.trim().to_string())
-        .collect();
+    let Some((sign_steps, sign_upload, signed)) = handed_on(sign_job) else {
+        return vec![format!("the `{sign_name}` job uploads no artifact")];
+    };
     let release_args: Vec<String> = commands(publish_job)
         .into_iter()
         .filter(|c| c.starts_with("gh release create"))
         .flat_map(|c| tokens(&c))
         .collect();
-    let shipped = |path: &str, what: &str, gaps: &mut Vec<String>| {
-        let kept = handed_on.iter().any(|p| {
-            p.strip_suffix('/')
-                .is_some_and(|dir| path.starts_with(&format!("{dir}/")))
-                || glob_matches(p, path)
-        });
-        if !kept {
-            gaps.push(format!(
-                "the `{attest_name}` job's artifact ({handed_on:?}) does not keep {what} `{path}`"
-            ));
-        }
-        if !release_args.iter().any(|a| glob_matches(a, path)) {
-            gaps.push(format!("`gh release create` does not send {what} `{path}`"));
-        }
-    };
+    let shipped =
+        |path: &str, what: &str, by: &[(&String, &Vec<String>)], gaps: &mut Vec<String>| {
+            for (name, paths) in by {
+                let kept = paths.iter().any(|p| {
+                    p.strip_suffix('/')
+                        .is_some_and(|dir| path.starts_with(&format!("{dir}/")))
+                        || glob_matches(p, path)
+                });
+                if !kept {
+                    gaps.push(format!(
+                        "the `{name}` job's artifact ({paths:?}) does not keep {what} `{path}`"
+                    ));
+                }
+            }
+            if !release_args.iter().any(|a| glob_matches(a, path)) {
+                gaps.push(format!("`gh release create` does not send {what} `{path}`"));
+            }
+        };
 
     // (a) The signature over the checksum list.
-    match find_command(&steps[..upload], 0, "cosign sign-blob") {
+    match find_command(&sign_steps[..sign_upload], 0, "cosign sign-blob") {
         None => gaps.push(format!(
-            "no step of the `{attest_name}` job runs `cosign sign-blob` before its upload"
+            "no step of the `{sign_name}` job runs `cosign sign-blob` before its upload"
         )),
         Some((at, sign)) => {
             let bundle = flag(&sign, "--bundle").unwrap_or_default();
@@ -258,8 +283,8 @@ fn signing_gaps(workflow: &str) -> Vec<String> {
                     "Scorecard does not count `{bundle}` as a signature"
                 ));
             }
-            shipped(&bundle, "the signature", &mut gaps);
-            match find_command(&steps[..upload], at, "cosign verify-blob") {
+            shipped(&bundle, "the signature", &[(sign_name, &signed)], &mut gaps);
+            match find_command(&sign_steps[..sign_upload], at, "cosign verify-blob") {
                 None => gaps.push(
                     "no step between signing and the upload runs `cosign verify-blob`".to_string(),
                 ),
@@ -335,7 +360,8 @@ fn signing_gaps(workflow: &str) -> Vec<String> {
                     {
                         gaps.push(format!("Scorecard does not count `{path}` as provenance"));
                     }
-                    shipped(&path, "the provenance", &mut gaps);
+                    let by = [(attest_name, &attested), (sign_name, &signed)];
+                    shipped(&path, "the provenance", &by, &mut gaps);
                     let verified = steps[copied_at..upload]
                         .iter()
                         .flat_map(|s| commands(s))
@@ -417,6 +443,23 @@ jobs:
           gh release create "v${VERSION}" dist/* --verify-tag
 "#;
 
+/// `GOOD` with the signature in a job of its own, after the attestations.
+fn split() -> String {
+    planted(
+        "      - name: Sign the checksum list\n",
+        "      - uses: actions/upload-artifact@0000000000000000000000000000000000000000 # v7.0.2\n        \
+         with:\n          name: built\n          path: dist/\n  sign:\n    needs: [attest]\n    \
+         permissions:\n      id-token: write\n    steps:\n      - name: Sign the checksum list\n",
+        1,
+    )
+    // The provenance is verified where it is made.
+    .replace(
+        "        run: cp \"$BUNDLE\" \"dist/x-${VERSION}.intoto.jsonl\"\n",
+        "        run: |\n          cp \"$BUNDLE\" \"dist/x-${VERSION}.intoto.jsonl\"\n          \
+         gh attestation verify dist/SHA256SUMS.txt --bundle \"dist/x-${VERSION}.intoto.jsonl\"\n",
+    )
+}
+
 /// `GOOD` with one exact substring replaced `n` times. Panics if the
 /// count differs, so a fault that never landed cannot pass as caught.
 fn planted(from: &str, to: &str, n: usize) -> String {
@@ -439,6 +482,45 @@ fn the_good_fixture_has_no_gaps() {
         Vec::<String>::new(),
         "the good fixture is a workflow with every signing step"
     );
+}
+
+#[test]
+fn a_signature_made_by_a_job_after_the_attestations_has_no_gaps() {
+    assert_eq!(
+        signing_gaps(&split()),
+        Vec::<String>::new(),
+        "each job verifies what it makes and hands both files on"
+    );
+}
+
+#[test]
+fn a_fault_of_the_job_that_only_signs_is_caught() {
+    let good = split();
+    let (head, sign) = good.split_once("  sign:\n").expect("the job sign");
+    for (from, to, expect) in [
+        (
+            "      id-token: write\n",
+            "",
+            "the `sign` job does not grant `id-token: write`",
+        ),
+        (
+            "    needs: [attest]\n    permissions",
+            "    if: github.ref_type == 'tag'\n    permissions",
+            "the `sign` job runs only on a tag",
+        ),
+        (
+            "path: dist/\n",
+            "path: dist/SHA256SUMS*\n",
+            "the `sign` job's artifact ([\"dist/SHA256SUMS*\"]) does not keep the provenance",
+        ),
+    ] {
+        assert_eq!(sign.matches(from).count(), 1, "fixture fault `{from}`");
+        assert_caught(
+            expect,
+            &format!("{head}  sign:\n{}", sign.replace(from, to)),
+            expect,
+        );
+    }
 }
 
 #[test]

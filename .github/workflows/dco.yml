@@ -52,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           for v in "$BASE_SHA" "$HEAD_SHA"; do
-            if ! printf '%s\n' "$v" | grep -qxE '[0-9a-f]{40}'; then
+            if ! [[ "$v" =~ ^[0-9a-f]{40}$ ]]; then
               echo "::error::The event carries no usable commit SHA, so nothing was checked."
               exit 1
             fi

@@ -283,7 +283,7 @@ fn new_version(store: &Store, who: &Caller, uuid: &str, subject: &str) -> (Versi
 /// Runs `write` on a thread of its own, stops it between its object and
 /// its last transaction, runs `during` while it is stopped, and returns
 /// what the write returned.
-fn stopped<T: Send>(
+pub(crate) fn stopped<T: Send>(
     store: &Store,
     write: impl FnOnce(&Store) -> T + Send,
     during: impl FnOnce(),
@@ -1494,7 +1494,7 @@ fn delete_and_get(h: &dyn Harness) {
 }
 
 /// A vCon of two parties, Alice (0) and Bob (1), with a text of each.
-fn parties_vcon(uuid: &str, subject: &str) -> (Inspection, Vec<u8>) {
+pub(crate) fn parties_vcon(uuid: &str, subject: &str) -> (Inspection, Vec<u8>) {
     let body = format!(
         r#"{{"vcon": "0.4.0", "uuid": "{uuid}", "created_at": "2026-10-23T12:00:00Z", "subject": "{subject}",
         "parties": [{{"tel": "+15555550100", "name": "Alice"}}, {{"tel": "+15555550101", "name": "Bob"}}],

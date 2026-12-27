@@ -341,6 +341,7 @@ class Notes(unittest.TestCase):
             "### Fixed\n\n- A fix of 0.4.3.\n\n"
             "## Verify a download\n\n"
             "Verify a download with: gh attestation verify <file> --repo example/vcon-server. "
+            "It says who built the file; the signed SHA256SUMS.txt says that it is this release. "
             "SHA256SUMS.txt.sigstore.json signs SHA256SUMS.txt; SECURITY.md has the cosign command.\n",
         )
 
@@ -526,15 +527,14 @@ class Repository(unittest.TestCase):
             "a checkout empties the directory, so it comes before the download",
         )
 
-    def test_a_tag_with_no_changelog_section_stops_the_release_before_the_builds(self):
+    def test_a_release_with_no_changelog_section_stops_before_the_builds(self):
         workflow = (HERE.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
         version = workflow.split("\n  version:\n", 1)[1].split("\n  build:\n", 1)[0]
-        self.assertIn('python3 -I scripts/release_notes.py "$version" --repo "$GITHUB_REPOSITORY" > /dev/null', version)
-        tagged = version.split('if [ "${GITHUB_REF_TYPE}" = tag ]; then\n', 1)[1].split("          else\n", 1)[0]
         self.assertIn(
-            "python3 -I scripts/release_notes.py",
-            tagged,
-            "only a tag is a release: a run by hand has a development version with no section",
+            'if [ "$due" = true ] && [ "$version" = "$cargo_version" ]; then\n'
+            '            python3 -I scripts/release_notes.py "$version" --repo "$GITHUB_REPOSITORY" > /dev/null\n',
+            version,
+            "a tag and the merge it will name are a release: a run by hand has a development version with no section",
         )
         self.assertEqual(version.count("python3 -I scripts/release_notes.py"), 1, "and only there")
 

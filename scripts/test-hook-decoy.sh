@@ -174,7 +174,7 @@ rc=$(in_hook "$c" isolated "$c/t.sh" "two words" x)
 check E "isolated passes the test's arguments as given" '[ "$rc" = 0 ]'
 
 c=$(new_case realgone)
-rc=$(in_hook "$c" eval 'env | grep -q "$c/real"')
+rc=$(in_hook "$c" eval 'grep -q "$c/real" <<<"$(env)"')
 check E "no variable names the real repository after decoy_start" '[ "$rc" != 0 ]'
 
 c=$(new_case restart)

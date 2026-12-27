@@ -25,3 +25,8 @@ runs:
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: fuzz -> target
+        # One entry for each job that fuzzes: the pull request's job runs on no
+        # night, so it could save none of its own.
+        shared-key: fuzz
+        # As in ci.yml: only a run of main saves.
+        save-if: ${{ github.event_name != 'pull_request' }}

@@ -31,7 +31,7 @@ fail() {
 python3 -I "$root/scripts/stage_site.py" "$root/website"
 zola --root "$root/website" build --output-dir "$out/public" >/dev/null
 site="$out/public"
-version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' "$root/Cargo.toml" | head -n 1)"
+version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' "$root/Cargo.toml" | sed -n 1p)"
 [ -n "$version" ] || fail "Cargo.toml has no version"
 # The site publishes the description the server serves, byte for byte.
 cmp -s "$site/openapi.json" "$root/crates/vcon-server/openapi.json" \
@@ -41,7 +41,7 @@ home="$site/index.html"
 [ -s "$home" ] || fail "the build has no home page"
 grep -qF '<title>vcon-server' "$home" || fail "the home page title does not name vcon-server"
 # The title's tagline is the headline, first letter lowered.
-headline="$(grep -oP '(?<=<h1>)[^<]+(?=</h1>)' "$home" | head -n 1)"
+headline="$(grep -oP '(?<=<h1>)[^<]+(?=</h1>)' "$home" | sed -n 1p)"
 [ -n "$headline" ] || fail "the home page has no headline"
 grep -qF "<title>vcon-server — ${headline,}</title>" "$home" || fail "the home page title is not its headline"
 grep -qF 'https://github.com/NormB/vcon-server' "$home" || fail "the home page does not link to the repository"
@@ -135,8 +135,8 @@ done
 # page.
 while IFS= read -r -d '' html; do
   rel="${html#"$site"/}"
-  described="$(grep -oP '(?<=<meta name="description" content=")[^"]*' "$html" | head -n 1)"
-  previewed="$(grep -oP '(?<=<meta property="og:description" content=")[^"]*' "$html" | head -n 1)"
+  described="$(grep -oP '(?<=<meta name="description" content=")[^"]*' "$html" | sed -n 1p)"
+  previewed="$(grep -oP '(?<=<meta property="og:description" content=")[^"]*' "$html" | sed -n 1p)"
   [ -n "$described" ] || fail "$rel has no description"
   [ "$described" = "$previewed" ] || fail "$rel: og:description is not the page's description"
   if grep -Pq '<script(?![^>]*\ssrc=)[^>]*>' "$html"; then fail "$rel has an inline script"; fi
@@ -147,8 +147,8 @@ while IFS= read -r -d '' html; do
   # base.html puts around the page's content: outside them the zone's email
   # obfuscation rewrites it, in a code block too, into "[email protected]"
   # for every reader without JavaScript.
-  if perl -0pe 's/<!--email_off-->.*?<!--\/email_off-->//gs' "$html" \
-    | grep -Pq '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'; then
+  if grep -Pq '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}' \
+    <<<"$(perl -0pe 's/<!--email_off-->.*?<!--\/email_off-->//gs' "$html")"; then
     fail "$rel has an email address outside <!--email_off-->"
   fi
   # Every page: the strip on recording law, first under the header, and the

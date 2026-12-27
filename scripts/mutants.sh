@@ -43,9 +43,23 @@
 # before every mutant was tested.
 #
 # Which tests judge a mutant: for vcon-server, the library's unit tests
-# (`cargo test -p vcon-server --lib`), since a build and a run of its
-# integration tests for each of some 700 mutants would take days; for vcon,
-# all of its tests. Tests in the profile `mutants` of Cargo.toml, the test
+# (`--lib`), since a build and a run of its integration tests for each of
+# some 700 mutants would take days; for vcon, all of its tests, with the
+# aws-lc feature. Without a cryptographic library no signature is verified,
+# and until 2026-12-27 each mutant of verify.rs was missed for that.
+#
+# vcon-server's tests run under cargo-nextest, each in a process of its own,
+# as everywhere else. Under cargo test they share one, where a child that
+# another test starts holds a copy of each open file until its exec: a lock
+# just given up was still held, and on 2026-12-20 and 2026-12-27 a job ended
+# at a test of datadir.rs, before any mutant.
+#
+# Each test program may take $MUTANTS_MEMORY bytes, 3 GiB by default. A
+# mutant whose loop adds to a list for ever ends there, and is caught.
+# Without the limit it takes all of the runner's memory, and a job whose
+# runner is gone keeps no result.
+#
+# Tests in the profile `mutants` of Cargo.toml, the test
 # profile without debug information, which no test reads and which is most
 # of the time a build of one mutant takes.
 #
@@ -102,7 +116,7 @@ shard() {
   fi
 }
 
-# The tests that judge a package's mutants, as cargo test arguments.
+# The tests that judge a package's mutants, as arguments of the test tool.
 tests_of() {
   case "$1" in
     vcon-server) printf '%s\n' --lib ;;
@@ -110,11 +124,32 @@ tests_of() {
   esac
 }
 
+# How a package is built and tested, as cargo mutants arguments. nextest
+# runs no doc test, so vcon keeps cargo test.
+built_of() {
+  case "$1" in
+    vcon-server) printf '%s\n' --test-tool nextest ;;
+    vcon) printf '%s\n' --features aws-lc ;;
+    *) ;;
+  esac
+}
+
+# limit_memory: every test program that cargo starts for this machine goes
+# through prlimit. RLIMIT_DATA, not RLIMIT_AS: the C library reserves far
+# more addresses for its threads than it uses.
+limit_memory() {
+  local host
+  host="$(rustc -vV | sed -n 's/^host: //p' | tr 'a-z-' 'A-Z_')"
+  [ -n "$host" ] || { echo "mutants.sh: rustc names no host" >&2; exit 1; }
+  export "CARGO_TARGET_${host}_RUNNER=prlimit --data=${MUTANTS_MEMORY:-3221225472} --"
+}
+
 # command_of GROUP SHARD ARGS...: sets cmd, the cargo mutants command of one
 # group, or of one shard of it when SHARD is not empty. The order is fixed,
-# so a shard holds the same mutants on every run of one tree. The Kani
-# proofs (proofs.rs) are compiled by no test build: a mutant of one could
-# never be caught.
+# so a shard holds the same mutants on every run of one tree. What no test
+# build here compiles is left out, since its mutants could never be caught:
+# the Kani proofs (proofs.rs), the tests against live services (live.rs) and
+# the code for OpenSSL, which a build has in place of AWS-LC.
 command_of() {
   local which="$2" file
   group "$1"
@@ -123,7 +158,7 @@ command_of() {
   for file in "${files[@]}"; do
     cmd+=(--file "$file")
   done
-  cmd+=(--exclude '**/proofs.rs')
+  cmd+=(--exclude '**/proofs.rs' --exclude '**/live.rs' --exclude '**/crypto/openssl.rs')
   if [ -n "$which" ]; then
     shard "$which"
     cmd+=(--shard "$which")
@@ -132,9 +167,13 @@ command_of() {
 }
 
 run() {
-  local name="$1" which="${2:-}" dir status=0 limit="${MUTANTS_TIME_LIMIT:-}" tests
+  local name="$1" which="${2:-}" dir status=0 limit="${MUTANTS_TIME_LIMIT:-}" tests built
   dir="$out/$name${which:+-${which%/*}-of-${which#*/}}"
-  command_of "$name" "$which" --profile mutants --jobs "${MUTANTS_JOBS:-1}" --output "$dir"
+  group "$name"
+  mapfile -t built < <(built_of "$package")
+  [[ " ${built[*]} " != *" nextest "* ]] || bash "$here/nextest.sh" check >&2
+  limit_memory
+  command_of "$name" "$which" --profile mutants --jobs "${MUTANTS_JOBS:-1}" --output "$dir" "${built[@]}"
   mapfile -t tests < <(tests_of "$package")
   [ "${#tests[@]}" -eq 0 ] || cmd+=(-- "${tests[@]}")
   # `timeout` ends cargo-mutants as Ctrl-C would, so it stops its build or
@@ -289,7 +328,7 @@ case "${1:-}" in
     bash "$here/fetch-pinned.sh" --url "$download/v$version/$name" --sha256 "$sha" --dest "$archive" >&2 \
       || { rc=$?; echo "mutants.sh: $name is not installed (fetch-pinned.sh exit $rc)" >&2; exit "$rc"; }
     tar -xzf "$archive" -C "$tmp"
-    bin="$(find "$tmp" -type f -name cargo-mutants | head -n 1)"
+    bin="$(find "$tmp" -type f -name cargo-mutants | sed -n 1p)"
     [ -n "$bin" ] || { echo "mutants.sh: no cargo-mutants in $name" >&2; exit 1; }
     install -D -m 0755 "$bin" "${CARGO_HOME:-$HOME/.cargo}/bin/cargo-mutants"
     check

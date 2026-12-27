@@ -114,7 +114,7 @@ elif [ -e "$work/dest/cargo-nextest" ]; then bad "nothing is installed from a mi
 else ok; fi
 
 # Nothing in this script fetches a release asset except fetch-pinned.sh.
-if grep -vE '^\s*#' "$here/nextest.sh" | grep -qE '\b(curl|wget)\b'; then bad "nextest.sh runs curl or wget itself"; else ok; fi
+if grep -qE '\b(curl|wget)\b' <<<"$(grep -vE '^\s*#' "$here/nextest.sh")"; then bad "nextest.sh runs curl or wget itself"; else ok; fi
 
 if bash "$here/nextest.sh" frobnicate > /dev/null 2>&1; then bad "an unknown command is refused"; else ok; fi
 

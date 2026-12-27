@@ -86,7 +86,8 @@ class WhenTheyRun(unittest.TestCase):
                 needed.add(job)
                 needs = jobs[job].get("needs") or []
                 todo += [needs] if isinstance(needs, str) else needs
-            self.assertEqual(needed, set(jobs) - {"night"}, name)
+            # `faster` reports no fault, and its own failure is none.
+            self.assertEqual(needed, set(jobs) - {"night", "faster"}, name)
             self.assertTrue(any("scripts/night_issue.py" in str(s.get("run")) for s in night["steps"]), name)
 
     def test_a_run_of_main_is_not_cancelled_by_the_next(self):
@@ -121,6 +122,16 @@ class WhatTheyCheck(unittest.TestCase):
         text = "\n".join(code(f.read_text(encoding="utf-8")) for f in sorted(ROOT.glob("fuzz/fuzz_targets/*.rs")))
         files = {module_file(*m) for m in CALL.findall(text)}
         self.held(sorted(f for f in files if f), "clusterfuzzlite.yml", 15)
+
+    def test_every_fuzz_target_has_a_plant_that_still_applies(self):
+        # The plants run at night. A change that moves the line one goes
+        # before, or adds a target with none, must fail before it lands.
+        lines = [p.split("\t") for p in (ROOT / "fuzz/plants.txt").read_text(encoding="utf-8").splitlines() if p and not p.startswith("#")]
+        targets = {b["name"] for b in tomllib.loads((ROOT / "fuzz/Cargo.toml").read_text(encoding="utf-8"))["bin"]}
+        self.assertEqual({target for target, _, _ in lines}, targets)
+        for target, file, anchor in lines:
+            found = [l for l in (ROOT / file).read_text(encoding="utf-8").splitlines() if l.strip() == anchor]
+            self.assertEqual(len(found), 1, f"{target}: {len(found)} lines of {file} read {anchor!r}")
 
     def test_a_path_that_no_longer_exists_is_found(self):
         for name in gate.NIGHTS:

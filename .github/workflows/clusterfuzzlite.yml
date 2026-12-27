@@ -1,12 +1,13 @@
 name: ClusterFuzzLite
 
-# The fuzz targets in fuzz/, built and run by ClusterFuzzLite in its own
-# image (.clusterfuzzlite/): every night on main for an hour, all targets
-# sharing the time, by hand, and for five minutes on a pull request that
-# changes a module the targets call (scripts/test_heavy_checks.py holds the
-# list to the targets). No tag is released while the newest run of main is
-# red (scripts/ci_full_gate.py nights). CI's fuzz job also runs each target,
-# on the runner, for 60 seconds with its planted panic.
+# The fuzz targets in fuzz/. ClusterFuzzLite builds them in its own image
+# (.clusterfuzzlite/) and runs them every night on main and by hand, for an
+# hour, all targets sharing the time. A pull request that changes a module
+# the targets call (scripts/test_heavy_checks.py holds the list to the
+# targets) runs each for 60 seconds from its seeds instead, on the runner:
+# the image's build alone took 13 min there. No tag is released while the
+# newest run of main is red (scripts/ci_full_gate.py nights). CI's fuzz job
+# checks at night that each target finds a planted panic.
 #
 # No storage repository is set, so the corpus and any crash come back as
 # workflow artifacts.
@@ -49,6 +50,7 @@ on:
       - 'crates/vcon-server/src/seal/records.rs'
       - 'crates/vcon-server/src/seal/stream.rs'
       - 'fuzz/**'
+      - 'scripts/fuzz.sh'
       - '.clusterfuzzlite/**'
       - '.github/workflows/clusterfuzzlite.yml'
   schedule:
@@ -64,8 +66,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  seeds:
+    name: each fuzz target for 60 seconds
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/fuzz-setup
+      - name: Build the targets once and run each
+        run: scripts/fuzz.sh smoke 60
+      # A crash input is kept for 7 days, to be turned into a regression
+      # test; it is never committed as it is.
+      - name: Keep the crash inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crashes
+          path: fuzz/artifacts/
+          retention-days: 7
+          if-no-files-found: ignore
+
   fuzz:
     name: ClusterFuzzLite
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
@@ -83,23 +109,21 @@ jobs:
         uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
           language: rust
-          sanitizer: address
           keep-unaffected-fuzz-targets: true
-      # A pull request is fuzzed against its change for five minutes; main
-      # for an hour, in batch, all targets sharing the time.
+          sanitizer: address
       - name: Run the fuzz targets
         uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          mode: ${{ github.event_name == 'pull_request' && 'code-change' || 'batch' }}
-          fuzz-seconds: ${{ github.event_name == 'pull_request' && 300 || 3600 }}
+          mode: batch
+          fuzz-seconds: 3600
           sanitizer: address
-          parallel-fuzzing: ${{ github.event_name != 'pull_request' }}
+          parallel-fuzzing: true
 
   night:
     name: report a failed nightly run
     if: always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
-    needs: [fuzz]
+    needs: [seeds, fuzz]
     # Up to 15 min of it may be a wait for a spent API budget
     # (scripts/gh_rate_limit.py).
     timeout-minutes: 20

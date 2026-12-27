@@ -148,6 +148,7 @@ isolated python3 -I scripts/test_ci_full_gate.py
 isolated python3 -I scripts/test_proven_tree.py
 isolated python3 -I scripts/test_night_issue.py
 isolated python3 -I scripts/test_heavy_checks.py
+isolated python3 -I scripts/test_release_run.py
 isolated scripts/test-nextest.sh
 isolated scripts/test-kani.sh
 isolated scripts/test-mutants.sh

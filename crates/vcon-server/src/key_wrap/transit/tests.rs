@@ -316,6 +316,29 @@ fn a_ciphertext_that_does_not_decrypt_is_damaged() {
 }
 
 #[test]
+fn a_decrypt_the_engine_refuses_for_another_reason_is_not_damaged() {
+    for (status, said) in [
+        (403, "permission denied"),
+        (400, "encryption key not found"),
+        (404, "no handler for route"),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let s = stub(vec![Reply::Answer(
+            status,
+            format!(r#"{{"errors":["{said}"]}}"#),
+        )]);
+        let transit = client(dir.path(), &s.address, Duration::from_secs(5));
+        let error = transit
+            .unwrap(WrapContext::Tenant(TENANT), &blob("vault:v1:xyz"))
+            .expect_err("refused");
+        assert!(
+            matches!(&error, WrapError::Refused(d) if d.contains(&format!("HTTP {status}: {said}"))),
+            "{status}: the operator has to change something, and the key is whole: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn a_blob_that_is_not_an_engine_ciphertext_is_damaged_without_a_request() {
     let dir = tempfile::tempdir().expect("dir");
     let s = stub(Vec::new());
@@ -377,6 +400,31 @@ fn an_encrypt_answer_with_no_engine_ciphertext_is_refused() {
             "{data}: {error:?}"
         );
     }
+}
+
+#[test]
+fn an_answer_of_64_kib_is_read_and_one_byte_more_is_not() {
+    let answer = |len: usize| {
+        let head = r#"{"data":{"ciphertext":"vault:v1:abc","x":""#;
+        let tail = r#""}}"#;
+        format!("{head}{}{tail}", "a".repeat(len - head.len() - tail.len()))
+    };
+    let wrapped = |len| {
+        let dir = tempfile::tempdir().expect("dir");
+        let s = stub(vec![Reply::Answer(200, answer(len))]);
+        client(dir.path(), &s.address, Duration::from_secs(5))
+            .wrap(WrapContext::Registry, &Key::generate().expect("a key"))
+    };
+    assert_eq!(
+        wrapped(65_536).expect("an answer of the limit"),
+        b"vault:v1:abc",
+        "read whole, in however many pieces it came"
+    );
+    let error = wrapped(65_537).expect_err("one byte past it");
+    assert!(
+        matches!(&error, WrapError::Unavailable(d) if d.contains("longer than")),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -506,6 +554,21 @@ fn the_service_text_is_cut_and_keeps_printable_characters_only() {
         "no error text",
         "none given"
     );
+}
+
+/// The client has a runtime of its own, and one dropped inside a task of
+/// another panics.
+#[test]
+fn a_client_can_be_dropped_inside_a_runtime() {
+    let dir = tempfile::tempdir().expect("dir");
+    let transit = client(dir.path(), "http://127.0.0.1:1", Duration::from_secs(5));
+    let outer = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime");
+    let dropped = outer.block_on(async move {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(transit))).is_ok()
+    });
+    assert!(dropped, "the drop does not wait for the client's threads");
 }
 
 #[test]

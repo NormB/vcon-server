@@ -6,6 +6,8 @@
 #
 #   scripts/fuzz.sh list               the targets, one per line
 #   scripts/fuzz.sh run TARGET SECONDS run one target from its seeds
+#   scripts/fuzz.sh smoke SECONDS      build every target once, then run each
+#                                      for SECONDS, one for each processor
 #   scripts/fuzz.sh plant [TARGET...]  plant a panic in the code each target
 #                                      reads, run the target, expect the crash
 #
@@ -51,7 +53,7 @@ run() {
     echo "fuzz.sh: seconds must be a positive whole number, got '$seconds'" >&2
     return 2
   fi
-  if ! targets | grep -qx -- "$target"; then
+  if ! grep -qx -- "$target" <<<"$(targets)"; then
     echo "fuzz.sh: no target named '$target'" >&2
     return 2
   fi
@@ -76,6 +78,35 @@ run() {
   return "$status"
 }
 
+smoke() {
+  local seconds="$1" list logs target status failed=0
+  if ! [[ "$seconds" =~ ^[1-9][0-9]*$ ]]; then
+    echo "fuzz.sh: seconds must be a positive whole number, got '$seconds'" >&2
+    return 2
+  fi
+  list="$(targets)"
+  # The same build as run's, which then finds it made.
+  (cd "$fuzz" && cargo fuzz build --fuzz-dir "$fuzz" --target "$(rustc -vV | sed -n 's/^host: //p')")
+  logs="$(mktemp -d)"
+  # A target that fails stops no other; its status is read below.
+  xargs -P "$(nproc)" -I{} bash -c \
+    'if "$0" run "$1" "$2" > "$3/$1.log" 2>&1; then echo passed; else echo FAILED; fi > "$3/$1.status"' \
+    "$root/scripts/fuzz.sh" {} "$seconds" "$logs" <<<"$list"
+  while read -r target; do
+    status="$(cat "$logs/$target.status" 2>/dev/null || echo FAILED)"
+    if [ "$status" = passed ]; then
+      echo "passed: $target ($(grep -E '^stat::number_of_executed_units' "$logs/$target.log" | tr -s ' '))"
+    else
+      echo "FAILED: $target; the log ends:"
+      tail -n 60 "$logs/$target.log"
+      echo "::error title=fuzz $target failed::Its input is in this run's artifact fuzz-crashes; the job's log has the panic."
+      failed=1
+    fi
+  done <<<"$list"
+  rm -rf "$logs"
+  return "$failed"
+}
+
 plant() {
   local seconds="${PLANT_SECONDS:-300}"
   local wanted=("$@") all list failed=0
@@ -85,7 +116,7 @@ plant() {
   # Every target has a plant, so none can go unchecked.
   local t
   for t in "${all[@]}"; do
-    if ! cut -f1 "$fuzz/plants.txt" | grep -qx -- "$t"; then
+    if ! grep -qx -- "$t" <<<"$(cut -f1 "$fuzz/plants.txt")"; then
       echo "fuzz.sh: target '$t' has no plant in fuzz/plants.txt" >&2
       failed=1
     fi
@@ -105,7 +136,7 @@ plant() {
   local target file anchor
   while IFS=$'\t' read -r target file anchor; do
     case "$target" in '' | '#'*) continue ;; esac
-    printf '%s\n' "${wanted[@]}" | grep -qx -- "$target" || continue
+    case " ${wanted[*]} " in *" $target "*) ;; *) continue ;; esac
     n=$((n + 1))
     local path="$root/$file" copy="$scratch/copy-$n"
     cp -p "$path" "$copy"
@@ -188,6 +219,9 @@ case "${1:-}" in
   run)
     [ $# -eq 3 ] || { echo "usage: scripts/fuzz.sh run TARGET SECONDS" >&2; exit 2; }
     run "$2" "$3" ;;
+  smoke)
+    [ $# -eq 2 ] || { echo "usage: scripts/fuzz.sh smoke SECONDS" >&2; exit 2; }
+    smoke "$2" ;;
   plant) shift; plant "$@" ;;
-  *) echo "usage: scripts/fuzz.sh list | run TARGET SECONDS | plant [TARGET...]" >&2; exit 2 ;;
+  *) echo "usage: scripts/fuzz.sh list | run TARGET SECONDS | smoke SECONDS | plant [TARGET...]" >&2; exit 2 ;;
 esac

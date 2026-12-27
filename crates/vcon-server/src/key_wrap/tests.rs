@@ -481,6 +481,32 @@ fn a_key_that_would_open_is_still_elsewhere_when_a_kek_is_named() {
 }
 
 #[test]
+fn a_root_blob_is_never_the_file_backends() {
+    use super::blob::{BackendKind, Blob, BlobError, WrapRef};
+
+    let (_dir, path) = master_file();
+    let backend = FileWrap::new(load(&path));
+    let reference =
+        WrapRef::new(BackendKind::OpenbaoTransit, "transit/vcon-server").expect("a reference");
+    let named = reference.to_string();
+    let blob = Blob::new(reference, b"vault:v1:abc".to_vec())
+        .expect("a blob")
+        .encode();
+    let result = backend.check_root_blob(&blob);
+    assert!(
+        matches!(&result, Err(WrapError::Elsewhere { wrap_ref: Some(r) }) if *r == named),
+        "a registry under a key backend does not open with the master key file: {result:?}"
+    );
+    let mut unknown = blob;
+    unknown[0] = 9;
+    let result = backend.check_root_blob(&unknown);
+    assert!(
+        matches!(result, Err(WrapError::Blob(BlobError::UnknownFormat(9)))),
+        "nor does a blob this build cannot read: {result:?}"
+    );
+}
+
+#[test]
 fn elsewhere_names_the_key_and_no_bytes() {
     let error = WrapError::Elsewhere {
         wrap_ref: Some("pkcs11:vcon-1".to_owned()),

@@ -20,12 +20,13 @@ says all of this:
 5. The newest run of every other job of GitHub Actions on the head has ended
    and is not red, but for the checks of ADVISORY.
 6. `CI extended success` passed there: tiers 1 and 2 are proven ("tiers").
-   When `CI full success` passed too, all three are ("full"), which a pull
-   request from a release branch runs.
+   When `CI full success` passed too, all three are ("full"), which the
+   pull request of a release X.Y.0 runs.
 
 Anything else proves nothing: another tree, a direct push, a check that is
 missing, skipped, red or still running, an answer that cannot be read. Then
-every job runs. Nothing is skipped on a doubt.
+every job runs. Nothing is skipped on a doubt. Tier 3 that is not proven is
+left to the night (scripts/ci_success.py).
 
     proven_tree.py round REPO SHA --before SHA [--github-output FILE]
         for the first job of a push. Writes `proven` (full, tiers or

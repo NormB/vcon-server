@@ -94,7 +94,7 @@ CI_ONLY = {
     # request and CI success needs it. The hook ran them too until the gate
     # audit of 2026-12-02 (workspace 173 s, postgres feature 153 s, fuzz).
     "scripts/nextest.sh run": "runs the test suites (workspace, postgres feature, fuzz, sanitizers), a repeat of CI's job \"fmt, clippy, tests\", which CI success needs; scripts/check_test_runner.py holds that job to every run",
-    "scripts/fuzz.sh run": "runs a fuzz target for a fixed time on the nightly toolchain",
+    "scripts/fuzz.sh smoke": "runs every fuzz target for a fixed time on the nightly toolchain",
     "scripts/mutants.sh run": "tests each mutant of a group, a build and a test run apiece, hours for a group; the hook runs scripts/test-mutants.sh, which tests the script with a stand-in for cargo-mutants",
     "scripts/fuzz.sh plant": "plants a panic and runs a fuzz target until it finds it",
     "scripts/kani.sh prove": "runs the Kani proofs, which need Kani's bundle (CBMC and its compiler) and the nightly it names; the hook runs scripts/test-kani.sh, which tests the script with a stand-in for Kani",
@@ -126,6 +126,7 @@ CI_ONLY = {
     "scripts/ci_images.py check-labels": "reads each pinned CI image's label from the registry",
     "scripts/reproducible-build.sh build": "builds the release binary",
     "scripts/release_notes.py": "writes the text of a GitHub release",
+    "scripts/release_run.py": "reads the release runs of main; the hook runs the script's tests, scripts/test_release_run.py",
     "scripts/published_metrics.py": "derives the home page's numbers from the output of a CI run",
     "scripts/wait-for-s3.sh": "waits for the object store a CI job starts",
     "scripts/pg-test-server.sh start": "starts the PostgreSQL servers of a CI job",
@@ -150,7 +151,7 @@ CI_ONLY = {
     "scripts/nextest.sh check": "checks the cargo-nextest that the coverage job installed",
     "scripts/nextest.sh list": "lists the tests the sanitizer job then runs",
     "scripts/fuzz.sh list": "lists the fuzz targets for the job matrix",
-    "scripts/docs_test.py list": "lists the how-to scenarios for the job matrix",
+    "scripts/docs_test.py jobs": "lists the how-to scenarios for the job matrix",
     "scripts/docs_test.py artifact": "names the artifact of a how-to scenario's job",
     "scripts/ci_success.py verdict": "reads the results of the jobs of one CI run",
     "scripts/ci_success.py round": "reads the results of the jobs of one CI full run",

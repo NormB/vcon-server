@@ -117,7 +117,8 @@ fn shared_problem(shared: &Shared) -> Response {
 /// there, 410 for a deleted or purged one, 409 for a signed or encrypted
 /// vCon, a legal hold, or a shared part, 412 for a tag that is not
 /// current, 422 for a vCon that cannot be rewritten, 503 with `Retry-After`
-/// when the vCon has no room among the bodies held at once. Each answer is
+/// when the vCon has no room among the bodies held at once or the tenant has
+/// as many erasures under way as it may ([`super::Bodies`]). Each answer is
 /// counted in the process's metrics by its outcome ([`crate::metrics`]),
 /// once the pipeline has admitted it: a request with no valid key, or
 /// with a key that may not delete, is answered and not counted, so no one
@@ -139,7 +140,15 @@ pub(super) async fn erase_party(
         Ok(admitted) => admitted,
         Err(problem) => return problem.into_response(),
     };
+    let Some(erasing) = app.bodies.erasing(admitted.tenant) else {
+        let problem = Problem::Store(StoreError::Busy);
+        let entry = refusal(admitted.caller.key, action, problem);
+        let (outcome, answer) = refused(app.refuse(Some(admitted.tenant), entry, problem).await);
+        app.tenants.metrics().erase_party(outcome);
+        return answer;
+    };
     let erasure = to_the_end(async move {
+        let _erasing = erasing;
         let (outcome, answer) = erase(&app, &uuid, &headers, admitted).await;
         app.tenants.metrics().erase_party(outcome);
         answer
@@ -259,11 +268,13 @@ mod tests {
     use axum::body::Body;
     use axum::extract::State;
     use axum::http::HeaderMap;
+    use axum::response::Response;
     use reqwest::Method;
     use serde_json::{Value, json};
     use tokio::runtime::Handle;
     use tokio::sync::Semaphore;
     use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+    use tokio::task::JoinHandle;
 
     use super::super::UriPath;
     use super::super::reveal_routes::{call, get, recorded, stored_as};
@@ -338,6 +349,21 @@ mod tests {
         vcon["uuid"] = json!(uuid);
         vcon["dialog"] = json!([]);
         (uuid, serde_json::to_vec(&vcon).expect("json"))
+    }
+
+    /// An erasure of party 0 by the route itself and no client: dropped, it
+    /// is dropped at once.
+    fn alone(s: &Server, uuid: &str, token: &str, tag: &str) -> JoinHandle<Response> {
+        let mut headers = HeaderMap::new();
+        let bearer = format!("Bearer {token}");
+        headers.insert("authorization", bearer.parse().expect("a header"));
+        headers.insert("if-match", tag.parse().expect("a header"));
+        tokio::spawn(super::erase_party(
+            State(s.app.clone()),
+            UriPath(uuid.to_owned()),
+            headers,
+            Body::from(json!({"party": 0}).to_string()),
+        ))
     }
 
     /// Stops each write of `store` between its object and its last
@@ -442,17 +468,7 @@ mod tests {
         for _ in 0..turns {
             taken.push(s.app.bodies.turn().await);
         }
-        let mut headers = HeaderMap::new();
-        let bearer = format!("Bearer {}", s.key(&[Scope::Delete]));
-        headers.insert("authorization", bearer.parse().expect("a header"));
-        headers.insert("if-match", tag.parse().expect("a header"));
-        // The route itself and no client: dropped, it is dropped at once.
-        let request = tokio::spawn(super::erase_party(
-            State(s.app.clone()),
-            UriPath(ERASE.to_owned()),
-            headers,
-            Body::from(json!({"party": 0}).to_string()),
-        ));
+        let request = alone(&s, ERASE, &s.key(&[Scope::Delete]), &tag);
         // The vCon takes room, more than the request does, once the erasure
         // has found it. Then it waits for a turn.
         let has_all_but = |rest: usize| {
@@ -503,6 +519,72 @@ mod tests {
             json!({}),
             "the party is erased"
         );
+    }
+
+    /// A tenant has a number of erasures under way, with a client or without,
+    /// and one more is refused until one has ended.
+    #[tokio::test]
+    async fn erasures_whose_clients_left_are_so_many_at_a_time() {
+        const PATIENCE: Duration = Duration::from_secs(20);
+        let s = server().await;
+        let most = s.app.bodies.most_erasures;
+        let mut vcons = Vec::new();
+        for n in 0..=most {
+            let (uuid, body) = numbered(n);
+            let tag = stored_as(&s, "application/vcon", body).await;
+            vcons.push((uuid, tag));
+        }
+        let turns = std::thread::available_parallelism().map_or(1, usize::from);
+        let mut taken = Vec::new();
+        for _ in 0..turns {
+            taken.push(s.app.bodies.turn().await);
+        }
+        let deadline = std::time::Instant::now() + PATIENCE;
+        let under_way = async |wanted: usize| {
+            while s.app.bodies.erasures_of(s.tenant) != wanted {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{wanted} are under way"
+                );
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let deleter = s.key(&[Scope::Delete]);
+        let (last, last_tag) = vcons.pop().expect("one more than a tenant may");
+        for (n, (uuid, tag)) in (1..).zip(&vcons) {
+            let request = alone(&s, uuid, &deleter, tag);
+            under_way(n).await;
+            request.abort();
+            assert!(
+                request.await.expect_err("dropped").is_cancelled(),
+                "request {n} ends unanswered"
+            );
+        }
+
+        let asked = json!({"party": 0});
+        let one_more = post(&s, &last, &deleter, &last_tag, &asked);
+        let answer = tokio::time::timeout(PATIENCE, one_more)
+            .await
+            .expect("it waits for none of them");
+        assert_eq!(answer.status(), 503, "the tenant has as many as it may");
+        assert!(
+            answer.headers().contains_key("retry-after"),
+            "they will end: {:?}",
+            answer.headers()
+        );
+        assert_eq!(problem(answer).await, "unavailable", "the problem");
+        drop(taken);
+        under_way(0).await;
+        let answer = post(&s, &last, &deleter, &last_tag, &asked).await;
+        assert_eq!(answer.status(), 200, "later it is done");
+        let statuses = |wanted: u64| {
+            recorded(&s)
+                .iter()
+                .filter(|(action, status, ..)| action == "erase_party" && *status == wanted)
+                .count()
+        };
+        assert_eq!(statuses(503), 1, "the refusal is recorded");
+        assert_eq!(statuses(200), most + 1, "and so is each erasure");
     }
 
     /// Only the work takes a turn: what the catalog refuses is answered

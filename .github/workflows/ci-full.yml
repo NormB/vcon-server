@@ -4,14 +4,14 @@ name: CI full
 
 # All of ci.yml: its three tiers and every how-to scenario
 # (website/content/docs/development.md, "CI's three tiers"), on each push to
-# main, every night and by hand. A release pull request runs the same jobs
-# in ci.yml itself.
+# main, every night and by hand. The pull request of a release X.Y.0 runs
+# the same jobs in ci.yml itself.
 #
-# A push to main runs only what its pull request did not pass on the same
-# tree (scripts/proven_tree.py): nothing after a release pull request, tier
-# 3 after another, everything after a direct push or on any doubt. The last
-# job says which in its own name. release.yml refuses a tag whose commit it
-# did not pass on, and checks such a name (scripts/ci_full_gate.py).
+# A push to main runs nothing again that its pull request passed on the same
+# tree (scripts/proven_tree.py), and leaves tier 3 to the night then; after
+# a direct push, or on any doubt, it runs everything. The last job says
+# which in its own name. release.yml refuses a tag whose commit it did not
+# pass on, and checks such a name (scripts/ci_full_gate.py).
 # pages.yml deploys from this workflow's run of the commit it deploys.
 on:
   push:
@@ -77,16 +77,15 @@ jobs:
 
   ci:
     needs: [proof]
-    if: ${{ !cancelled() && needs.proof.outputs.proven != 'full' }}
+    if: ${{ !cancelled() && needs.proof.outputs.proven == '' }}
     uses: ./.github/workflows/ci.yml
     with:
       full: true
-      tiers_proven: ${{ needs.proof.outputs.proven == 'tiers' }}
     secrets: inherit
 
   # The check release.yml's version job waits for on the tagged commit.
   ci-full-success:
-    name: ${{ needs.proof.outputs.proven == 'full' && format('CI full proven by {0}', needs.proof.outputs.by) || needs.proof.outputs.proven == 'tiers' && format('CI full success, tiers 1 and 2 proven by {0}', needs.proof.outputs.by) || 'CI full success' }}
+    name: ${{ needs.proof.outputs.proven == 'full' && format('CI full proven by {0}', needs.proof.outputs.by) || needs.proof.outputs.proven == 'tiers' && format('CI tiers 1 and 2 proven by {0}, tier 3 left to the night', needs.proof.outputs.by) || 'CI full success' }}
     if: always()
     needs: [proof, ci]
     timeout-minutes: 5
@@ -99,7 +98,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
-          NAME: ${{ needs.proof.outputs.proven == 'full' && format('CI full proven by {0}', needs.proof.outputs.by) || needs.proof.outputs.proven == 'tiers' && format('CI full success, tiers 1 and 2 proven by {0}', needs.proof.outputs.by) || 'CI full success' }}
+          NAME: ${{ needs.proof.outputs.proven == 'full' && format('CI full proven by {0}', needs.proof.outputs.by) || needs.proof.outputs.proven == 'tiers' && format('CI tiers 1 and 2 proven by {0}, tier 3 left to the night', needs.proof.outputs.by) || 'CI full success' }}
         run: python3 -I scripts/ci_success.py round
 
   night:
@@ -122,3 +121,41 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I scripts/night_issue.py "CI full"
+
+  # A count better than the baseline passes, on a pull request and at night.
+  # Until the baseline is taken down a regression can hide in the gap, so the
+  # night says it in an issue. No fault of this job makes the night red, for
+  # a red night refuses a release.
+  faster:
+    name: report a count better than the baseline
+    if: github.event_name == 'schedule'
+    needs: [ci-full-success]
+    continue-on-error: true
+    # Up to 15 min of it may be a wait for a spent API budget
+    # (scripts/gh_rate_limit.py).
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: perf-measured
+          path: perf
+      # The perf gate passed, so it kept a new baseline only for a better
+      # count.
+      - name: Open or update the issue
+        # Under the job's limit: a step out of time fails, and the job's
+        # continue-on-error covers that; a job out of time is cancelled.
+        timeout-minutes: 17
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f perf/perf-baseline.json ]; then
+            python3 -I scripts/night_issue.py --baseline perf/perf-baseline.json
+          fi
