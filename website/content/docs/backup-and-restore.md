@@ -1,6 +1,6 @@
 +++
 title = "Back up and restore"
-description = "Back up the master key and the data directory while the server runs, restore the data directory, check it, find what the restore undid, and see what a restore brings back, revoked keys and erasures included."
+description = "Back up the server while it runs, every night if you like, test that the copy opens, and restore it: what comes back, what is lost, and what you must do again."
 weight = 24
 
 [extra]
@@ -8,77 +8,63 @@ group = "how-to"
 recording_law = true
 +++
 
-A backup is two things, kept in different places: the data directory, which
-changes with every request, and the master key file, which changes only at
-a [key rotation](@/docs/rotate-keys.md). Data without its master key is
-unreadable. With the [root key in OpenBao or Vault](@/docs/openbao-transit.md)
-there is no master key file: the data directory's copy then opens only with
-the service's key, and holds `registry.key`, which it does not open without.
-A copy that `vcon-server backup` of 0.6.2, 0.6.3 or 0.6.4 made there lacks
-that file: [repair it](@/docs/openbao-transit.md#repair-a-backup-made-by-0-6-2-to-0-6-4). This how-to backs up both while the server runs, then restores
-the data directory and shows what the restore brings back.
-[Operations](@/docs/operations.md#back-up-and-restore) describes how
-`backup` copies, the other ways to copy the data directory, and what a key
-rotation does to old backups.
+A backup is two things. Keep them in two places:
 
-CI runs the commands on this page against a live server, after
-[getting started](@/docs/getting-started.md), and checks each answer, but
-for the one that runs [undone erasures](#erasures-a-restore-undid) again,
-which a test of the command covers, and the copy with the server stopped,
-which the upgrade page runs. It
-runs them again on a server whose objects are in an S3 bucket: in MinIO,
-after [keep vCons in an S3 bucket](@/docs/s3-storage.md), and packed in
-Parquet files in RustFS, after
-[keep vCons as Parquet files in a bucket](@/docs/parquet-storage.md).
+| What | Where it is | When to copy it |
+|---|---|---|
+| The data directory, with every [vCon](@/docs/glossary.md#vcon), key and log | `/var/lib/vcon-server` | every night, while the server runs |
+| The [master key](@/docs/glossary.md#master-key), a small file | `/etc/vcon-server/master.key` | once, and again after each [key rotation](@/docs/rotate-keys.md) |
 
-Whoever holds a backup and the key that opens it reads everything in it. So
-keep the backups and the master key file with different people, or, with
-OpenBao or Vault, the backups and
-[the right to decrypt](@/docs/openbao-transit.md#who-may-open-a-backup). A
-backup also keeps what is purged or erased after it was made, until it is
-destroyed or its key is.
+The data is encrypted, and only the master key opens it. **Without the master key every backup is lost.** Whoever
+has both can read everything. So give them to different people, or at least to different disks.
 
-A plain backup, as this page makes it, opens for whoever has both the copy
-and the master key. Since 0.7.0 a backup can also be
-[sealed to a custodian](@/docs/sealed-backups.md), and `backup` warns when
-it is not.
+One command makes the copy:
+
+```text
+$ sudo -u vcon vcon-server backup /backup/vcon-server/data-1 --config /etc/vcon-server/vcon-server.toml
+{"backend":"file","master_key_id":"7a4a10cebd6bd6e8","not_copied":[],"tenants":1,"tries":1,"versions":2}
+```
+
+It also prints a warning, which is explained [below](#back-up-the-data-directory).
+
+This page has two halves. The first makes a backup, tests it, and repeats it every night. The second
+[restores it](#restore-the-data-directory). **To restore takes the whole server back to the time of the backup,** so
+on a server with real data, read the second half and do not try it out.
+
+Three other cases have a page or a part of their own:
+
+- the [root key is in OpenBao or Vault](@/docs/openbao-transit.md), and there is no master key file;
+- the objects are [in an S3 bucket](#objects-in-an-s3-bucket);
+- the backup must not open for somebody who takes over the server: [seal it to a custodian](@/docs/sealed-backups.md).
 
 ## Before you start
 
-- A running server, set up as in [getting started](@/docs/getting-started.md),
-  with the tenant `acme`, and the certificate's copy for clients at
-  `/usr/local/share/vcon-server/ca.pem`.
-- One shell for every step: later steps use variables that earlier steps set.
+You need the server from [getting started](@/docs/getting-started.md), with its tenant `acme`,
+and a shell on the same machine. Use one shell for the whole page: later steps use what
+earlier steps set. `export CURL_CA_BUNDLE=…` tells `curl` which certificate to trust. Leave
+that line out if yours comes from a public authority.
+
+The key stores and deletes one vCon, so that you can see what a restore does:
 
 ```sh
 URL=https://vcon.example.com:8443
+export CURL_CA_BUNDLE=/usr/local/share/vcon-server/ca.pem
 CONFIG=/etc/vcon-server/vcon-server.toml
-TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG | jq -r 'select(.name == "acme") | .id')
-KEY=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope write --scope read --scope delete --label backup-app \
-  --config $CONFIG | jq -r .token)
-```
-
-The vCons on this page get their `uuid` from `uuid_v8`, the bash function
-of [store your first vCon](@/docs/first-vcon.md#write-a-vcon): a version 8
-uuid, as draft -05 asks:
-
-```bash
-uuid_v8() {
-  local h u
-  h=$(printf %s "$HOSTNAME" | sha1sum | cut -c1-16)
-  u=$(printf '%012x8%03x%016x' "$(date +%s%3N)" $((RANDOM % 4096)) \
-    $(((16#$h >> 2) & 0x3fffffffffffffff | 0x8000000000000000)))
-  echo "${u:0:8}-${u:8:4}-${u:12:4}-${u:16:4}-${u:20:12}"
-}
+TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG \
+  | jq -r 'select(.name == "acme") | .id')
+KEY=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope write --scope read \
+  --scope delete --label backup-app --config $CONFIG | jq -r .token)
 ```
 
 Store a vCon, so that the backup holds one this page can look for:
 
 ```sh
-UUID=$(uuid_v8)
-printf '{"vcon":"0.5.0","uuid":"%s","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550105"}],"dialog":[],"attachments":[],"analysis":[]}' \
-  "$UUID" > backup.vcon
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" \
+UUID=01a2b7e8-b301-8$(openssl rand -hex 2 | cut -c2-)-bb82-041452eb905f
+cat > backup.vcon <<EOF
+{"vcon": "0.5.0", "uuid": "$UUID",
+ "created_at": "2026-10-27T12:00:00Z", "parties": [{"tel": "+15555550105"}]}
+EOF
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" \
   -H "Authorization: Bearer $KEY" -H "Content-Type: application/vcon" --data-binary @backup.vcon
 ```
 
@@ -139,8 +125,8 @@ vcon-server: warning: this backup is not sealed: <what that means, and where to 
 The warning says that this copy is a plain one: see
 [seal backups to a custodian](@/docs/sealed-backups.md).
 
-It copies each catalog as one commit left it, then every file the copy names.
-Requests and the purge sweep go on meanwhile. Since 0.6.5 it then opens the
+It copies each [catalog](@/docs/glossary.md#catalog) as one commit left it, then every file the copy names.
+Requests and the purge sweep go on meanwhile. It then opens the
 copy, as a server started on it would, and fails if it does not open.
 `master_key_id` is the id of the master key the copy opens with: keep that
 key for as long as the copy. With the root key in OpenBao or Vault, `key` and
@@ -175,16 +161,110 @@ vcon-server: warning: this backup is not sealed: <what that means, and where to 
 vcon-server: the backup could not be written, or the data could not be read
 ```
 
+## Test the backup
+
+A backup that was never opened is a hope. `check --restored` reads the copy as a server would, opens every vCon
+in it, and changes nothing on the server, which goes on running:
+
+```sh
+sudo -u vcon vcon-server check --restored "$BACKUP" --config $CONFIG \
+  | jq -c 'select(.name == null) | {tenants, problems}'
+```
+
+```text
+{"tenants":<tenants>,"problems":0}
+```
+
+Only the master key comes from this server. So this shows that the data is whole. It does not show that you
+still have the copy of the master key. For that, do the same on another machine now and then: with the backup, the
+copy of the key, and a configuration that names it.
+
+## Back up every night
+
+This job makes a backup, tests it, and deletes copies that are older than 14 days. If a step fails, it stops
+there and deletes nothing. It is written for systemd:
+
+<!-- docs-test: only systemd -->
+```sh
+sudo tee /usr/local/sbin/vcon-server-backup >/dev/null <<'EOF'
+#!/bin/sh
+# Backs up vcon-server's data directory, tests the copy, and deletes old copies.
+set -eu
+dir=/backup/vcon-server
+new=$dir/data-$(date -u +%Y%m%dT%H%M%SZ)
+config=/etc/vcon-server/vcon-server.toml
+vcon-server backup "$new" --config "$config"
+vcon-server check --restored "$new" --config "$config"
+find "$dir" -mindepth 1 -maxdepth 1 -name 'data-*' -mtime +14 -exec rm -r {} +
+EOF
+sudo chmod 0755 /usr/local/sbin/vcon-server-backup
+```
+
+The service runs it as `vcon`. The timer starts it at half past two, or after the next boot if the machine
+was off then:
+
+<!-- docs-test: only systemd -->
+```sh
+sudo tee /etc/systemd/system/vcon-server-backup.service >/dev/null <<'EOF'
+[Unit]
+Description=Back up vcon-server
+
+[Service]
+Type=oneshot
+User=vcon
+LimitMEMLOCK=infinity
+ExecStart=/usr/local/sbin/vcon-server-backup
+EOF
+sudo tee /etc/systemd/system/vcon-server-backup.timer >/dev/null <<'EOF'
+[Unit]
+Description=Back up vcon-server every night
+
+[Timer]
+OnCalendar=*-*-* 02:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable --now vcon-server-backup.timer 2>/dev/null
+```
+
+Do not wait for the night. Start it once by hand:
+
+<!-- docs-test: only systemd -->
+```sh
+sudo systemctl start vcon-server-backup.service && echo "backup made and tested"
+```
+
+```text
+backup made and tested
+```
+
+- `journalctl -u vcon-server-backup` shows what each run printed, and `systemctl list-timers` when the next
+  one is.
+- **Take the copies off this machine.** On the same disk they are lost with it. They are ordinary files,
+  unreadable without the master key, so any backup program can carry `/backup/vcon-server` away.
+- **How long to keep them.** A backup still holds what is deleted later. So a backup of 14 days keeps a deleted
+  vCon for up to 14 days more. Choose the number with that in mind.
+- Have your monitoring look for a failed `vcon-server-backup.service`. A backup that stopped months ago is
+  found out on the worst day.
+
 ## Change something after the backup
+
+From here on the page restores. See the warning at the top.
+
 
 Delete the vCon, and revoke the key, so the restore has something to bring
 back:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem -X DELETE "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY"
-KEY_ID=$(sudo -u vcon vcon-server key list --tenant "$TENANT" --config $CONFIG | jq -r 'select(.label == "backup-app") | .id')
+curl -sS -o /dev/null -w '%{http_code}\n' -X DELETE "$URL/vcons/$UUID" \
+  -H "Authorization: Bearer $KEY"
+KEY_ID=$(sudo -u vcon vcon-server key list --tenant "$TENANT" --config $CONFIG \
+  | jq -r 'select(.label == "backup-app") | .id')
 sudo -u vcon vcon-server key revoke "$KEY_ID" --config $CONFIG
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY"
 ```
 
 ```text
@@ -202,13 +282,10 @@ the backup was taken. Stop it, under systemd:
 sudo systemctl stop vcon-server
 ```
 
-Or, without systemd, with `vcon-server stop`, which came in 0.6.1. With
-0.6.0, stop it with `sudo kill -TERM "$(pidof vcon-server)"` and wait
-until `pidof vcon-server` prints nothing.
+Or, without systemd:
 
 <!-- docs-test: only no-systemd -->
 ```sh
-# since 0.6.1
 sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
 ```
 
@@ -216,7 +293,7 @@ sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
 {"pid":<pid>,"stopped":true}
 ```
 
-Before anything is restored, export the audit log of each tenant whose data
+Before anything is restored, export the [audit log](@/docs/glossary.md#audit-log) of each tenant whose data
 you restore. The restore takes the records made since the backup with it,
 and this export is what tells you what it undid:
 
@@ -307,7 +384,7 @@ Start the server, under systemd:
 <!-- docs-test: only systemd -->
 ```sh
 sudo systemctl start vcon-server
-timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+timeout 30 sh -c 'until curl -s -o /dev/null https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
 ```
 
 ```text
@@ -333,7 +410,7 @@ after the backup is back, byte for byte, and **the key revoked after the
 backup is valid again**:
 
 ```sh
-curl -sS -o restored.vcon -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY"
+curl -sS -o restored.vcon -w '%{http_code}\n' "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY"
 cmp restored.vcon backup.vcon && echo "the same bytes"
 ```
 
@@ -349,7 +426,7 @@ Revoke such a key again at once. The report of
 ```sh
 jq -r 'select(.action == "key_revoke" and .missing) | .key' undone.jsonl
 sudo -u vcon vcon-server key revoke "$KEY_ID" --config $CONFIG
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY"
 ```
 
 ```text
@@ -358,7 +435,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 ```
 
 Delete again each vCon the report lists as `live`, with a key that has the
-`delete` scope. Also gone after a restore: the vCons, tenants and keys made
+`delete` [scope](@/docs/glossary.md#scope). Also gone after a restore: the vCons, tenants and keys made
 after the backup, with their audit records. Versions in the backup that are
 due for purge are purged again by the sweep at start.
 
@@ -375,7 +452,7 @@ is undone in the same way: a backup made before it still holds the erased
 versions and their keys, so a restore from it brings the data back. The
 report lists each `erase_party` record after the backup, with the vCon
 (`live`, `deleted` or `absent`), the party at the record's index (`present`,
-`erased`, `not_found`, or `sealed` for a signed or encrypted vCon), and
+`erased`, `not_found`, or `sealed` for a signed or [encrypted vCon](@/docs/glossary.md#encrypted-vcon)), and
 whether the record's `fingerprint` `matches` that party. Run it with the
 server stopped and `--apply`, and it erases each missing party again, as
 `POST /vcons/{uuid}/erase-party` would, recorded as `erase_party` with the
@@ -387,13 +464,13 @@ sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
   --log /backup/vcon-server/before-restore.jsonl --apply --config $CONFIG
 ```
 
-- **The party must be the one erased.** A record made after 0.4.25 states
-  a keyed `fingerprint` of the party it erased. A party at that index whose
-  fingerprint differs, because the vCon was replaced after the backup, is
-  not erased. A record from 0.4.24 or 0.4.25 has no fingerprint; it is run
-  again only with `--trust-index`, after you have read the restored vCon
-  and found the person meant at that index. So is a fingerprint made under
-  a tenant key rotated between the backup and the erasure.
+- **The party must be the one erased.** A record states a keyed `fingerprint`
+  of the party that was erased. If the vCon was replaced after the backup, the
+  party at that index can be another one. Its fingerprint then differs, and it
+  is not erased. A record of a very old release has no fingerprint, and after a
+  rotation of the tenant key a fingerprint cannot be compared. Such a record is
+  run again only with `--trust-index`, after you have read the restored vCon and
+  found the person meant at that index.
 - **A new subject or new times stay.** An erasure can take the subject and the
   exact times with the party. A vCon that was written again after it, before
   the backup, has new ones, which `--since` does not bring into question:
@@ -408,7 +485,7 @@ sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
   `its hash chain breaks at place <n>`, and nothing is run. An export cut
   at its end cannot be told from a log that ended there: export the log
   just before the restore.
-- **The erasure's refusals stay.** A legal hold, a signed or encrypted
+- **The erasure's refusals stay.** A [legal hold](@/docs/glossary.md#legal-hold), a signed or encrypted
   vCon, an `amended_from` member (`amended` in a vCon of 0.4.0), and a part
   shared with another party are refused as the route refuses them, and
   recorded. The record does not say
@@ -418,8 +495,7 @@ sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
 - **What else the erasure asked for is repeated.** Since 0.7.3 a line says in
   `subject` and `coarse_times` whether the erasure also took the vCon's
   subject and its exact times, which the log has records of. `--apply` asks
-  for them again. 0.7.2 and earlier do not know these records and repeat the
-  erasure of the party alone.
+  for them again.
 - **A party whose fingerprint differs stays in the report.** The command
   cannot tell whether the person erased is in the restored vCon under
   other details, so it counts the record as undone on every run. Read the
@@ -437,12 +513,10 @@ sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
 ## Copy it with the server stopped
 
 `backup` is the way to copy a running server's data. With the server
-stopped, the data directory can also be copied with `tar`; this works with
-every version, including those without `vcon-server backup`. The copy holds
+stopped, the data directory can also be copied with `tar`. The copy holds
 the data directory's two lock files, `lock` and `lock.commands`, as a
 command that runs alone does, so no server or other command can start while
-it runs. CI runs this copy and its restore on the
-[upgrade](@/docs/upgrading.md#copy-the-data-directory) page.
+it runs. The [upgrade](@/docs/upgrading.md#copy-the-data-directory) page uses this copy too.
 
 <!-- docs-test: skip the upgrade page runs this copy, with the server stopped as its steps leave it -->
 ```sh
@@ -494,8 +568,8 @@ runs.
   answering is one cause: run `backup` again once it answers. For any other
   cause, run `check` with the server stopped.
 - **`the registry cannot be opened: registry.key is missing: ...`, on a
-  restored copy:** `vcon-server backup` of 0.6.2 to 0.6.4 left the file
-  out. [Repair the backup](@/docs/openbao-transit.md#repair-a-backup-made-by-0-6-2-to-0-6-4).
+  restored copy:** a backup made with release 0.6.2, 0.6.3 or 0.6.4 lacks the
+  file. [Repair the backup](@/docs/openbao-transit.md#repair-a-backup-made-by-0-6-2-to-0-6-4).
 - **`the master key is not the one server.sqlite was made under`, from
   `check` on the restored directory:** the configuration names a master key
   other than the one that was current when the backup was taken. Point
@@ -507,7 +581,7 @@ runs.
   [getting started](@/docs/getting-started.md#allow-it-to-lock-its-memory).
 - **The restored server does not start, with `the audit anchor file <file> holds a server checkpoint newer than any the registry holds`:**
   the configuration sets `audit.anchor.file`, and that file holds server
-  checkpoints made after the backup was taken, so the start takes the
+  [checkpoints](@/docs/glossary.md#checkpoint) made after the backup was taken, so the start takes the
   restore for audit logs put back from an older copy (see
   [the hash tree and signed checkpoints](@/docs/audit-logs.md#the-hash-tree-and-signed-checkpoints)).
   Put back the newest copy of the data directory, as the message says,
@@ -520,8 +594,7 @@ runs.
 
 This section applies to a server whose objects are in an S3 bucket (see
 [keep vCons in an S3 bucket](@/docs/s3-storage.md)), packed in Parquet files
-or not. CI runs the steps above with the objects in the data directory, in
-a MinIO bucket, and in Parquet files in a RustFS bucket.
+or not.
 
 - **`backup` copies the objects out of the bucket.** It writes the same
   layout as for local objects: each object a copied catalog names is read
@@ -571,8 +644,10 @@ claims the new prefix, and no object file is left in the data directory:
 <!-- docs-test: only s3 -->
 ```sh
 sudo systemctl stop vcon-server
-sudo sed '/^\[storage\.s3\]/a prefix = "restored/"' $CONFIG.s3 | sudo install -m 0400 -o vcon -g vcon /dev/stdin $CONFIG
-sudo -u vcon vcon-server storage move-objects --config $CONFIG | jq -c 'select(.tenant != null) | {missing}'
+sudo sed '/^\[storage\.s3\]/a prefix = "restored/"' $CONFIG.s3 \
+  | sudo install -m 0400 -o vcon -g vcon /dev/stdin $CONFIG
+sudo -u vcon vcon-server storage move-objects --config $CONFIG \
+  | jq -c 'select(.tenant != null) | {missing}'
 sudo find /var/lib/vcon-server/tenants -path '*/objects/*' -type f | wc -l
 ```
 
@@ -587,10 +662,10 @@ of its own, since the page revoked `$KEY` above:
 <!-- docs-test: only s3 -->
 ```sh
 sudo systemctl start vcon-server
-timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
-READER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --label backup-reader \
-  --config $CONFIG | jq -r .token)
-curl -sS -o moved.vcon -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $READER"
+timeout 30 sh -c 'until curl -s -o /dev/null https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+READER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read \
+  --label backup-reader --config $CONFIG | jq -r .token)
+curl -sS -o moved.vcon -w '%{http_code}\n' "$URL/vcons/$UUID" -H "Authorization: Bearer $READER"
 cmp moved.vcon backup.vcon && echo "the same bytes"
 ```
 
@@ -610,3 +685,20 @@ a `pg_dump` of the catalog database, or a base backup with WAL archiving;
 a copy of the bucket; and the master key file. The page's
 [back it up](@/docs/postgres-catalog.md#back-it-up) says what each holds
 and what a key rotation does to an old dump.
+
+## Clean up
+
+Take the certificate back out of the shell:
+
+```sh
+unset CURL_CA_BUNDLE
+```
+
+To take the nightly job away again, see
+[remove the service](@/docs/uninstall.md#remove-the-service) on the uninstall page.
+
+## Next
+
+- [Seal backups to a custodian](@/docs/sealed-backups.md): backups that the server itself cannot open.
+- [Revoke and rotate keys](@/docs/rotate-keys.md): what a new master key does to old backups.
+- [Operations](@/docs/operations.md): what else to look at once a week.

@@ -19,7 +19,7 @@ curl -sS -f -o /dev/null -X DELETE "$URL/vcons/01a0c3f2-7b1e-8d4a-9c21-5e7f0a1b2
 
 ## What happened {#when}
 
-For each vCon, a consent record says for which purposes it may be read. Your request named
+For each [vCon](@/docs/glossary.md#vcon), a [consent record](@/docs/glossary.md#consent-record) says for which purposes it may be read. Your request named
 another purpose. Nothing was given out.
 
 ```sh
@@ -53,7 +53,7 @@ server writes it into the audit log with the name of your key.
 
 ### 2. The people agreed to your purpose, and it is not in the record
 
-Then somebody with a key that has the scope `write` adds it. The request replaces the whole
+Then somebody with a key that has the [scope](@/docs/glossary.md#scope) `write` adds it. The request replaces the whole
 record, so name the old purposes too:
 
 ```sh

@@ -6,9 +6,7 @@
 //! `secret_access_key_file`), the PostgreSQL catalog's password and client
 //! key (`catalog.postgres`), and the MCP stdio key (`key_file`).
 //!
-//! Until 2026-11-09 only the PostgreSQL files were checked (#147); a master
-//! key, a TLS key or an S3 secret that every user on the host could read was
-//! used without a word. Each is now refused unless it is:
+//! Each is refused unless it is:
 //!
 //! - a regular file (a FIFO, a device or a directory is refused before it is
 //!   opened, so a FIFO cannot block the read);

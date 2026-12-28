@@ -25,7 +25,7 @@ test.describe("what the home page shows", () => {
     await page.goto("/");
   });
 
-  test("the hero has the logo, the headline, the calls to action and one command", async ({ page }) => {
+  test("the hero has the logo, the headline, what a vCon is and the calls to action", async ({ page }) => {
     const hero = page.locator(".hero");
     await expect(hero.locator("img.hero-mark")).toHaveAttribute("src", /favicon\.svg$/);
     await expect(hero.locator("h1")).toHaveText("Encrypted, multi-tenant, audited storage for vCons");
@@ -34,7 +34,11 @@ test.describe("what the home page shows", () => {
     await expect(start).toHaveAttribute("href", /\/docs\/install\/$/);
     const docs = hero.getByRole("link", { name: "Read the docs", exact: true });
     await expect(docs).toHaveAttribute("href", /\/docs\/$/);
-    await expect(hero.locator(".quick pre code")).toHaveText("cargo install vcon-server --locked");
+    await expect(hero.locator(".lead")).toContainText("is one file that holds one conversation");
+    await expect(hero.locator(".lead").getByRole("link", { name: "vCon", exact: true })).toHaveAttribute(
+      "href",
+      /\/docs\/what-a-vcon-is\/$/,
+    );
   });
 
   test("getting started is three steps, each linking its page in the first-visit order", async ({ page }) => {
@@ -44,11 +48,18 @@ test.describe("what the home page shows", () => {
     expect(pages).toEqual(["/docs/install/", "/docs/getting-started/", "/docs/first-vcon/"]);
   });
 
-  test("the encryption section shows the key chain and the post-quantum section", async ({ page }) => {
-    const enc = page.locator("#encryption");
-    await expect(enc.locator(".chain > li")).toHaveCount(4);
-    await expect(enc.getByRole("heading", { name: "Post-quantum key exchange first" })).toBeVisible();
-    await expect(enc.getByRole("link", { name: "Post-quantum TLS" })).toHaveAttribute("href", /\/docs\/post-quantum-tls\/$/);
+  test("the way of a vCon is three cards, from the program that makes it to the reader", async ({ page }) => {
+    await expect(page.locator("#how-it-works .path > li h3")).toHaveText([
+      "Your program makes a vCon",
+      "vcon-server keeps it",
+      "Somebody with a key reads it",
+    ]);
+  });
+
+  test("the post-quantum section links its page", async ({ page }) => {
+    const intro = page.locator(".intro");
+    await expect(intro.getByRole("heading", { name: "Post-quantum key exchange first" })).toBeVisible();
+    await expect(intro.getByRole("link", { name: "Post-quantum TLS" })).toHaveAttribute("href", /\/docs\/post-quantum-tls\/$/);
   });
 
   test("the numbers are tiles read from the generated data file", async ({ page }) => {
@@ -72,7 +83,7 @@ test.describe("what the home page shows", () => {
     }
   });
 
-  test("the guarantees are a grid of six linked cards", async ({ page }) => {
+  test("what you get is a grid of six linked cards", async ({ page }) => {
     const cards = page.locator("#features .feature");
     await expect(cards).toHaveCount(6);
     for (const card of await cards.all()) {
@@ -85,19 +96,16 @@ test.describe("what the home page shows", () => {
   test("the first look writes a -05 vCon, stores it and reads it back, with what each prints", async ({ page }) => {
     const steps = page.locator("#first-look .code-frame");
     await expect(steps).toHaveCount(3);
-    await expect(steps.nth(0).locator("pre code"), "the file is a -05 vCon").toContainText('"vcon":"0.5.0"');
+    await expect(steps.nth(0).locator("pre code"), "the file is a -05 vCon").toContainText('"vcon": "0.5.0"');
     await expect(steps.nth(1).locator("pre code"), "stored with the write key").toContainText("--data-binary @call.vcon");
-    await expect(steps.nth(1).locator("pre code"), "at the getting-started port").toContainText(":8443");
     await expect(steps.nth(1).locator("pre.code-output"), "the real answer").toContainText("HTTP/2 201");
     await expect(steps.nth(2).locator("pre code"), "read with the read key").toContainText("$READER");
-    await expect(steps.nth(2).locator("pre.code-output"), "the stored bytes").toContainText("HTTP/2 200");
+    await expect(steps.nth(2).locator("pre.code-output"), "the message that was stored").toHaveText("Has my order been sent?");
   });
 
-  test("the install and how-to slots are on the page", async ({ page }) => {
-    await expect(page.locator("#install h2")).toHaveText("Install");
-    await expect(page.locator("#install .code-frame").first()).toBeVisible();
-    await expect(page.locator("#how-to h2")).toHaveText("How-to guides");
-    expect(await page.locator("#how-to .cards a").count()).toBeGreaterThan(0);
+  test("each way to look at what is stored links its page", async ({ page }) => {
+    const hrefs = await page.locator("#look a").evaluateAll((as) => as.map((a) => new URL(a.href).pathname));
+    expect(hrefs).toEqual(["/docs/console/", "/docs/tui/", "/docs/vcon-client/", "/docs/connect-mcp/", "/docs/http-api/"]);
   });
 
   test("the page says who it is for, with the first pages each reader needs", async ({ page }) => {
@@ -143,12 +151,44 @@ test.describe("what the home page shows", () => {
   });
 
   test("the frames around the code blocks do not cut a block's focus ring", async ({ page }) => {
-    for (const block of await page.locator(".code-frame pre").all()) {
+    for (const block of await page.locator(".code-frame pre[tabindex]").all()) {
       await block.focus();
       await page.keyboard.press("Shift+Tab");
       await page.keyboard.press("Tab");
       await expect(block).toBeFocused();
       expect(await block.evaluate(ringCutBy), "boxes that cut the ring").toEqual([]);
+    }
+  });
+
+  test("a block that shows a command with its answer is an example, without a Copy button", async ({ page }) => {
+    await page.goto("/docs/fleet/");
+    const example = page.locator("pre.code-example").first();
+    await expect(example).toContainText("$ vcon-server fleet inventory");
+    expect(await example.evaluate((e) => getComputedStyle(e, "::before").content)).toBe('"Example"');
+    await expect(page.locator(".code-wrap > pre.code-example")).toHaveCount(0);
+  });
+
+  test("a command and its output are told apart, and only the command has a Copy button above it", async ({ page }) => {
+    for (const path of ["/", "/docs/first-vcon/"]) {
+      for (const width of [360, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(path);
+        const run = page.locator("pre.code-run").first();
+        const label = (e) => getComputedStyle(e, "::before").content;
+        expect(await run.evaluate(label)).toBe('"Run"');
+        expect(await page.locator("pre.code-output").first().evaluate(label)).toBe('"Output"');
+        await expect(page.locator(".code-wrap > pre.code-output"), "no button on an output").toHaveCount(0);
+        const over = await page.locator(".code-wrap").evaluateAll((wraps) =>
+          wraps
+            .filter((w) => {
+              const text = document.createRange();
+              text.selectNodeContents(w.querySelector("code"));
+              return w.querySelector(".copy").getBoundingClientRect().bottom > text.getBoundingClientRect().top + 1;
+            })
+            .map((w) => w.textContent.slice(0, 60)),
+        );
+        expect(over, `the button lies over the code of ${path} at ${width} px`).toEqual([]);
+      }
     }
   });
 

@@ -32,6 +32,7 @@ start_link = "@/docs/install.md"
 docs_groups = [
   ["start", "Start here"],
   ["how-to", "How-to guides"],
+  ["preview", "Preview"],
   ["concepts", "Concepts"],
   ["reference", "Reference"],
   ["project", "Project"],

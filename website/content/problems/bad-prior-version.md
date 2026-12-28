@@ -9,7 +9,7 @@ areas = ["content"]
 
 ## What happened {#when}
 
-A vCon can be made from another one: a copy from which private data was taken out
+A [vCon](@/docs/glossary.md#vcon) can be made from another one: a copy from which private data was taken out
 (redacted), or one to which something was added (amended). It then names the vCon that it
 comes from, and here that link is not complete. Nothing was stored.
 

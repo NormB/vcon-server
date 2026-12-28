@@ -1,6 +1,6 @@
 +++
 title = "Keep vCons as Parquet files in a bucket"
-description = "Turn on Parquet storage over an S3 bucket: what the bucket must be, the configuration, a check that the server packs its objects into Parquet files and still reads each vCon back, a read of the files with DuckDB, what a purge removes from the bucket and from the storage's disks, and what each refusal means."
+description = "For a bucket with very many small objects: let the server pack them into fewer, larger Parquet files, check that every vCon still reads back, and see what a purge removes."
 weight = 31
 
 [extra]
@@ -8,66 +8,30 @@ group = "how-to"
 recording_law = true
 +++
 
-Parquet storage is in release 0.4.0 and later; release 0.3.0 refuses a
-`[storage]` table as an unknown key. Install 0.4.0 or later as
-[install](@/docs/install.md) shows.
+With [vCons in an S3 bucket](@/docs/s3-storage.md), each stored version is one object. A million small vCons are then a
+million objects, and with many storage services you pay for each request. With this setting the server packs them into
+larger files, each for one [tenant](@/docs/glossary.md#tenant) and one day:
 
-With [S3 object storage](@/docs/s3-storage.md), the server keeps one sealed
-object per stored version in a bucket. With Parquet storage on as well, it
-packs those objects into [Apache Parquet](https://parquet.apache.org/)
-files, each of one tenant and one date a version was stored, at
-`<prefix>tenants/<tenant id>/parquet/date=<yyyy-mm-dd>/part-<file id>.parquet`.
-A date can have several: each pack run writes new files, a file is closed at
-about 128 MiB, and small ones are merged later.
-Each row of a file is one version's sealed object, byte for byte, beside
-its version id and the time it was stored, and nothing else: the files
-hold no clear part of any vCon.
+```text
+tenants/<tenant id>/parquet/date=2026-12-28/part-<file id>.parquet
+```
 
-A new version is still written first as its own object. A pack run, at
-start and then every `pack_interval` seconds, packs the objects into files
-and removes them. A read finds a packed version by its row and fetches
-that row's bytes with one ranged read. A purge rewrites the file without
-the purged row, deletes the old file, and checks that the bucket no longer
-has it, before the purge is done.
+Your programs notice nothing: a vCon is stored and read as before.
 
-- **The files hold no clear column.** Each row is a version's id, the time
-  it was stored and its sealed bytes, whatever the tenant's metadata level.
-  For queryable columns (form, times, counts, and at `full` the uuid,
-  subject and parties), use [`export parquet`](@/docs/export-parquet.md),
-  which writes them at the tenant's level into files of their own.
-- **Manifests and compaction.** Each change of which files hold which rows,
-  and each pack run that finds the live versions changed, writes the next
-  numbered manifest, naming the files and the live versions. Each pack run
-  merges a date's small files into one. A file merged away, and an older
-  manifest, stay for `reader_grace` seconds (900 unless set), so a reader on
-  an older manifest can finish; a purge that rewrites a pack file deletes
-  them at once. A start-up, a delete or a sweep that rewrites no file
-  removes none of them. A replaced or
-  deleted version stays in its file, hidden, until retention purges it.
-- **There is no way back.** No command turns packed versions back into
-  objects, so once a tenant has a packed version, keep `[storage.parquet]`.
-  A start without it is refused, naming the table (see
-  [packed versions without the table](#packed-versions-without-the-table)):
-  without it the server would pack no more, and its start would no longer
-  refuse a bucket with Object Lock or versioning, either of which keeps the
-  bytes of a pack file that a purge rewrote. A
-  [backup](@/docs/backup-and-restore.md#objects-in-an-s3-bucket) holds each
-  packed version as an object file, and a server restored from it keeps its
-  objects in the data directory.
+| Your case | What to do |
+|---|---|
+| Very many small vCons in a bucket | This page |
+| Few vCons, or large ones with recordings inside | Leave it. A version larger than 16 MiB is not packed |
+| You want to analyze your vCons with DuckDB or Spark | **Not this page.** The files here are encrypted. Use [Export to Parquet](@/docs/export-parquet.md) |
 
-This page was run on Debian 13 under systemd, after
-[keep vCons in an S3 bucket](@/docs/s3-storage.md) with RustFS 1.0.4 and
-[export to Parquet](@/docs/export-parquet.md). MinIO and AWS S3 were not
-run with these steps. CI runs the store's conformance suite on Parquet
-storage against RustFS on each push to main, each pull request from a
-branch of this repository and every night, and against MinIO on each push
-to main, every night and on release pull requests.
+**There is no way back for a running server.** Once versions are packed, the setting must stay on. Only a restored
+[backup](@/docs/backup-and-restore.md#objects-in-an-s3-bucket) has them as single files again.
 
 ## Before you start
 
 - **A server keeping its objects in a bucket, as
   [keep vCons in an S3 bucket](@/docs/s3-storage.md) sets it up.** The
-  steps use that page's files in `/etc/vcon-server` and its shell variables
+  steps use that page's files in `/etc/vcon-server` and the shell variables
   from [getting started](@/docs/getting-started.md) (`$TENANT`,
   `$RECORDER` to write).
 - **A bucket whose versioning was never turned on, with no Object Lock.**
@@ -161,9 +125,10 @@ versioning and Object Lock, and stops with an error naming the bucket if
 either is on:
 
 ```sh
+export CURL_CA_BUNDLE=/usr/local/share/vcon-server/ca.pem
 sudo install -m 0400 -o vcon -g vcon vcon-server.toml /etc/vcon-server/vcon-server.toml
 sudo systemctl restart vcon-server
-timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+timeout 30 sh -c 'until curl -s -o /dev/null https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
 ```
 
 ```text
@@ -174,7 +139,7 @@ answering
 
 The pack run at start packs the objects the earlier pages stored. A run
 is over when it logs its `pack run` line: it removes each file's objects
-as soon as the catalog records the file, then merges small files, writes
+as soon as the [catalog](@/docs/glossary.md#catalog) records the file, then merges small files, writes
 the manifest and logs the line, so a bucket with no object left can still
 be in the middle of a run. `packed_runs` counts the runs of this start of
 the server that packed a version. Wait for the first, then note the
@@ -202,29 +167,16 @@ pack runs: 1, objects: 0
 tenants/<tenant id>/parquet/date=<yyyy-mm-dd>/part-<file id>.parquet
 ```
 
-The vCons on this page get their `uuid` from `uuid_v8`, the bash function
-of [store your first vCon](@/docs/first-vcon.md#write-a-vcon): a version 8
-uuid, as draft -05 asks:
-
-```bash
-uuid_v8() {
-  local h u
-  h=$(printf %s "$HOSTNAME" | sha1sum | cut -c1-16)
-  u=$(printf '%012x8%03x%016x' "$(date +%s%3N)" $((RANDOM % 4096)) \
-    $(((16#$h >> 2) & 0x3fffffffffffffff | 0x8000000000000000)))
-  echo "${u:0:8}-${u:8:4}-${u:12:4}-${u:16:4}-${u:20:12}"
-}
-```
-
 Store a vCon with the write key:
 
 ```sh
-UUID=$(uuid_v8)
+UUID=01a2b7e8-c301-8$(openssl rand -hex 2 | cut -c2-)-bb82-041452eb905f
 cat > packed.vcon <<EOF
 {"vcon":"0.5.0","uuid":"$UUID","created_at":"2026-11-06T12:00:00Z","subject":"Packed example","parties":[{"tel":"+15555550102","name":"Packed Example"}],"dialog":[],"attachments":[],"analysis":[]}
 EOF
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/vcons \
-  -H "Authorization: Bearer $RECORDER" -H "Content-Type: application/vcon" --data-binary @packed.vcon
+curl -sS -o /dev/null -w '%{http_code}\n' https://vcon.example.com:8443/vcons \
+  -H "Authorization: Bearer $RECORDER" -H "Content-Type: application/vcon" \
+    --data-binary @packed.vcon
 ```
 
 ```text
@@ -267,9 +219,10 @@ sudo journalctl -u vcon-server --since -2min -o cat | grep 'pack run' | grep -v 
 The vCon reads back byte for byte, from its row:
 
 ```sh
-READER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --label parquet-reader \
+READER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read \
+  --label parquet-reader \
   --config /etc/vcon-server/vcon-server.toml | jq -r .token)
-curl -sS --fail-with-body --cacert /usr/local/share/vcon-server/ca.pem "https://vcon.example.com:8443/vcons/$UUID" \
+curl -sS --fail-with-body "https://vcon.example.com:8443/vcons/$UUID" \
   -H "Authorization: Bearer $READER" -o read.vcon
 cmp read.vcon packed.vcon && echo "the same bytes"
 ```
@@ -283,9 +236,10 @@ length the catalog records:
 
 ```sh
 sudo systemctl stop vcon-server
-sudo -u vcon vcon-server check --config /etc/vcon-server/vcon-server.toml | jq -c 'select(.name != null) | {name, damaged}'
+sudo -u vcon vcon-server check --config /etc/vcon-server/vcon-server.toml \
+  | jq -c 'select(.name != null) | {name, damaged}'
 sudo systemctl start vcon-server
-timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+timeout 30 sh -c 'until curl -s -o /dev/null https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
 ```
 
 ```text
@@ -354,20 +308,21 @@ then finds a file gone takes the newest manifest again.
 
 ## Check what a purge removes
 
-A purge removes the row's data key in its own transaction, so from then on
+A purge removes the row's [data key](@/docs/glossary.md#data-key) in its own transaction, so from then on
 nobody can open the purged version, even with a copy of the file. Then it
 writes the file again without the row, deletes the old file, and checks
 with HeadObject that the bucket no longer has it. Only then is the purge
 done. A purge also deletes, at once, every file still kept for the reader
-grace: any of them may hold the purged row. With a retention period of
+grace: any of them may hold the purged row. With a [retention period](@/docs/glossary.md#retention-period) of
 `0d`, a delete purges at once:
 
 <!-- docs-test: only rustfs -->
 ```sh
-DELETER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope delete --label parquet-check \
+DELETER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope delete \
+  --label parquet-check \
   --config /etc/vcon-server/vcon-server.toml | jq -r .token)
 sudo -u vcon vcon-server tenant set-retention "$TENANT" 0d --config /etc/vcon-server/vcon-server.toml | jq -c '{retention}'
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem -X DELETE \
+curl -sS -o /dev/null -w '%{http_code}\n' -X DELETE \
   "https://vcon.example.com:8443/vcons/$UUID" -H "Authorization: Bearer $DELETER"
 sudo -u vcon vcon-server tenant set-retention "$TENANT" default --config /etc/vcon-server/vcon-server.toml | jq -c '{retention}'
 for key in $AFTER; do
@@ -430,8 +385,43 @@ taken there keeps a file after the server deletes it.
 
 ```sh
 rm -f packed.vcon read.vcon vcon-server.toml
-unset S3_SECRET S3 LIST FILES BEFORE AFTER DELETER MANIFEST
+unset CURL_CA_BUNDLE S3_SECRET S3 LIST FILES BEFORE AFTER DELETER MANIFEST
 ```
+
+## How it works
+
+A new version is first written as its own object. A *pack run*, at start and then every `pack_interval` seconds, packs
+the objects into files and removes them. A file is closed at about 128 MiB. To read a packed version, the server gets
+only its part of the file. When a version is [purged](@/docs/glossary.md#purge), the server writes the file again
+without it, deletes the old file, and checks that the bucket no longer has it.
+
+- **The files hold no clear column.** Each row is a version's id, the time
+  it was stored and its sealed bytes, whatever the tenant's metadata level.
+  For queryable columns (form, times, counts, and at `full` the uuid,
+  subject and parties), use [`export parquet`](@/docs/export-parquet.md),
+  which writes them at the tenant's level into files of their own.
+- **Manifests and compaction.** Each change of which files hold which rows,
+  and each pack run that finds the live versions changed, writes the next
+  numbered manifest, naming the files and the live versions. Each pack run
+  merges a date's small files into one. A file merged away, and an older
+  manifest, stay for `reader_grace` seconds (900 unless set), so a reader on
+  an older manifest can finish; a purge that rewrites a pack file deletes
+  them at once. A start-up, a delete or a sweep that rewrites no file
+  removes none of them. A replaced or
+  deleted version stays in its file, hidden, until retention purges it.
+- **There is no way back.** No command turns packed versions back into
+  objects, so once a tenant has a packed version, keep `[storage.parquet]`.
+  A start without it is refused, naming the table (see
+  [packed versions without the table](#packed-versions-without-the-table)):
+  without it the server would pack no more, and its start would no longer
+  refuse a bucket with Object Lock or versioning, either of which keeps the
+  bytes of a pack file that a purge rewrote. A
+  [backup](@/docs/backup-and-restore.md#objects-in-an-s3-bucket) holds each
+  packed version as an object file, and a server restored from it keeps its
+  objects in the data directory.
+
+**What was tested.** This page was run on Debian 13 with RustFS 1.0.4. The steps were not run with MinIO or AWS S3. The
+tests of the server's Parquet storage run against RustFS and MinIO.
 
 ## When it does not start
 
@@ -463,7 +453,7 @@ vcon-server: the storage cannot be used: bucket "vcon" has Object Lock on, which
 ```
 
 Object Lock can only be set when a bucket is made. Use a bucket made
-without it. A legal hold on a vCon is kept in the catalog, not with Object
+without it. A [legal hold](@/docs/glossary.md#legal-hold) on a vCon is kept in the catalog, not with Object
 Lock: see [retention and holds](@/docs/retention-and-holds.md).
 
 ### Packed versions without the table
@@ -511,3 +501,9 @@ finishes the file. Each of these is logged without a tenant or a name:
 - `start-up recovery removed pack files that no catalog row names removed=<n>`:
   a pack run or a rewrite was cut off after it wrote a file and before the
   catalog recorded it.
+
+## Next
+
+- [Export to Parquet](@/docs/export-parquet.md): files that you can analyze.
+- [Back up and restore](@/docs/backup-and-restore.md#objects-in-an-s3-bucket).
+- [Configuration](@/docs/configuration.md#parquet-storage): every setting of `[storage.parquet]`.

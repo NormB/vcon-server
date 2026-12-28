@@ -23,7 +23,7 @@ sign_for 01a0c3f2-7b1e-8d4a-9c21-5e7f0a1b2c43 > signed-again.vcon
 
 ## What happened {#when}
 
-A signature can say for which vCon it was made, with the `uuid` of that vCon in its header.
+A signature can say for which [vCon](@/docs/glossary.md#vcon) it was made, with the `uuid` of that vCon in its header.
 This one names another vCon than the one it is attached to. Either the two were mixed up, or
 somebody put them together. Nothing was stored.
 
@@ -53,13 +53,13 @@ curl -sS "$URL/vcons" -H "Authorization: Bearer $KEY" -H "Content-Type: applicat
    01a0c3f2-7b1e-8d4a-9c21-5e7f0a1b2cee
    ```
 
-2. Let the producer sign this vCon again. The signature protects the uuid, so you cannot
+2. Let the [producer](@/docs/glossary.md#producer) sign this vCon again. The signature protects the uuid, so you cannot
    correct it by hand.
 
 3. Look into the program that signs. The usual cause is a header that is made once and used
    for several vCons.
 
-For an encrypted vCon the same answer means: the uuid outside, in `unprotected`, is not the
+For an [encrypted vCon](@/docs/glossary.md#encrypted-vcon) the same answer means: the uuid outside, in `unprotected`, is not the
 uuid of the vCon inside. The server sees this only if it has
 [the tenant's key](@/docs/storing-vcons.md#with-the-tenant-s-key).
 

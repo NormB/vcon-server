@@ -41,6 +41,9 @@ Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an
 opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) that uses
 ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
 
+**Install the [latest release](https://github.com/NormB/vcon-server/releases/latest).
+It contains the current security fixes.**
+
 **Status: 0.7.5 released.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
@@ -67,21 +70,12 @@ the work planned before release 1.0.
 
 The documentation is at [vcon-server.com](https://vcon-server.com/docs/).
 
-By default (the `hybrid` TLS profile), every TLS connection the server makes
-offers the hybrid key exchange X25519MLKEM768 first, and its listeners agree
-on it with a client that offers it: X25519 combined with ML-KEM-768, the
-NIST-standard key encapsulation of FIPS 203, as RFC 10024 defines it for TLS
-1.3. A peer without it agrees on a classical group, and the connection goes
-ahead: the server prefers secp384r1, then the client's first of X25519 and
-secp256r1. A client that sent only an X25519 key share, as OpenSSL 3.4 and
-earlier do by default, takes one extra round trip (a HelloRetryRequest)
-for secp384r1. A connection that agrees on the
-hybrid group is protected against decryption later by a quantum computer;
-the certificates and their signatures stay classical. The opt-in
-[CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) (`tls.profile = "cnsa2"`) uses
-ML-KEM-1024 alone.
-[Post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/) lists each connection and
-how to check the group a connection agreed.
+By default, vcon-server and a client that can do so agree on the keys of their
+connection with X25519MLKEM768. It is made to hold against a quantum computer
+too, so that nobody can record the traffic today and read it later. A client
+without it connects in the usual way.
+[Post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/) shows how to check a connection.
+The opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) uses ML-KEM-1024 alone.
 
 ## What is built
 
@@ -319,8 +313,8 @@ every part.
   answered 503 with `Retry-After`, and nothing is stored.
 - **Objects read from either place:** in a tenant's object directory, or in
   the directory below it named by the id's first two digits.
-- **The host's OpenSSL configuration is not read:** the OpenSSL compiled in
-  for the catalogs takes no provider of the host.
+- **SQLCipher's OpenSSL is compiled in:** it takes its settings from the
+  server alone.
 - **A backup under OpenBao or Vault opens:** it holds `registry.key`, and
   `backup` opens each copy before it reports success.
 - **Object files spread over 256 directories:** a tenant can hold far more of

@@ -10,7 +10,7 @@ recording_law = true
 
 ## What is accepted
 
-A vCon is sent as one of three forms, as the IETF vCon draft defines them:
+A [vCon](@/docs/glossary.md#vcon) is sent as one of three forms, as the IETF vCon draft defines them:
 
 - **unsigned:** a JSON object with `uuid`, `created_at` and at least one of
   `parties`, `dialog`, `analysis`, `attachments`, `sessions` and `events`;
@@ -18,7 +18,7 @@ A vCon is sent as one of three forms, as the IETF vCon draft defines them:
   itself possibly signed again;
 - **encrypted:** a JWE in general JSON serialization.
 
-The members and headers of a signed or encrypted vCon are checked too; see
+The members and headers of a signed or [encrypted vCon](@/docs/glossary.md#encrypted-vcon) are checked too; see
 [the members and headers of a signed or encrypted vCon](#the-members-and-headers-of-a-signed-or-encrypted-vcon).
 
 Each may be gzipped. The request's `Content-Type` is `application/vcon`,
@@ -136,7 +136,7 @@ with its decoded bytes under `base64url`, with its text under `none`,
 for SHA-512, SHA-384 and SHA-256, and a hash that differs is refused with
 [`bad-content`](@/problems/bad-content.md). A body under `json`, and a hash
 of another algorithm, are not compared: the draft names no bytes for a JSON
-value. The file at a `url` is fetched only for a tenant whose
+value. The file at a `url` is fetched only for a [tenant](@/docs/glossary.md#tenant) whose
 `url_fetch` is `require` ([files at a url](#files-at-a-url)); otherwise
 its `content_hash` is checked for its form only, and so is one beside
 both a `url` and a `body`, which is the hash of the file at the URL.
@@ -370,8 +370,8 @@ How the server reads the drafts where they leave a choice:
   RFC 7515 advises, draft -05 allows and sipnab writes: the signature then
   covers the algorithm.
 - Appendix A.1 of draft -05 lets a reader take a `0.4.0` vCon that repeats
-  a header parameter with one value, and the server does for a signed
-  vCon, which says its version: the signed example of draft -04 is such a
+  a header parameter with one value, and the server does for a [signed
+  vCon](@/docs/glossary.md#signed-vcon), which says its version: the signed example of draft -04 is such a
   vCon. With two values it is refused in every version.
 - A chain in the protected header alone does not count: both drafts ask
   for `x5c` or `x5u` in the unprotected header.
@@ -426,7 +426,7 @@ only `dialog` is a source.
 
 A vCon with no `analysis`, or an empty one, passes. Any other is refused with
 [`analysis-unsourced`](@/problems/analysis-unsourced.md) (422), the refusal
-is recorded in the audit log, and nothing is stored. The problem names no
+is recorded in the [audit log](@/docs/glossary.md#audit-log), and nothing is stored. The problem names no
 entry and repeats no part of the body.
 
 The limits:
@@ -524,7 +524,7 @@ the time of its version (`updated_at`) as they were:
 - a restart, another server on the same data, and a backup restored read
   the same one version.
 
-None of these leaves a second stored object, or one that no catalog row
+None of these leaves a second stored object, or one that no [catalog](@/docs/glossary.md#catalog) row
 names, in the data directory, an S3 bucket or a Parquet pack file, with
 the catalogs in the data directory or in PostgreSQL: the storage test
 suite that every backend runs checks it. A uuid that was deleted is not
@@ -584,7 +584,7 @@ is empty and the `detail` names the setting. Every refusal is recorded in
 the audit log and counted under `outcome="refused"`. A tenant whose stored
 settings cannot be read is held to `refuse`. The rule is the same for
 `POST /vcons`, `PUT /vcons/{uuid}`, `vcon_store` and `vcon_replace`.
-Releases up to 0.4.27 stored every encrypted vCon; see
+Before an upgrade from 0.4.27, see
 [upgrade](@/docs/upgrading.md#encrypted-vcons-that-are-refused-after-0-4-27).
 
 The sender answers for the lawful basis of an encrypted vCon, and whoever
@@ -669,7 +669,7 @@ version.
   encrypted current version is never replaced
   ([`immutable`](@/problems/immutable.md)): its signature would no longer hold
   for what is served. The old version is hidden and kept for legal reads until
-  it is purged.
+  it is [purged](@/docs/glossary.md#purge).
 - **Delete** (`DELETE /vcons/{uuid}`) hides the uuid and all its versions at
   once: reads then answer [`gone`](@/problems/gone.md) (410), and so does a
   create with that uuid. Deleting again answers `204` again. The versions stay
@@ -681,7 +681,7 @@ other gets the answer it would have had after it.
 ## On disk
 
 Each version is a file under the tenant's `objects/` directory, named by its
-version id and sealed with AES-256-GCM under its own data key. From 0.6.5 a
+version id and sealed with AES-256-GCM under its own [data key](@/docs/glossary.md#data-key). From 0.6.5 a
 new file goes into the directory there named by the first two digits of the
 id; up to 0.6.4 it goes into `objects/` itself. The catalog
 row holds that key, wrapped by the tenant key. A write goes to a temporary

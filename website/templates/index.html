@@ -16,8 +16,8 @@
   <p>{{ x.recording_notice | markdown(inline=true) | safe }}</p>
 </aside>
 
-{# What it is, who it is for and how to try it, on the first screen: the
-   headline, one sentence, the buttons and one command. #}
+{# What it is, on the first screen: the headline, what a vCon is and what
+   the server does with it, and the buttons. #}
 <section class="hero">
   <img class="hero-mark" src="{{ get_url(path='favicon.svg') }}" alt="" width="88" height="88">
   <p class="eyebrow">{{ x.eyebrow }}</p>
@@ -30,11 +30,6 @@
     <a class="button" href="{{ get_url(path='@/docs/_index.md') }}">Read the docs</a>
     <a class="button" href="{{ config.extra.repo | safe }}">View on GitHub</a>
   </p>
-  <div class="quick">
-    <p class="quick-label">{{ x.quick_label }}</p>
-    <pre tabindex="0"><code>{{ x.quick_command }}</code></pre>
-    <p class="quick-note">{{ x.quick_note | markdown(inline=true) | safe }}</p>
-  </div>
 {# Written at deploy time from CI's runs of the deployed commit by
    scripts/published_metrics.py, never committed; a build without it states
    no number. scripts/check-site.sh holds the page to the file. #}
@@ -57,9 +52,51 @@
   </ul>
 </section>
 
+{# The way of a vCon, from the program that makes it to the one that reads
+   it. #}
+<section class="home-section" id="how-it-works" aria-labelledby="how-it-works-title">
+  <h2 id="how-it-works-title">How it works</h2>
+  <ol class="path">
+  {% for w in x.way %}
+    <li>
+      <h3>{{ w.title }}</h3>
+      <p>{{ w.body }}</p>
+    </li>
+  {% endfor %}
+  </ol>
+</section>
+
+<section class="home-section" id="first-look" aria-labelledby="first-look-title">
+  <h2 id="first-look-title">A first look</h2>
+  <p>{{ x.first_look_intro | markdown(inline=true) | safe }}</p>
+  <ol class="steps">
+  {% for s in x.first_look %}
+    <li class="code-frame">
+      <h3 class="code-title">{{ s.title }}</h3>
+      <pre class="code-run" tabindex="0"><code>{{ s.code | trim }}</code></pre>
+      {% if s.output %}<pre class="code-output"><samp>{{ s.output | trim }}</samp></pre>{% endif %}
+    </li>
+  {% endfor %}
+  </ol>
+  <p>{{ x.first_look_outro | markdown(inline=true) | safe }}</p>
+</section>
+
+{# The first-visit path: the three pages of "Start here", in order. #}
+<section class="home-section" id="get-started" aria-labelledby="get-started-title">
+  <h2 id="get-started-title">Get started in three steps</h2>
+  <ol class="path">
+  {% for s in x.start %}
+    <li>
+      <h3>{{ s.title }}</h3>
+      <p>{{ s.body | markdown(inline=true) | safe }}</p>
+      <a href="{{ get_url(path=s.link) }}">{{ s.link_text }}</a>
+    </li>
+  {% endfor %}
+  </ol>
+</section>
+
 <section class="home-section" id="features" aria-labelledby="features-title">
-  <h2 id="features-title">What it guarantees</h2>
-  <p class="section-lead">{{ x.features_intro }}</p>
+  <h2 id="features-title">What you get</h2>
   <ul class="feature-grid">
   {% for f in x.features %}
     <li class="feature">
@@ -72,117 +109,21 @@
   </ul>
 </section>
 
-{# The first-visit path: the three pages of "Start here", in order. #}
-<section class="home-section" id="get-started" aria-labelledby="get-started-title">
-  <h2 id="get-started-title">Get started in three steps</h2>
-  <p class="section-lead">{{ x.start_intro }}</p>
-  <ol class="path">
-  {% for s in x.start %}
-    <li>
-      <h3>{{ s.title }}</h3>
-      <p>{{ s.body | markdown(inline=true) | safe }}</p>
-      {% if s.code %}<pre tabindex="0"><code>{{ s.code | trim }}</code></pre>{% endif %}
-      <a href="{{ get_url(path=s.link) }}">{{ s.link_text }}</a>
-    </li>
-  {% endfor %}
-  </ol>
-</section>
-
-{# The page's markdown: the status note, what it is for and who it is for,
-   then the post-quantum section, which is shown in the encryption section
-   below. The split is at that section's heading, which Zola gives the id
-   of its words. #}
-{% set pq_heading = '<h2 id="post-quantum-key-exchange-first">' %}
-{% set body = section.content | split(pat=pq_heading) %}
-{% if body | length != 2 %}{{ throw(message="_index.md has no section \"Post-quantum key exchange first\" at its end") }}{% endif %}
-<section class="intro home-section">
-{{ <prose html={body[0]} /> }}
-</section>
-
-{# Encryption: the keys at rest and the key exchange on the wire. The first
-   panel's text is set in _index.md's front matter; the second is the
-   page's own section on the post-quantum key exchange. #}
-<section class="home-section" id="encryption" aria-labelledby="encryption-title">
-  <h2 id="encryption-title">Encrypted at rest and in transit</h2>
-  <p class="section-lead">{{ x.encryption_intro }}</p>
-  <div class="enc-grid">
-    <div class="enc-panel">
-      <h3>{{ <icon name="lock" /> }}At rest, key by key</h3>
-      <ol class="chain">
-      {% for k in x.encryption %}
-        <li><strong>{{ k.title }}</strong> <span>{{ k.body | markdown(inline=true) | safe }}</span></li>
-      {% endfor %}
-      </ol>
-      <ul class="enc-links">
-        <li><a href="{{ get_url(path='@/docs/security.md') }}">Security</a></li>
-        <li><a href="{{ get_url(path='@/docs/rotate-keys.md') }}">Rotate keys</a></li>
-        <li><a href="{{ get_url(path='@/docs/tenants-and-keys.md') }}">Tenants and keys</a></li>
-      </ul>
-    </div>
-    <div class="enc-panel">
-      {{ <prose html={pq_heading ~ body[1]} /> }}
-    </div>
-  </div>
-</section>
-
-<section class="home-section" id="first-look" aria-labelledby="first-look-title">
-  <h2 id="first-look-title">A first look</h2>
-  <p>{{ x.first_look_intro | markdown(inline=true) | safe }}</p>
-  <ol class="steps">
-  {% for s in x.first_look %}
-    <li class="code-frame">
-      <h3 class="code-title">{{ s.title }}</h3>
-      <pre tabindex="0"><code>{{ s.code | trim }}</code></pre>
-      {% if s.note %}<p class="code-note">{{ s.note }}</p>{% endif %}
-      {% if s.output %}<p class="code-note">It prints:</p>
-      <pre class="code-output" tabindex="0"><samp>{{ s.output | trim }}</samp></pre>{% endif %}
-    </li>
-  {% endfor %}
-  </ol>
-  <p>{{ x.first_look_outro | markdown(inline=true) | safe }} The <a href="{{ get_url(path='@/docs/http-api.md') }}">HTTP API</a> lists every route.</p>
-</section>
-
-{# The terminal UI: a screen the UI's own drawing code made (see the
-   tui_screen component). Its text is set in _index.md's front matter. #}
-<section class="home-section" id="terminal" aria-labelledby="terminal-title">
-  <h2 id="terminal-title">Browse in a terminal</h2>
-  <p>{{ x.tui_intro | markdown(inline=true) | safe }}</p>
-  {{ <tui_screen name="list" label={x.tui_label} /> }}
-  <p>{{ x.tui_outro | markdown(inline=true) | safe }} <a href="{{ get_url(path='@/docs/tui.md') }}">Terminal UI</a> shows how to set it up.</p>
-</section>
-
-{# The Install and How-to slots: their text is set in _index.md's front
-   matter; this file sets only how it is laid out. #}
-<section class="home-section" id="install" aria-labelledby="install-title">
-  <h2 id="install-title">Install</h2>
-  {% if x.install_intro %}<p>{{ x.install_intro }}</p>{% endif %}
-  <ol class="steps">
-  {% for s in x.install %}
-    <li class="code-frame">
-      <h3 class="code-title">{{ s.title }}</h3>
-      {% if s.code %}<pre tabindex="0"><code>{{ s.code | trim }}</code></pre>{% endif %}
-      {% if s.note %}<p class="code-note">{{ s.note }}</p>{% endif %}
-    </li>
-  {% endfor %}
-  </ol>
-</section>
-
-<section class="home-section" id="how-to" aria-labelledby="how-to-title">
-  <h2 id="how-to-title">How-to guides</h2>
-  {% if x.howto_intro %}<p>{{ x.howto_intro }}</p>{% endif %}
-  <ul class="cards">
-  {% for h in x.howto %}
-    <li><a href="{{ get_url(path=h.link) }}"><strong>{{ h.title }}</strong><span>{{ h.summary }}</span></a></li>
-  {% endfor %}
+<section class="home-section" id="look" aria-labelledby="look-title">
+  <h2 id="look-title">Look at what is stored</h2>
+  <p>{{ x.ways_intro | markdown(inline=true) | safe }}</p>
+  <ul class="link-row">
+    <li><a href="{{ get_url(path='@/docs/console.md') }}">In the browser</a></li>
+    <li><a href="{{ get_url(path='@/docs/tui.md') }}">In a terminal</a></li>
+    <li><a href="{{ get_url(path='@/docs/vcon-client.md') }}">From another machine</a></li>
+    <li><a href="{{ get_url(path='@/docs/connect-mcp.md') }}">With an AI agent</a></li>
+    <li><a href="{{ get_url(path='@/docs/http-api.md') }}">From a program</a></li>
   </ul>
 </section>
 
-<section class="home-section closing" aria-labelledby="closing-title">
-  <h2 id="closing-title">{{ x.closing_title }}</h2>
-  <p>{{ x.closing_body }}</p>
-  <p class="cta">
-    <a class="button button-primary" href="{{ get_url(path=config.extra.start_link) }}">Get started <span aria-hidden="true">&rarr;</span></a>
-    <a class="button" href="{{ get_url(path='@/docs/_index.md') }}">Read the docs</a>
-  </p>
+{# The page's markdown: who it is for, the post-quantum key exchange, and
+   what works today. #}
+<section class="intro home-section">
+{{ <prose html={section.content} /> }}
 </section>
 {% endblock content %}

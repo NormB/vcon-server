@@ -1,47 +1,42 @@
 +++
 title = "Console"
-description = "Open the web console the server serves, sign in with an API key, and what the console does and does not keep."
+description = "The web page the server serves for people: open it, sign in with a key, look through vCons without showing names, play a recording, and manage tenants and keys."
 weight = 66
 
 [extra]
 group = "reference"
 +++
 
-The server serves a web console on its own TLS listener. The console is a
-page that calls the [HTTP API](@/docs/http-api.md) with the key you sign in
-with, so it can do exactly what that key can do over the API, and every
-request it makes is checked and recorded in the
-[audit log](@/docs/audit-logs.md) as any client's would be.
-
-## Before you start
-
-- **A running server.** The console is part of the server and is always
-  served, on the same TLS listener as the HTTP API. There is no setting to
-  turn it on. See [getting started](@/docs/getting-started.md).
-- **An API key.** Any key signs in. What the console then shows depends on
-  the key's scopes; see [tenants and keys](@/docs/tenants-and-keys.md) to
-  make one.
-- **A browser that reaches the server's address** and trusts its
-  certificate, or in which you have accepted it.
-- **Nothing on any other system.** A reverse proxy in front of the server
-  must pass `/console/` and the files under it, and each answer's headers,
-  unchanged.
-
-Three things on this page are new in 0.4.3. Release 0.4.2 records each
-Reveal as `read` or `legal_read`, not under a reveal action, it has no
-[recording player](#play-a-recording), and it has no
-[operator listener](@/docs/operator-listener.md). From 0.4.8 on, the
-console opens a vCon by the server's masked view; see
-[open a vCon masked](#open-a-vcon-masked).
-
-## Open it
-
-Open `/console/` on the server's address in a browser, for example:
+The console is the server's own web page. Use it to look at vCons, or to manage tenants and
+keys, without a program. It is always there, and needs no setup. Open it in a browser:
 
 ```text
 https://vcon.example.com:8443/console/
 ```
 
+Paste a key into **API key**, and choose **Sign in**. The console can do what that key can do,
+and nothing more. It hides names, numbers and content until you ask for them, and the
+[audit log](@/docs/audit-logs.md) then shows what you looked at.
+
+This is a vCon in the console. It has two people and one message. The number, the address and the
+message are hidden, and each button shows one part:
+
+![A vCon in the console: its form and times, "Party 1: number ending 0101", "Party 2: address at example.com", "Dialog 1: text, content hidden", and buttons to reveal the parties, the subject, the dialog, the analysis, the links or the whole vCon](/console.png)
+
+## Before you start
+
+- **An API key.** What you see depends on its [scopes](@/docs/glossary.md#scope): see
+  [what you see](#what-you-see). To make a key, see
+  [use keys and scopes](@/docs/keys-and-scopes.md).
+- **A browser that trusts the server's certificate.** With the certificate of
+  [getting started](@/docs/getting-started.md), the browser warns first. Import `ca.pem` into the
+  browser, or use [a public certificate](@/docs/lets-encrypt.md).
+- **A proxy, if you have one,** must pass `/console/` and the files under it, and the headers of
+  each answer, unchanged.
+
+## Open it
+
+The address is the server's own, with `/console/` at the end.
 `/console` without the slash is sent on to `/console/`. The page and its
 files need no key; they hold no data. They are `/console/console.css`,
 `/console/console.js`, `/console/format.js` and, for the
@@ -51,7 +46,7 @@ files need no key; they hold no data. They are `/console/console.css`,
 ## Sign in
 
 1. Paste an API key into **API key**. Any key works: a tenant key with any
-   of its scopes, or an operator key. See
+   of its scopes, or an [operator key](@/docs/glossary.md#operator-key). See
    [tenants and keys](@/docs/tenants-and-keys.md) to make one.
 2. Choose **Sign in**. The console asks the server about the key with
    `GET /key`. If the server accepts it, the console shows the key's id,
@@ -107,10 +102,8 @@ makes the [masked view](@/docs/http-api.md#masked-view) the console shows,
 and needs no setting. A proxy in front of the server must pass the `view`
 query parameter unchanged.
 
-From 0.4.8 on, the console opens a vCon by the server's masked view, so the
-browser receives no name, subject, full number, address or content until a
-Reveal, Play or Download asks for it. Release 0.4.7 and earlier send the
-console the whole vCon, and the console masks it in the browser.
+The server makes the masked view. So the browser receives no name, subject, full number, address
+or content until you choose a Reveal, Play or Download.
 
 **Steps:**
 
@@ -128,7 +121,7 @@ console the whole vCon, and the console masks it in the browser.
      with its type, start, length and parties and never what was said. A
      type the vCon's draft does not name shows as `other type`, and the
      empty Dialog Object of a vCon of 0.5.0 as `Dialog 1: empty`;
-   - for a vCon of 0.5.0, from release 0.5.0: the number of sessions and of
+   - for a vCon of 0.5.0: the number of sessions and of
      events, each session as a line such as
      `Session 1: 2026-10-23 12:00:00 UTC+00:00, 30 s, parties 1, 2; dialog 1`,
      and each event as a line such as
@@ -140,15 +133,15 @@ console the whole vCon, and the console masks it in the browser.
      `Party 1: number ending 0123; address at example.com; name hidden`.
      A telephone number shows its last four digits, and one of fewer than
      eight digits is hidden whole. An email address shows its domain only.
-   - for a signed vCon, the `alg`, `kid` and `x5t` of its first signature's
+   - for a [signed vCon](@/docs/glossary.md#signed-vcon), the `alg`, `kid` and `x5t` of its first signature's
      headers, and `not verified by the console`. The summary is read from
-     the signed payload. An encrypted vCon is not decoded.
+     the signed payload. An [encrypted vCon](@/docs/glossary.md#encrypted-vcon) is not decoded.
 3. To see one part, choose **Reveal parties**, **Reveal subject**,
    **Reveal dialog** or **Reveal analysis**. The console reads the vCon
    again, as a [reveal](@/docs/audit-logs.md#reveals) of that part, and
    shows that part alone as text. Inline media (a body with a
    `base64url` or `base64` encoding) is named by its size and not shown.
-   From release 0.5.0, a reference to a redacted string of a vCon of 0.5.0
+   A reference to a redacted string of a vCon of 0.5.0
    (`__REDACTED_REF_1`) is shown as `[redacted TYPE]`, with the type its
    entry in `redacted_strings` gives, or `[redacted]` when it gives none:
    the words an [export](@/docs/export-parquet.md) writes. No part shows an
@@ -161,8 +154,8 @@ console the whole vCon, and the console masks it in the browser.
 5. To see the whole vCon, choose **Reveal the whole vCon** (in the Legal
    view, **Reveal this version** or **Reveal the opened version**). The
    console reads it again and shows it as text. Past 2,097,152 characters
-   the text is cut there, and a line says how many more there are. From
-   release 0.5.0, a list above the text of a vCon of 0.5.0 names each redacted
+   the text is cut there, and a line says how many more there are. A
+   list above the text of a vCon of 0.5.0 names each redacted
    string, such as `__REDACTED_REF_1 is [redacted FIN_ID_NUM]`, up to 20 of
    them. The text below is the vCon as stored, with its references as they
    are and its `redacted_strings`: this reveal and **Download** are the
@@ -183,31 +176,25 @@ console the whole vCon, and the console masks it in the browser.
    from the vCon. A vCon stored gzipped is saved inflated.
 
 **Verify:** read the tenant's [audit log](@/docs/audit-logs.md) with an
-`audit` key, in the **Audit log** view or over the API. Opening a vCon
-leaves one `read_masked` record for its uuid (release 0.4.7 and earlier
-record `read`), and each **Download** leaves one `read`. From 0.4.3 on
-(release 0.4.2 records each Reveal as one more `read` or `legal_read`),
-each Reveal leaves a record that names the part it showed:
-`reveal_parties`, `reveal_subject`, `reveal_dialog`, `reveal_analysis`,
-`reveal_links`, or `reveal_all` for the whole vCon. In the Legal view each
-find and each version opened leaves a `legal_read_masked` record (release
-0.4.7 and earlier record `legal_read`), each Reveal a `legal_reveal_`
-record with the same part names, and each Download a `legal_read`. Opening
-another vCon, or the same one again, masks it again.
+`audit` key, in the **Audit log** view or over the API:
+
+| You choose | The record's action | In the Legal view |
+|---|---|---|
+| Open | `read_masked` | `legal_read_masked` |
+| a Reveal of one part | `reveal_parties`, `reveal_subject`, `reveal_dialog`, `reveal_analysis` or `reveal_links` | the same with `legal_` before it |
+| Reveal the whole vCon | `reveal_all` | `legal_reveal_all` |
+| Download | `read` | `legal_read` |
+
+When you open another vCon, or the same one again, it is masked again.
 
 **Troubleshoot:**
 
 - *`The server's masked view of this vCon could not be read. Open it again; if this repeats, tell the server's operator.`:*
   the answer to the masked view was not one: it was not JSON or lacked a
-  field the summary shows. Nothing of the vCon is shown. Two causes: a
-  proxy that changed the answer or dropped the `view` parameter, or a
-  server of 0.4.6 or earlier, which passes `view` over and sends the whole
-  vCon. The operator checks that the proxy passes `/vcons/` requests and
+  field the summary shows. Nothing of the vCon is shown. A
+  proxy changed the answer or dropped the `view` parameter. The operator checks that the proxy passes `/vcons/` requests and
   answers unchanged, and that the page and the server are of one version
   (reload the page).
-- *Finding a vCon in the Legal view answers `(400)`:* the server is 0.4.7,
-  whose legal routes refuse the masked view. Reload the page, so the page
-  and the server are of one version.
 - *The summary says `not JSON` or `not a JSON object`:* the stored bytes are
   not a vCon the console can summarize. **Reveal the whole vCon** still
   shows them as text.
@@ -250,7 +237,7 @@ purpose is held in the page's memory only, as the key is.
 
 Since 0.7.3 the list of stored vCons needs a purpose too. When it is refused for
 that, choose **State a purpose** under it. The list then names only vCons whose
-consent record lists the purpose, and says so; a purpose that no record lists
+[consent record](@/docs/glossary.md#consent-record) lists the purpose, and says so; a purpose that no record lists
 gives an empty list, and the same button states another.
 
 The other refusals are shown in words. `No consent is in force for this
@@ -270,9 +257,6 @@ choose, as `GET /vcons/{uuid}/consent`, which the audit log records as
 `consent_read`.
 
 ## Play a recording
-
-The player is new in 0.4.3: release 0.4.2 has no Play button and no player
-page.
 
 **Purpose:** hear a recording that a vCon holds inside one of its dialogs,
 in the browser, without saving the vCon, and leave a record that it was
@@ -337,9 +321,7 @@ leaves one `reveal_audio` record for the vCon's uuid, or
 
 - *There is no Play button for a dialog:* its recording is at a link, or
   its body is not declared as a type in the table above, is not encoded as
-  `base64url` or `base64`, or is over the size limit. A server of 0.4.7
-  sends no `recordings` list, so no dialog has a Play button; reload the
-  page so the page and the server are of one version. **Download** has
+  `base64url` or `base64`, or is over the size limit. **Download** has
   the whole vCon. The vCon core draft's examples show both kinds:
   Appendix B.1 of draft -05 holds its recording inline (`audio/x-wav`,
   `base64url`) and gets a Play button, while the other examples link to
@@ -410,7 +392,7 @@ shown by the server's masked view first (`?view=masked`); see
 
 Under the vCon found:
 
-- **Hold** puts a legal hold on it (`PUT /legal/vcons/{uuid}/hold`).
+- **Hold** puts a [legal hold](@/docs/glossary.md#legal-hold) on it (`PUT /legal/vcons/{uuid}/hold`).
 - **Release hold** takes the hold off after you confirm
   (`DELETE /legal/vcons/{uuid}/hold`).
 - **Restore** makes a deleted vCon live again with its last kept version
@@ -461,6 +443,7 @@ Each of these leaves the same audit record as the same request made with
   expiry (90 days after it was made, unless its maker chose otherwise), or of
   another server. The console says no more than this; the API answers
   an expired key with a problem type of its own, `key-expired`.
+  Paste the whole key, or make a new one.
 - *`This listener does not serve this kind of key (403).`:* the server has
   an [operator listener](@/docs/operator-listener.md), and the key is of
   the kind the other address serves. Both addresses serve this console:
@@ -468,7 +451,6 @@ Each of these leaves the same audit record as the same request made with
   key, and at the address for tenant keys to sign in with a tenant key.
   The server's operator has both addresses. The page keeps no key after
   the refusal.
-  Paste the whole token, or make a new key.
 - *A view is not there:* the key lacks the scope the view needs; see the
   table under [what you see](#what-you-see). Sign in with a key that has
   it.
@@ -556,7 +538,7 @@ The last directive of both policies, `report-uri`, tells the browser where
 to report a page that breaks the policy: `POST /console/csp-report` on the
 same server. The console's own code breaks no rule, so a report means that
 something else ran in a console page: a browser extension, a proxy that
-changed the page, or a defect. Reporting is new in 0.4.3.
+changed the page, or a defect.
 
 The policies do not use the newer `report-to` directive. A browser that
 knows `report-to` does not act on a `report-uri` beside it, and in this

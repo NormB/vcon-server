@@ -356,8 +356,7 @@ mod tests {
         );
     }
 
-    /// openapi.json says reports are an array of objects; `[[null, null]]`
-    /// was answered 204 (API-FUZZ-4, found by the API schema fuzz).
+    /// openapi.json says reports are an array of objects.
     #[test]
     fn reports_whose_items_are_not_objects_have_the_wrong_shape() {
         for body in [&b"[[null, null]]"[..], b"[1]", b"[{}, \"x\"]", b"[null]"] {

@@ -8,7 +8,7 @@ group = "reference"
 +++
 
 Every command but `mcp`, `tui`, `fleet inventory`, `cert create`,
-`audit verify --log` and the three a custodian of
+`audit verify --log` and the three a [custodian](@/docs/glossary.md#custodian) of
 [sealed backups](#sealed-backups) runs takes `--config <file>`, the server configuration file
 `serve` reads, before or after the subcommand
 (`vcon-server --config <file> tenant list` and `vcon-server tenant list --config <file>`
@@ -26,7 +26,7 @@ Run each as the service account that owns the data directory, never as root.
 With the objects in an S3 bucket (`storage.objects = "s3"`; see
 [keep vCons in an S3 bucket](@/docs/s3-storage.md)),
 every command but `mcp`, `tui`, `stop`, `convert`, `rekey master` (which
-touches only `server.sqlite`) and, with the catalogs in PostgreSQL,
+touches only `server.sqlite`) and, with the [catalogs](@/docs/glossary.md#catalog) in PostgreSQL,
 `migrate` also reads the secret key file, reaches the bucket,
 reads its versioning and checks the claim on its prefix before it does
 anything else, and exits 1 with `the storage cannot be used:` and the reason
@@ -35,7 +35,7 @@ where the commands run, as from the server. `check` reads every object, one
 request for each version, and `backup` copies every object from the bucket
 into files.
 
-Since 0.6.2, with the root key in the transit engine of OpenBao or Vault
+Since 0.6.2, with the [root key](@/docs/glossary.md#root-key) in the transit engine of OpenBao or Vault
 (`key_wrap.backend`; see
 [keep the root key in OpenBao or Vault](@/docs/openbao-transit.md)), every
 command but `mcp`, `tui`, `stop` and `convert` reads the token's file and
@@ -51,8 +51,8 @@ reachable from the host where the commands run, as from the server.
 | `stop --config <file>` (since 0.6.1) | `{"pid":<pid>,"stopped":true}`, or `{"stopped":false}` when no server holds the data directory | yes |
 
 `serve` runs the server until SIGTERM or SIGINT, then exits 0. It refuses to
-start, with exit code 1 and the reason, when the configuration, the master
-key, the data directory, the certificate or the storage cannot be used.
+start, with exit code 1 and the reason, when the configuration, the [master
+key](@/docs/glossary.md#master-key), the data directory, the certificate or the storage cannot be used.
 [Getting started](@/docs/getting-started.md) runs it under systemd, and
 [operations](@/docs/operations.md#logs) lists the lines it logs. One of
 them, at each start, is a warning that recording conversations and keeping
@@ -197,7 +197,7 @@ It reads no configuration, needs no locked memory, and runs on any machine.
 | `tenant recount <id>` | `{"id", "usage"}` | yes |
 | `tenant remove <id> [--force [--override-holds]]` | nothing | no |
 
-`tenant remove` without `--force` removes only a tenant that keeps no
+`[tenant](@/docs/glossary.md#tenant) remove` without `--force` removes only a tenant that keeps no
 version. `--force` also removes one that does, unless a uuid of it is under a
 legal hold. `--override-holds` destroys even held vCons; it exists only here,
 never over HTTP, and only with the server stopped. Since 0.7.4 it is also the
@@ -271,12 +271,12 @@ memberships. See
 and the subject it gives the user. Without them the user is a local
 account. A tenant role is `reader`, `producer`, `records`, `legal`,
 `auditor` or `tenant-admin`; an operator membership holds `operator` alone.
-`membership grant` and `membership revoke` print the roles the membership
+`[membership](@/docs/glossary.md#role) grant` and `membership revoke` print the roles the membership
 holds afterwards, and `tenant` is `null` for the operator membership.
 `membership revoke` without `--role` takes every role. A membership with no
 role left is removed. `user deactivate` removes the user's memberships;
 the user stays in `user list`, and its issuer and subject may be given to
-a new user. Each entry of `memberships` is `{"tenant", "roles", "scopes",
+a new user. Each entry of `memberships` is `{"tenant", "roles", "[scopes](@/docs/glossary.md#scope)",
 "granted_at"}`: `scopes` are what the membership lets its user do, the scopes
 of those of its roles that the tenant's role cap allows.
 
@@ -304,7 +304,7 @@ With `--log`, an `audit export` of the log, it reads the files alone:
 it takes no `--config`. Each `--witness` is a copy of checkpoint lines kept
 outside the server: the log's root at each of its places must be the
 same. With `--trusted-key`, a checkpoint signed by any other key breaks
-the log. The report is `{"log", "records", "legacy", "checkpoints",
+the log. The report is `{"log", "records", "legacy", "[checkpoints](@/docs/glossary.md#checkpoint)",
 "verified_to", "signed_by", "unsigned_tail", "open_counts", "warnings",
 "break"}`: `verified_to` is the place the last checkpoint that verified
 covers, `signed_by` (since 0.7.0) the `key_id` and `alg` of the key that
@@ -341,7 +341,7 @@ See [back up and restore](@/docs/backup-and-restore.md#find-what-the-restore-und
 rewrapped under it, in batches, and the tenant's catalog is re-encrypted under
 it, so the old key opens nothing the tenant keeps. Bodies are not
 re-encrypted. A run that stops, for any reason, is finished by running it
-again. Since 0.7.4 it is refused, with nothing changed, for a tenant whose
+again. It is refused, with nothing changed, for a tenant whose
 catalog was put back from an older copy
 ([`audit-rolled-back`](@/problems/audit-rolled-back.md)): put back the newest
 copy first.
@@ -536,7 +536,7 @@ store and changes nothing in it but one `export` record in the tenant's audit
 log. `--since` and `--until` are RFC 3339 times; a version stored at or after
 `--since` and before `--until` is exported. Since 0.7.4 a `--since` before 1677
 or an `--until` after 2262, such as `9999-12-31T23:59:59Z`, is no bound, and the
-other way round nothing is exported; before, such a time stopped the command.
+other way round nothing is exported.
 Since 0.7.3 `personal` lists the columns that hold names and numbers in clear,
 and `--omit-names` leaves them out. See
 [export to Parquet](@/docs/export-parquet.md).

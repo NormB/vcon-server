@@ -92,17 +92,28 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.65 var(-
 h1, h2, h3, h4 { line-height: 1.25; letter-spacing: -0.015em; }
 a { color: var(--accent); text-underline-offset: 0.18em; }
 a:hover { color: var(--accent-hover); }
-code, pre { font-family: var(--mono); font-size: 0.875em; }
+// No ligatures: a command must show the characters that are typed.
+code, pre, samp { font-family: var(--mono); font-size: 0.875em; font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0; }
 code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 5px; border: 1px solid var(--line); }
 // A long name or token in running text wraps rather than widening the page
 // (WCAG 1.4.10 reflow at 320 px); code blocks and tables scroll instead.
 :not(pre) > code { overflow-wrap: anywhere; }
 pre { background: var(--code-bg); padding: 0.9rem 1rem; border: 1px solid var(--line); border-radius: var(--radius); overflow-x: auto; line-height: 1.55; }
-pre code { background: none; padding: 0; border: 0; font-size: inherit; }
+p > img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+pre code, pre samp { background: none; padding: 0; border: 0; font-size: inherit; }
+// What to type and what comes back. The labels are not part of the text, so
+// neither the Copy button nor a selection takes them.
+.code-run::before, .code-output::before { display: block; position: sticky; left: 0; width: max-content; margin-bottom: 0.45rem; font: 600 0.75rem/1.6 var(--sans); color: var(--muted); }
+.code-run::before { content: "Run"; }
+.code-output::before { content: "Output"; }
+.code-example::before { content: "Example"; }
+.code-output { background: transparent; border-style: dashed; white-space: pre-wrap; overflow-wrap: anywhere; }
 table { border-collapse: collapse; width: 100%; margin: 1.25rem 0; display: block; overflow-x: auto; font-size: 0.95rem; }
 th, td { text-align: left; vertical-align: top; padding: 0.5rem 0.7rem; border-bottom: 1px solid var(--line); }
 th { font-weight: 600; background: var(--panel); }
-td:first-child code { white-space: nowrap; }
+// A name in the first column stays in one piece. A long message there wraps,
+// so it leaves room for the columns beside it.
+td:first-child code { display: inline-block; width: max-content; max-width: 18rem; overflow-wrap: break-word; }
 blockquote { margin: 1.25rem 0; padding: 0.75rem 1.1rem; border-left: 4px solid var(--accent); background: var(--panel); border-radius: 0 var(--radius) var(--radius) 0; }
 blockquote p { margin: 0.4rem 0; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
@@ -188,12 +199,6 @@ pre:focus-visible, table:focus-visible { outline-offset: 0; }
 .hero .lead { max-width: 42rem; margin: 0 auto; font-size: clamp(1.05rem, 2.2vw, 1.25rem); line-height: 1.55; }
 .hero .notice { max-width: 42rem; margin: 0.9rem auto 0; font-size: 0.92rem; color: var(--muted); }
 .cta { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.75rem; margin: 2rem 0 0; }
-// One command, under the buttons.
-.quick { max-width: 34rem; margin: 1.75rem auto 0; text-align: left; }
-.quick-label { margin: 0 0 0.35rem; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
-.quick pre { margin: 0; font-size: 0.95rem; box-shadow: var(--shadow); }
-.quick pre code::before { content: "$ "; color: var(--muted); }
-.quick-note { margin: 0.45rem 0 0; font-size: 0.88rem; color: var(--muted); }
 .metrics { list-style: none; padding: 0; margin: 2.5rem auto 0; max-width: 56rem; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; }
 .stat { background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.9rem 1rem; color: var(--muted); font-size: 0.92rem; line-height: 1.4; box-shadow: var(--shadow); }
 .stat strong { display: block; color: var(--fg); font-size: 1.6rem; line-height: 1.2; letter-spacing: -0.02em; margin-bottom: 0.2rem; }
@@ -204,7 +209,6 @@ pre:focus-visible, table:focus-visible { outline-offset: 0; }
 .badges a:hover { border-color: var(--accent); color: var(--fg); }
 .home-section { max-width: 68rem; margin: 5rem auto 0; }
 .home-section > h2 { font-size: clamp(1.5rem, 3.4vw, 2.1rem); letter-spacing: -0.025em; margin: 0 0 0.6rem; }
-.section-lead { margin: 0 0 1.5rem; max-width: 46rem; color: var(--muted); font-size: 1.08rem; }
 .intro > p, .intro > blockquote { max-width: 52rem; }
 .intro > h2 { font-size: clamp(1.4rem, 3vw, 1.8rem); margin: 2.5rem 0 0.75rem; }
 // Who it is for: the list under its heading, as four cards.
@@ -226,43 +230,30 @@ pre:focus-visible, table:focus-visible { outline-offset: 0; }
 .path h3, .path .path-name { display: flex; font-weight: 700; line-height: 1.25; align-items: center; gap: 0.6rem; margin: 0 0 0.5rem; font-size: 1.08rem; }
 .path h3::before, .path .path-name::before { content: counter(path); display: inline-flex; align-items: center; justify-content: center; flex: none; width: 1.9rem; height: 1.9rem; border-radius: 50%; background: var(--accent); color: var(--accent-fg); font-size: 0.95rem; }
 .path p { margin: 0 0 0.9rem; color: var(--muted); font-size: 0.95rem; }
-.path pre { margin: 0 0 0.9rem; font-size: 0.82rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .path > li > a:last-child { margin-top: auto; font-weight: 600; text-decoration: none; }
 .path > li > a:last-child::after { content: " \2192"; }
 .path > li > a:last-child:hover { text-decoration: underline; }
 .path-title { margin: 1.5rem 0 0; }
 .doc .path { margin-bottom: 1rem; }
-// Encrypted at rest and in transit: two panels.
-.enc-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; margin-top: 1.5rem; }
-.enc-panel { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1.4rem 1.5rem; }
-.enc-panel > h3, .enc-panel > h2 { display: flex; align-items: center; gap: 0.6rem; font-size: 1.15rem; margin: 0 0 0.8rem; }
-.enc-panel > h3 .icon { color: var(--accent); }
-.enc-panel > p { font-size: 0.96rem; }
-.chain { list-style: none; margin: 0; padding: 0; }
-.chain > li { position: relative; margin: 0; padding: 0 0 0.9rem 1.6rem; font-size: 0.96rem; }
-.chain > li::before { content: ""; position: absolute; left: 0.3rem; top: 0.45rem; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--accent); }
-.chain > li:not(:last-child)::after { content: ""; position: absolute; left: 0.55rem; top: 1.15rem; bottom: 0.1rem; width: 2px; background: var(--line); }
-.chain strong { display: block; }
-.chain span { color: var(--muted); }
-.enc-links { display: flex; flex-wrap: wrap; gap: 0.4rem 1.1rem; margin: 0.4rem 0 0; padding: 0; list-style: none; font-weight: 600; }
+// A row of links.
+.link-row { display: flex; flex-wrap: wrap; gap: 0.4rem 1.1rem; margin: 0.4rem 0 0; padding: 0; list-style: none; font-weight: 600; }
 .steps { list-style: none; padding: 0; margin: 1.25rem 0; display: grid; gap: 1rem; counter-reset: step; }
 .code-frame { counter-increment: step; border: 1px solid var(--line); border-radius: var(--radius); background: var(--code-bg); overflow: hidden; min-width: 0; }
 .code-title { margin: 0; padding: 0.5rem 1rem; font-size: 0.9rem; font-weight: 600; background: var(--frame-bar); }
 .code-title::before { content: counter(step) ". "; color: var(--muted); }
 .code-frame pre { margin: 0; border: 0; border-radius: 0; }
+.code-frame .code-output { border-top: 1px dashed var(--line); background: var(--bg); }
 // The frame clips what is drawn outside it (its rounded corners), so a
 // framed block draws its focus ring inside itself.
 .code-frame pre:focus-visible { outline-offset: -3px; }
-.code-note { margin: 0; padding: 0 1rem 0.9rem; color: var(--muted); font-size: 0.92rem; }
-// The closing call to action.
-.closing { text-align: center; padding: 2.5rem 1.5rem; background: radial-gradient(ellipse 80% 90% at 50% 100%, var(--wash) 0%, transparent 70%), var(--panel); border: 1px solid var(--line); border-radius: 16px; }
-.closing > h2 { margin: 0 0 0.5rem; }
-.closing > p { margin: 0 auto; max-width: 38rem; color: var(--muted); }
 
 // The copy button js/copy.js adds to each code block.
 .code-wrap { position: relative; }
-// Room for the button at the end of the first line.
-.code-wrap > pre { padding-right: 4.75rem; }
+// A row of its own for the button, above the code. The label of a block of
+// commands is in that row too.
+.code-wrap > pre { padding-top: 2.75rem; }
+.code-wrap > .code-run { padding-top: 0.6rem; }
+.code-wrap > .code-run::before { margin-bottom: 0.7rem; }
 .copy { position: absolute; top: 0.45rem; right: 0.45rem; min-width: 3.6rem; min-height: 1.9rem; padding: 0.15rem 0.6rem; font: 500 0.78rem var(--sans); color: var(--fg); background: var(--raised); border: 1px solid var(--edge); border-radius: 6px; cursor: pointer; opacity: 0.85; }
 .copy:hover, .copy:focus-visible { opacity: 1; border-color: var(--accent); }
 .code-wrap:hover .copy { opacity: 1; }
@@ -340,11 +331,16 @@ table.problems td a { display: inline-block; margin-right: 0.6rem; }
 }
 @media (max-width: 60rem) {
   .feature-grid, .path { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .enc-grid { grid-template-columns: minmax(0, 1fr); }
   .foot-inner { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .foot-brand { grid-column: 1 / -1; }
 }
 @media (max-width: 40rem) {
+  // A column stays wide enough for a few words, and the table scrolls. Code in
+  // a cell wraps between its words and not inside one.
+  th, td { min-width: 7rem; padding: 0.45rem 0.55rem; }
+  th:first-child, td:first-child { min-width: 5.5rem; }
+  td code { overflow-wrap: break-word; }
+  td:first-child code { max-width: 12rem; }
   .feature-grid, .metrics, .path, .intro #who-it-is-for + ul { grid-template-columns: minmax(0, 1fr); }
   .foot-inner { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
   .hero { padding-top: 2rem; }

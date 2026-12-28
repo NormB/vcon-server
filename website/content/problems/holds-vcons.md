@@ -15,7 +15,7 @@ small 62 | curl -sS -f -o /dev/null "$URL/vcons" -H "Authorization: Bearer $THEI
 
 ## What happened {#when}
 
-The operator wanted to remove a tenant, and the tenant still has vCons. They would be gone for
+The operator wanted to remove a [tenant](@/docs/glossary.md#tenant), and the tenant still has [vCons](@/docs/glossary.md#vcon). They would be gone for
 ever, so the server asks for one word more. Nothing was removed.
 
 ```sh

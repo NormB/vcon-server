@@ -64,8 +64,6 @@ All notable changes to this project are recorded here. The format follows
     rewrites a pack file it names.
   - Docs: [Parquet storage](https://vcon-server.com/docs/parquet-storage/)
 - **Stopping the server waits for a running sweep or pack run first.**
-  - Was: The stop released the data directory while a purge sweep or pack
-    run went on writing, so a next start could remove that work.
   - Effect: The run ends after the tenant it is on, then the server releases
     the data directory and logs `stopped`.
   - Do: Add `TimeoutStopSec=10min` to the systemd unit, so systemd waits
@@ -95,9 +93,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
-- **A count no longer changes the audit record of a single request.**
-  - Was: A request recorded at the first instant of a minute could have a
-    later count of the same kind added to its record.
+- **A count adds only to a record that a count made.**
   - Effect: A count adds only to a counted record; the catalogs move to
     schema version 10 when the server first opens them.
   - Limit: An older release refuses a data directory this build has

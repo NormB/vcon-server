@@ -10,7 +10,7 @@ no_example = "This page shows no answer. It would need more than four thousand m
 
 ## What happened {#when}
 
-Each tenant has a key with which the server protects the key of every stored vCon. One
+Each [tenant](@/docs/glossary.md#tenant) has a key with which the server protects the key of every stored [vCon](@/docs/glossary.md#vcon). One
 such key may be used 4,294,967,296 times (2<sup>32</sup>), and then it is no longer safe
 to use. This one has reached that number, so the server stores nothing more for this
 tenant. Everything that is stored can be read.
@@ -23,7 +23,7 @@ the metric `vcon_keys_past_wrap_warning`.
 This is for the operator of the server. To rotate a key means to make a new one and to
 protect everything again with it. The vCons themselves are not written again.
 
-1. See how often the key was used. This needs a key with the scope `metrics`:
+1. See how often the key was used. This needs a key with the [scope](@/docs/glossary.md#scope) `metrics`:
 
    ```sh
    METRICS=$(sudo -u vcon vcon-server key create --operator --scope metrics --label count-uses --config $CONFIG | jq -r .token)

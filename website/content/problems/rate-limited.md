@@ -68,7 +68,7 @@ sudo journalctl -u vcon-server -o cat | grep 'limits.rate' | tail -n 1
 <time>  WARN vcon_server::api: requests were refused by limits.rate this minute; the audit log counts them by key
 ```
 
-Which key it was is in the audit log of the tenant, as `rate_limited`, with the id of
+Which key it was is in the audit log of the [tenant](@/docs/glossary.md#tenant), as `rate_limited`, with the id of
 the key and the number of refusals. The server writes this record at the end of each
 minute. See [the records of the audit log](@/docs/audit-log-records.md).
 

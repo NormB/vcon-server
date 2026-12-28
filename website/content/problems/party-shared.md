@@ -13,7 +13,7 @@ small 68 | jq -c --arg h "sha512-$(printf 'the recording' | openssl dgst -sha512
 
 ## What happened {#when}
 
-You wanted to erase what a vCon holds about one person. A part of it belongs to somebody else
+You wanted to erase what a [vCon](@/docs/glossary.md#vcon) holds about one person. A part of it belongs to somebody else
 too, for example a recording with both voices. The server cannot separate them, so it asks you
 first. Nothing was erased.
 
@@ -69,7 +69,7 @@ curl -sS "$VCON/erase-party" -H "Authorization: Bearer $KEY" -H "If-Match: $ETAG
      200
      ```
 
-   - **It has to stay.** Then leave the vCon as it is. Or let the producer make a version in
+   - **It has to stay.** Then leave the vCon as it is. Or let the [producer](@/docs/glossary.md#producer) make a version in
      which only this voice is removed, and replace the vCon with it.
 
 ## How to see that it is repaired

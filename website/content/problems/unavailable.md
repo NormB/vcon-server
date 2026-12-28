@@ -68,7 +68,7 @@ curl -sS "$URL/health" -H "Authorization: Bearer $KEY"
 {"status":"ok"}
 ```
 
-- **`/health` is `ok`:** another program held the catalog of your tenant for more than
+- **`/health` is `ok`:** another program held the [catalog](@/docs/glossary.md#catalog) of your [tenant](@/docs/glossary.md#tenant) for more than
   30 seconds. A catalog is the database of a tenant. The log of the server names what
   held it: see [who holds a catalog](@/docs/operations.md#who-holds-a-catalog).
 - **`/health` gives the same error:** the server cannot read its own database, or your

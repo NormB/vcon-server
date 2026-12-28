@@ -15,7 +15,7 @@ jq -c 'del(.signatures[0].signature)' repaired.vcon > signed.vcon
 
 ## What happened {#when}
 
-A signed vCon is a JSON object with the vCon, packed as text, and one or more signatures. One
+A [signed vCon](@/docs/glossary.md#signed-vcon) is a JSON object with the vCon, packed as text, and one or more signatures. One
 of the signatures is not complete, or a part of it is not written as it must be. Nothing was
 stored. The server has not looked yet whether the signature is right.
 

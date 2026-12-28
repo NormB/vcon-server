@@ -9,7 +9,7 @@ areas = ["store"]
 
 ## What happened {#when}
 
-Your tenant already has a vCon with this uuid, and its content is not byte for byte
+Your [tenant](@/docs/glossary.md#tenant) already has a [vCon](@/docs/glossary.md#vcon) with this uuid, and its content is not byte for byte
 the one you sent. The stored one was not changed.
 
 ```sh

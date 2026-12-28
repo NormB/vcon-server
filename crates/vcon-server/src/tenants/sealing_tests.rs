@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! Tests of sending the whole data directory while tenants come and go: the
-//! registry in the backup lists the tenants in it, no more and no fewer
-//! (review finding H1).
+//! registry in the backup lists the tenants in it, no more and no fewer.
 
 use std::path::PathBuf;
 use std::sync::Arc;

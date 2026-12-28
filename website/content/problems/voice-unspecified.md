@@ -16,7 +16,7 @@ settings '{"voice_metadata": null}'
 
 ## What happened {#when}
 
-Your tenant has the rule that each audio recording says how it was recorded: with which codec,
+Your [tenant](@/docs/glossary.md#tenant) has the rule that each audio recording says how it was recorded: with which codec,
 and with how many samples a second. A program that later turns it into text needs this. One
 recording does not say it. Nothing was stored.
 

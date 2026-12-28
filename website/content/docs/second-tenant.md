@@ -1,47 +1,55 @@
 +++
 title = "Add a second tenant"
-description = "Make a second tenant over the admin API while the server runs, give it a key, see that its data and acme's stay apart, change its retention period, and remove it."
+description = "Decide whether you need a second tenant, then make one while the server runs, give it a key, see that its data stays apart, and remove it again."
 weight = 22
 
 [extra]
 group = "how-to"
 +++
 
-A tenant is one customer, department or application whose vCons are kept
-apart from every other tenant's. Each tenant has its own key, catalog,
-files, retention period and audit log. This how-to adds the tenant `globex`
-beside `acme`, over the admin API, with the server running.
+A [tenant](@/docs/glossary.md#tenant) is a closed room on the server. Add one when a second customer or department
+must never see the vCons of the first.
 
-CI runs every command on this page against a live server, after
-[getting started](@/docs/getting-started.md), and checks each answer.
+| Your case | What you need |
+|---|---|
+| Two customers, or two departments with their own data | a tenant for each |
+| Data that must be kept for a different time | a tenant with its own retention period |
+| A test beside the real data | a tenant for the test |
+| Two programs that work on the same vCons | one tenant, and [a key for each program](@/docs/keys-and-scopes.md) |
+
+There is no way to read across tenants, and a vCon cannot be moved from one to another. So use
+one tenant for data that belongs together. This page adds the tenant `globex` beside `acme`,
+with the server running.
 
 ## Before you start
 
-- A running server, set up as in [getting started](@/docs/getting-started.md),
-  with the tenant `acme`, and the certificate's copy for clients at
-  `/usr/local/share/vcon-server/ca.pem`.
-- One shell for every step: later steps use variables that earlier steps set.
+You need the server from [getting started](@/docs/getting-started.md), with its tenant `acme`,
+and a shell on the same machine. Use one shell for the whole page: later steps use what
+earlier steps set. `export CURL_CA_BUNDLE=…` tells `curl` which certificate to trust. Leave
+that line out if yours comes from a public authority.
 
 ```sh
 URL=https://vcon.example.com:8443
+export CURL_CA_BUNDLE=/usr/local/share/vcon-server/ca.pem
 CONFIG=/etc/vcon-server/vcon-server.toml
-ACME=$(sudo -u vcon vcon-server tenant list --config $CONFIG | jq -r 'select(.name == "acme") | .id')
+ACME=$(sudo -u vcon vcon-server tenant list --config $CONFIG \
+  | jq -r 'select(.name == "acme") | .id')
 ```
 
-The admin routes need an operator key, which only the server's host can
-make. Make one for this page:
+The requests below need an [operator key](@/docs/glossary.md#operator-key). Only the server's host can make one:
 
 ```sh
-OPS=$(sudo -u vcon vcon-server key create --operator --label second-tenant-ops --config $CONFIG | jq -r .token)
+OPS=$(sudo -u vcon vcon-server key create --operator \
+  --label second-tenant-ops --config $CONFIG | jq -r .token)
 ```
 
 ## Make the tenant
 
-`POST /admin/tenants` takes a name and, if you want one, a retention period.
-Without `retention`, the tenant takes the server's `retention_default`:
+Give it a name. `retention` says how long a deleted vCon is still kept, here 90 days. Leave it
+out to take the server's own period:
 
 ```sh
-curl -sS -i --cacert /usr/local/share/vcon-server/ca.pem -X POST "$URL/admin/tenants" \
+curl -sS -i -X POST "$URL/admin/tenants" \
   -H "Authorization: Bearer $OPS" -H "Content-Type: application/json" \
   -d '{"name": "globex", "retention": "90d"}'
 ```
@@ -55,11 +63,10 @@ date: <date>
 {"id":"<tenant id>"}
 ```
 
-A name is unique on the server. A second `globex` is refused with
-[`name-taken`](@/problems/name-taken.md):
+A name can be used once. A second `globex` is refused:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem -X POST "$URL/admin/tenants" \
+curl -sS -X POST "$URL/admin/tenants" \
   -H "Authorization: Bearer $OPS" -H "Content-Type: application/json" -d '{"name": "globex"}'
 ```
 
@@ -67,22 +74,10 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem -X POST "$URL/admin/tenant
 {"status":409,"title":"Another tenant has the name","type":"https://vcon-server.com/problems/name-taken"}
 ```
 
-A member the route does not take, such as `title`, is refused with
-[`invalid-body`](@/problems/invalid-body.md), so a mistake is never ignored:
-
-```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem -X POST "$URL/admin/tenants" \
-  -H "Authorization: Bearer $OPS" -H "Content-Type: application/json" -d '{"title": "initech"}'
-```
-
-```text
-{"status":422,"title":"The body is not one this route takes","type":"https://vcon-server.com/problems/invalid-body"}
-```
-
 List the tenants, by name:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/admin/tenants" -H "Authorization: Bearer $OPS" | jq -c '.[] | {name, retention}'
+curl -sS "$URL/admin/tenants" -H "Authorization: Bearer $OPS" | jq -c '.[] | {name, retention}'
 ```
 
 ```text
@@ -90,19 +85,20 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/admin/tenants" -H "A
 {"name":"globex","retention":"90d"}
 ```
 
-`retention` `null` means the server default. Keep globex's id:
+`null` means the server's own period. The next steps need the id of globex:
 
 ```sh
-GLOBEX=$(curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/admin/tenants" -H "Authorization: Bearer $OPS" | jq -r '.[] | select(.name == "globex") | .id')
+GLOBEX=$(curl -sS "$URL/admin/tenants" -H "Authorization: Bearer $OPS" \
+  | jq -r '.[] | select(.name == "globex") | .id')
 ```
 
 ## Give it a key
 
-`POST /admin/tenants/{id}/keys` makes a tenant key over HTTP. The answer
-carries the token once, with `Cache-Control: no-store`:
+This makes a key for globex over HTTP. The answer shows the key once, so the command keeps it
+in a file:
 
 ```sh
-curl -sS -i --cacert /usr/local/share/vcon-server/ca.pem -X POST "$URL/admin/tenants/$GLOBEX/keys" \
+curl -sS -i -X POST "$URL/admin/tenants/$GLOBEX/keys" \
   -H "Authorization: Bearer $OPS" -H "Content-Type: application/json" \
   -d '{"scopes": ["write", "read"], "label": "globex-app"}' | tee globex-key.txt | grep -v '"token"'
 ```
@@ -115,16 +111,15 @@ content-length: 136
 date: <date>
 ```
 
-The last line of the answer, left out above, is
-`{"expires_at":"…","id":"…","token":"vcs_…"}`, 136 bytes for a key with
-an expiry: the key expires 90 days
-after it is made unless the body names `expires_in_days` or `no_expiry`.
-Keep the token, and delete the file that held it:
+The last line of the answer is left out above. It holds the key:
+`{"expires_at":"…","id":"…","token":"vcs_…"}`. The key ends after 90 days, unless the body names
+`expires_in_days` or `no_expiry`. Take the key, delete the file, and ask the key what it holds:
 
 ```sh
 GLOBEX_KEY=$(tail -n 1 globex-key.txt | jq -r .token)
 rm globex-key.txt
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/key" -H "Authorization: Bearer $GLOBEX_KEY" | jq -c --arg g "$GLOBEX" '{scopes, tenant: (.tenant == $g)}'
+curl -sS "$URL/key" -H "Authorization: Bearer $GLOBEX_KEY" \
+  | jq -c --arg g "$GLOBEX" '{scopes, tenant: (.tenant == $g)}'
 ```
 
 ```text
@@ -133,32 +128,20 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/key" -H "Authorizati
 
 ## Its data and acme's stay apart
 
-The vCons on this page get their `uuid` from `uuid_v8`, the bash function
-of [store your first vCon](@/docs/first-vcon.md#write-a-vcon): a version 8
-uuid, as draft -05 asks:
-
-```bash
-uuid_v8() {
-  local h u
-  h=$(printf %s "$HOSTNAME" | sha1sum | cut -c1-16)
-  u=$(printf '%012x8%03x%016x' "$(date +%s%3N)" $((RANDOM % 4096)) \
-    $(((16#$h >> 2) & 0x3fffffffffffffff | 0x8000000000000000)))
-  echo "${u:0:8}-${u:8:4}-${u:12:4}-${u:16:4}-${u:20:12}"
-}
-```
-
-Make an acme key, and store one vCon with each tenant's key. The same uuid
-is stored under each tenant:
+Make a key for acme too. Then store the same vCon, with the same new
+uuid, with each key:
 
 ```sh
-ACME_KEY=$(sudo -u vcon vcon-server key create --tenant "$ACME" --scope write --scope read --label second-tenant-acme \
+ACME_KEY=$(sudo -u vcon vcon-server key create --tenant "$ACME" --scope write --scope read \
+  --label second-tenant-acme \
   --config $CONFIG | jq -r .token)
-UUID=$(uuid_v8)
-printf '{"vcon":"0.5.0","uuid":"%s","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550103"}],"dialog":[],"attachments":[],"analysis":[]}' \
+UUID=01a2b7e8-ab01-8$(openssl rand -hex 2 | cut -c2-)-bb82-041452eb905f
+printf '{"vcon":"0.5.0","uuid":"%s","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550103"}]}' \
   "$UUID" > shared-uuid.vcon
 for key in "$ACME_KEY" "$GLOBEX_KEY"; do
-  curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" \
-    -H "Authorization: Bearer $key" -H "Content-Type: application/vcon" --data-binary @shared-uuid.vcon
+  curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" \
+  -H "Authorization: Bearer $key" -H "Content-Type: application/vcon" \
+      --data-binary @shared-uuid.vcon
 done
 ```
 
@@ -167,29 +150,30 @@ done
 201
 ```
 
-Both answer `201`. A uuid is unique within its tenant, so two tenants can
-each hold a vCon with the same uuid, and neither can tell. Each tenant's list
-holds only its own vCons:
+Both answer `201`: neither tenant can tell that the other has this uuid. The list of globex
+holds only its own vCon:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" -H "Authorization: Bearer $GLOBEX_KEY" | jq '.vcons | length'
+curl -sS "$URL/vcons" -H "Authorization: Bearer $GLOBEX_KEY" | jq '.vcons | length'
 ```
 
 ```text
 1
 ```
 
-A vCon the globex key cannot see answers `404`, whether it belongs to another
-tenant or does not exist:
+Now store one for acme only. For globex it does not exist:
 
 ```sh
-OTHER=$(uuid_v8)
-printf '{"vcon":"0.5.0","uuid":"%s","created_at":"2026-10-27T12:00:00Z","parties":[],"dialog":[],"attachments":[],"analysis":[]}' \
+OTHER=01a2b7e8-ab02-8$(openssl rand -hex 2 | cut -c2-)-bb82-041452eb905f
+printf '{"vcon":"0.5.0","uuid":"%s","created_at":"2026-10-27T12:00:00Z","parties":[]}' \
   "$OTHER" > acme-only.vcon
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" \
-  -H "Authorization: Bearer $ACME_KEY" -H "Content-Type: application/vcon" --data-binary @acme-only.vcon
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$OTHER" -H "Authorization: Bearer $GLOBEX_KEY"
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$OTHER" -H "Authorization: Bearer $ACME_KEY"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" \
+  -H "Authorization: Bearer $ACME_KEY" -H "Content-Type: application/vcon" \
+  --data-binary @acme-only.vcon
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons/$OTHER" \
+  -H "Authorization: Bearer $GLOBEX_KEY"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons/$OTHER" \
+  -H "Authorization: Bearer $ACME_KEY"
 ```
 
 ```text
@@ -200,43 +184,42 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 
 ## Change its retention period
 
-A tenant's retention period is how long a deleted vCon is kept, counted from
-when it was stored. `PATCH /admin/tenants/{id}` changes it, at the next purge
-sweep, for every version the tenant keeps:
+A deleted vCon is hidden first. It is destroyed when the retention period has passed since it
+was stored. A change counts for everything the tenant keeps, from the next
+[purge](@/docs/glossary.md#purge) on:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem -X PATCH "$URL/admin/tenants/$GLOBEX" \
-  -H "Authorization: Bearer $OPS" -H "Content-Type: application/json" -d '{"retention": "1y"}' | jq -c '{retention}'
+curl -sS -X PATCH "$URL/admin/tenants/$GLOBEX" \
+  -H "Authorization: Bearer $OPS" -H "Content-Type: application/json" -d '{"retention": "1y"}' \
+  | jq -c '{retention}'
 ```
 
 ```text
 {"retention":"1y"}
 ```
 
-`{"retention": null}` returns it to the server default. See
+`{"retention": null}` sets the server's own period again. See
 [retention and legal holds](@/docs/retention-and-holds.md).
 
 ## Remove it
 
-`DELETE /admin/tenants/{id}` removes a tenant that keeps no version. Globex
-keeps one, so the server refuses with
-[`holds-vcons`](@/problems/holds-vcons.md):
+A tenant that still keeps a vCon is not removed by accident:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem -X DELETE "$URL/admin/tenants/$GLOBEX" -H "Authorization: Bearer $OPS"
+curl -sS -X DELETE "$URL/admin/tenants/$GLOBEX" -H "Authorization: Bearer $OPS"
 ```
 
 ```text
 {"status":409,"title":"The tenant holds vCons; removing them needs force","type":"https://vcon-server.com/problems/holds-vcons"}
 ```
 
-`?force=true` removes it with its vCons and revokes its keys in the same
-step. It refuses a tenant with a vCon under a legal hold, with
-[`under-hold`](@/problems/under-hold.md):
+`?force=true` removes the tenant **with all its vCons and keys. This cannot be undone.** Only a
+[legal hold](@/docs/glossary.md#legal-hold) still stops it:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem -X DELETE "$URL/admin/tenants/$GLOBEX?force=true" -H "Authorization: Bearer $OPS"
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" -H "Authorization: Bearer $GLOBEX_KEY"
+curl -sS -o /dev/null -w '%{http_code}\n' -X DELETE "$URL/admin/tenants/$GLOBEX?force=true" \
+  -H "Authorization: Bearer $OPS"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" -H "Authorization: Bearer $GLOBEX_KEY"
 ```
 
 ```text
@@ -244,11 +227,11 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 401
 ```
 
-The tenant's key is refused at once. Acme's copy of the shared uuid is
-untouched:
+The key of globex is refused at once. The vCon of acme is still there:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $ACME_KEY"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons/$UUID" \
+  -H "Authorization: Bearer $ACME_KEY"
 ```
 
 ```text
@@ -280,9 +263,11 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 Revoke the two keys this page made on the host:
 
 ```sh
-sudo -u vcon vcon-server key list --config $CONFIG | jq -r 'select(.label | startswith("second-tenant-")) | .id' \
+sudo -u vcon vcon-server key list --config $CONFIG \
+  | jq -r 'select(.label | startswith("second-tenant-")) | .id' \
   | while read -r id; do sudo -u vcon vcon-server key revoke "$id" --config $CONFIG; done
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/admin/tenants" -H "Authorization: Bearer $OPS"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/admin/tenants" -H "Authorization: Bearer $OPS"
+unset CURL_CA_BUNDLE
 ```
 
 ```text
@@ -296,3 +281,8 @@ With the server stopped, `vcon-server tenant create` makes a tenant, as
 does. With the server running or not, `key create --tenant` makes its keys
 and `tenant set-retention` changes its period. `tenant remove` runs only
 with the server stopped. See the [command line](@/docs/command-line.md).
+
+## Next
+
+- [Let the new tenant manage its own keys](@/docs/tenant-administration.md).
+- [Set a rate and a quota](@/docs/tenant-limits.md) for each tenant.

@@ -16,7 +16,7 @@ sign_it "$(small 55)" '{"alg": "RS256", "uuid": "01a0c3f2-7b1e-8d4a-9c21-5e7f0a1
 
 ## What happened {#when}
 
-`payload` of a signed vCon holds the vCon itself, packed in base64url. The server unpacked it
+`payload` of a [signed vCon](@/docs/glossary.md#signed-vcon) holds the vCon itself, packed in base64url. The server unpacked it
 and found no vCon, or could not unpack it. Nothing was stored.
 
 ```sh

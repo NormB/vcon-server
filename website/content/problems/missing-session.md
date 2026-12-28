@@ -9,7 +9,7 @@ areas = ["content"]
 
 ## What happened {#when}
 
-The vCon has a recording, a text or an event, and does not say to which connection it
+The [vCon](@/docs/glossary.md#vcon) has a recording, a text or an event, and does not say to which connection it
 belongs. In version 0.5.0 of the format the connections are in a list of their own,
 `sessions`, and it is missing or empty. Nothing was stored.
 

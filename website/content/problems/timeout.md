@@ -50,7 +50,7 @@ curl -sS -o /dev/null -w '%{http_code} %{size_upload} bytes in %{time_total} s\n
 201 118 bytes in <seconds> s
 ```
 
-Send less: compress the vCon with `gzip`, or keep recordings outside it. See
+Send less: compress the [vCon](@/docs/glossary.md#vcon) with `gzip`, or keep recordings outside it. See
 [`too-large`](@/problems/too-large.md).
 
 ### 2. The sending program waits for something

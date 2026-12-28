@@ -18,7 +18,7 @@ curl -sS -f -o /dev/null -X PUT "$URL/admin/tenants/$TENANT/limits" -H "Authoriz
 
 ## What happened {#when}
 
-A quota is the most that a tenant may keep on the server. This vCon would go past
+A quota is the most that a [tenant](@/docs/glossary.md#tenant) may keep on the server. This [vCon](@/docs/glossary.md#vcon) would go past
 it, so it was not stored. What is there already can still be read, listed and
 deleted.
 
@@ -68,7 +68,7 @@ curl -sS "$URL/vcons" -H "Authorization: Bearer $KEY" -H "Content-Type: applicat
 
    - **Make room.** To delete vCons is not enough: a deleted vCon and every older
      version count until they are purged, which is when the server erases them for
-     good. How long that takes is the retention period of the tenant. See
+     good. How long that takes is the [retention period](@/docs/glossary.md#retention-period) of the tenant. See
      [retention](@/docs/retention-and-holds.md#the-rule).
 
 ## How to see that it is repaired

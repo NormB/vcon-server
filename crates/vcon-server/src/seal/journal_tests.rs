@@ -111,8 +111,8 @@ fn a_series_counts_up_and_each_backup_names_the_one_before() {
     );
 }
 
-/// The accident of review finding H2: ten backups, a restore from number 7,
-/// whose admin log names number 6. The next is number 11, not 7 again.
+/// Ten backups, then a restore from number 7, whose admin log names number 6:
+/// the next is number 11.
 #[test]
 fn a_restore_does_not_take_the_numbers_back() {
     let f = Fixture::new();

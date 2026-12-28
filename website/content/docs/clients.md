@@ -1,6 +1,6 @@
 +++
 title = "Client examples"
-description = "Programs in curl, Python, TypeScript, Go and Rust that work through the HTTP API and MCP: store, gzip, list with a cursor, replace, legal hold, audit, admin and MCP calls, and delete."
+description = "Code to start your own program from: a few lines of Python that store a vCon, and whole example programs in curl, Python, TypeScript, Go and Rust."
 weight = 64
 
 [extra]
@@ -8,14 +8,52 @@ group = "reference"
 recording_law = true
 +++
 
-The repository's `clients/` directory holds one small program per language.
-All five take the same steps, in the same order, and print the same lines.
-CI runs every one of them against a live server on each push, and checks that
-each fails with a key the server does not know.
+This program stores one vCon. It needs Python 3 and nothing else. Save it as `store.py`:
 
-They show the API itself, to write a client in your language. To store, read or
-compare vCons without writing code, or from a Rust program with a library, use
-[`vcon-client`](@/docs/vcon-client.md).
+```python
+import os, ssl, sys, urllib.error, urllib.request
+
+headers = {"Authorization": "Bearer " + os.environ["VCON_KEY"],
+           "Content-Type": "application/vcon"}
+trust = ssl.create_default_context(cafile=os.environ.get("VCON_CA"))
+
+with open(sys.argv[1], "rb") as file:
+    request = urllib.request.Request(os.environ["VCON_URL"] + "/vcons", file.read(), headers)
+try:
+    with urllib.request.urlopen(request, context=trust, timeout=30) as answer:
+        print(answer.status, answer.headers["ETag"])
+except urllib.error.HTTPError as refusal:
+    sys.exit(f"{refusal.code} {refusal.read().decode()}")
+```
+
+Give it the server, a key with the [scope](@/docs/glossary.md#scope) `write`, and the certificate of
+[getting started](@/docs/getting-started.md):
+
+```sh
+export VCON_URL=https://vcon.example.com:8443
+export VCON_CA=/usr/local/share/vcon-server/ca.pem
+export VCON_KEY=vcs_...
+python3 store.py call.vcon
+```
+
+```text
+201 "f7625482d407046907e3dd0a87a642de"
+```
+
+`201` means that the vCon is stored. Behind it is its version. If you send the same file again, the answer is `200`, and
+nothing is stored twice. A program for real use also tries again after an error:
+[send vCons from a program](@/docs/producers.md) says when.
+
+| You want to … | Use |
+|---|---|
+| store or read vCons without writing code, or from Rust | [`vcon-client`](@/docs/vcon-client.md) |
+| see every kind of request in your language | the [example programs](#the-example-programs) below |
+| make a client from a description of the API | the [OpenAPI description](@/docs/http-api.md#basics) |
+
+## The example programs
+
+The repository has one small program for each of five languages. All five take the same steps in
+the same order, and print the same lines. CI runs each one against a live server.
 
 | Language | Program | Needs |
 |---|---|---|
@@ -44,14 +82,14 @@ compare vCons without writing code, or from a Rust program with a library, use
    `If-Match` now names an old version, is refused with
    [`precondition-failed`](@/problems/precondition-failed.md) (412). See
    [versions](@/docs/storing-vcons.md#versions).
-7. **Legal hold.** `PUT` and then `DELETE` `/legal/vcons/{uuid}/hold` with
+7. **[Legal hold](@/docs/glossary.md#legal-hold).** `PUT` and then `DELETE` `/legal/vcons/{uuid}/hold` with
    the legal key: `204` each. See
    [retention and legal holds](@/docs/retention-and-holds.md#legal-holds).
-8. **Audit.** `GET /key` gives the id and tenant of `VCON_KEY`. Then
+8. **Audit.** `GET /key` gives the id and [tenant](@/docs/glossary.md#tenant) of `VCON_KEY`. Then
    `GET /audit` with the audit key, page after page, until it finds the
    `create` record of step 1, made by that key id, with status `201`. See
    [audit logs](@/docs/audit-logs.md).
-9. **Admin.** `GET /admin/tenants` with the operator key: the list holds
+9. **Admin.** `GET /admin/tenants` with the [operator key](@/docs/glossary.md#operator-key): the list holds
    the tenant of `VCON_KEY`. See [admin](@/docs/http-api.md#admin).
 10. **MCP.** `POST /mcp` with `VCON_KEY`: `initialize` (protocol version
     2025-06-18), the `notifications/initialized` notification, `tools/list`,
@@ -64,7 +102,7 @@ compare vCons without writing code, or from a Rust program with a library, use
 ## Run one
 
 Each reads the same environment variables. Each key is a separate key with
-only the scopes its steps need (see
+only the [scopes](@/docs/glossary.md#scope) its steps need (see
 [tenants and keys](@/docs/tenants-and-keys.md)):
 
 - `VCON_URL`: the server, such as `https://vcon.example.com:8443`. Each
@@ -112,7 +150,7 @@ cargo run -p vcon-client-example
 Each prints one line a step and exits 0. The first vCon's uuid, the gzipped
 one's, the id of `VCON_KEY` and its tenant's id differ from run to run.
 Each uuid is a version 8 uuid, as draft -05 section 4.1.2 asks: the time,
-12 random bits, and the SHA-1 of the producer's host name. Each store and
+12 random bits, and the SHA-1 of the [producer](@/docs/glossary.md#producer)'s host name. Each store and
 replace prints the warnings its answer carries, by rule; the gzipped vCon's
 party has a `name` and no `validation`, so its store warns of
 `4.4.7-should-validation`:
@@ -142,7 +180,7 @@ non-zero exit.
 
 ## Run them all against a test server
 
-`scripts/run-clients.sh` makes a data directory, a master key, a certificate
+`scripts/run-clients.sh` makes a data directory, a [master key](@/docs/glossary.md#master-key), a certificate
 authority and a server certificate, a tenant and the four keys above, starts a
 server on a free loopback port, and runs every client, as CI does. It checks
 each client's output line by line, and that each client exits non-zero, naming
@@ -157,11 +195,13 @@ scripts/run-clients.sh target/debug/vcon-server target/debug/vcon-client-example
 rust`), runs only those; with `curl` alone it needs only curl, jq, openssl and
 Python 3, and the Rust client binary may be given as `-`.
 
-It needs curl, jq, openssl, Python 3, Go and Node.js on `PATH`, and a memory
-lock limit large enough for the server (see
+It needs curl, jq, openssl, Python 3, Go and Node.js on `PATH`, and a [memory
+lock](@/docs/glossary.md#memory-lock) limit large enough for the server (see
 [getting started](@/docs/getting-started.md#allow-it-to-lock-its-memory)).
 The TypeScript client is type-checked with
 `npm ci && npx tsc --noEmit` in `clients/typescript`.
 
-To generate a client in another language, start from the
-[OpenAPI description](@/docs/http-api.md#basics).
+## Next
+
+- [Send vCons from a program](@/docs/producers.md): repeats, errors and a folder of files.
+- [HTTP API](@/docs/http-api.md): every route.

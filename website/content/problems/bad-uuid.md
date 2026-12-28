@@ -9,7 +9,7 @@ areas = ["content", "signed"]
 
 ## What happened {#when}
 
-The `uuid` of the vCon is not written as a uuid is: 32 digits from `0` to `9` and `a` to
+The `uuid` of the [vCon](@/docs/glossary.md#vcon) is not written as a uuid is: 32 digits from `0` to `9` and `a` to
 `f`, in groups of 8, 4, 4, 4 and 12 with a hyphen between them. Nothing was stored.
 
 ```sh
@@ -47,7 +47,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" -H "Authorization: Bearer
 201
 ```
 
-In an encrypted vCon the uuid is in `unprotected`. There, and only there, it may also be
+In an [encrypted vCon](@/docs/glossary.md#encrypted-vcon) the uuid is in `unprotected`. There, and only there, it may also be
 without hyphens.
 
 ## Can I send the request again?

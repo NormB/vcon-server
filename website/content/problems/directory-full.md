@@ -10,7 +10,7 @@ no_example = "This page has no example. The answer needs a file system whose dir
 
 ## What happened {#when}
 
-The server could not make another file for this tenant, although the disk has free
+The server could not make another file for this [tenant](@/docs/glossary.md#tenant), although the disk has free
 space. Some file systems can hold only so many names in one directory; `ext4` is one,
 unless it was made with the option `large_dir`. Nothing was stored. What is there
 already can still be read and deleted.

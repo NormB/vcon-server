@@ -45,11 +45,11 @@ curl -sS "$URL/vcons?since=2026-12-01" -H "Authorization: Bearer $KEY" | jq .
 - **A time** needs a date, a time and an offset: `2026-12-01T00:00:00Z`.
 - **A `+` in a time** means a space in an address. Write `%2B`, or use a time that
   ends with `Z`. `curl` does it for you with `--data-urlencode`, as below.
-- **`limit`** is 1 to 1000 for vCons and 1 to 10000 for the audit log.
+- **`limit`** is 1 to 1000 for [vCons](@/docs/glossary.md#vcon) and 1 to 10000 for the audit log.
 
 ### 3. The cursor is an old one
 
-`cursor` is the `next` of the page before, unchanged. After the key of the tenant was
+`cursor` is the `next` of the page before, unchanged. After the key of the [tenant](@/docs/glossary.md#tenant) was
 rotated, some cursors are no longer good. Begin the list again without `cursor`.
 
 ### 4. It is a search

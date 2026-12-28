@@ -60,7 +60,7 @@ there.
 
 A dialog that only holds a place is `{}`.
 
-For a vCon of version 0.4.0 the rules have other numbers, and `detail` says the same way
+For a [vCon](@/docs/glossary.md#vcon) of version 0.4.0 the rules have other numbers, and `detail` says the same way
 what is wrong.
 
 ## How to see that it is repaired

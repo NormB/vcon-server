@@ -1,5 +1,8 @@
 # Security policy
 
+**Install the [latest release](https://github.com/NormB/vcon-server/releases/latest).
+It contains the current security fixes.**
+
 ## Reporting a vulnerability
 
 **Do not open a public issue for a security problem.**
@@ -218,4 +221,6 @@ release.
 ## Disclosure
 
 A fix is released first. The advisory is then published on GitHub with
-credit to the reporter, unless they ask not to be named.
+credit to the reporter, unless they ask not to be named. It says which versions
+are affected, which release has the fix and how severe the problem is, and asks
+you to install the latest release. It does not describe the problem.

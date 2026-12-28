@@ -20,6 +20,9 @@ tenant, for example `its catalog cannot be opened: schema version 18 is not
 one this build knows`; 0.4.19 and earlier print `Io` there. So the way back
 from an upgrade is the copy of the data directory taken just before it.
 
+**Install the [latest release](https://github.com/NormB/vcon-server/releases/latest).
+It contains the current security fixes.**
+
 CI runs the commands on this page against the server built from each
 change, but for those of [a container](#in-a-container). On each push to `main`, each night and on each release pull
 request it also installs the previous release, sets it up as
@@ -54,9 +57,8 @@ Look at this before you upgrade:
   [`forbidden`](@/problems/forbidden.md) and
   [`invalid-arguments`](@/problems/invalid-arguments.md) now have a `detail`. Its
   words can change. Decide by `type` and `status`.
-- **A count of `erase_party` in the audit log** can grow. An erasure that failed
-  because a vCon could not be read or written is recorded now, with its status
-  ([audit log records](@/docs/audit-log-records.md)).
+- **A count of `erase_party` in the audit log** can grow: an erasure that fails
+  has a record with its status ([audit log records](@/docs/audit-log-records.md)).
 - **A script that reads what `vcon-server mcp` or `vcon-client` prints** when the
   server is not reached needs a look. `mcp` no longer prints
   `error sending request for url`, and `vcon-client` prints a line to standard
@@ -68,8 +70,8 @@ Look at this before you upgrade:
 
 What is different in 0.7.5:
 
-- **A tenant with many requests no longer holds up the vCons of others.** Each
-  tenant waits in a line of its own, and the lines take turns.
+- **The tenants' requests take turns when vCons are read.** Each tenant waits in
+  a line of its own.
 - **An erasure whose cleaning fails is answered 200,** since the party is erased.
   The server logs a warning, and the next purge or start removes the old files.
 - **A client that does not reach the server says why:** the certificate, the name
@@ -95,20 +97,16 @@ install 0.7.4 and start it. Your certificate and your configuration stay.
 
 A downgrade is possible: install 0.7.3 again and start it on the same
 data directory. Take out of the configuration what 0.7.3 does not know:
-`limits.body_memory`. The `next` of a list that ended early under consent is
-sealed, and 0.7.3 takes it for the end of the list: begin such a list again.
+`limits.body_memory`. Begin again a list under consent that ended early: 0.7.3
+does not read the `next` of 0.7.4.
 
 Look at this before you upgrade:
 
 - **Finish a key rotation that 0.7.3 began.** `vcon-server check`, with the server
   stopped, prints `"rotation_stopped": true` for a tenant whose `rekey tenant`
-  stopped part way: run it again with 0.7.3, until it ends. 0.7.4 counts the
-  versions still under the old key before it drops that key, but not for a tenant
-  whose catalog 0.7.3 has moved to the new key already.
+  stopped part way: run it again with 0.7.3, until it ends.
 - **With the catalogs in PostgreSQL, upgrade every server** that shares the
-  database. A server of 0.7.3 does not make the new checks: it can still store a
-  vCon under a key that a rotation replaced, or into a tenant that is being
-  removed.
+  database, and stop them all before a key rotation.
 - **If you set `LimitMEMLOCK` to a number,** work it out again. To the sum of
   0.7.3 add `limits.body_memory`; for each tenant that is active at one moment
   twice `limits.body` and, if you set `url_fetch.hosts`, `url_fetch.max_bytes`;
@@ -127,8 +125,8 @@ Look at this before you upgrade:
   [`too-large`](@/problems/too-large.md): its values may take 64 MiB of memory
   ([fixed limits](@/docs/configuration.md#fixed-limits)). A vCon that is stored
   already stays.
-- **A page of a list under consent can end early sooner.** It looks at 50,000
-  vCons, with a consent record or without. Go on while `next` is not `null`.
+- **A page of a list under consent can end early.** Go on while `next` is not
+  `null`.
 - **A `next` that 0.7.3 gave** still works. With the catalogs in PostgreSQL, one
   of a list under consent that ended early can give some vCons of that one
   moment again. None is left out.
@@ -138,19 +136,13 @@ Look at this before you upgrade:
   message names the tenant. Put back the newest copy of the file, or remove the
   tenant (see [the data directory](@/docs/operations.md#the-data-directory)).
 - **Without `audit.anchor.file` each start logs a warning.** Set it to a file on
-  another disk, and an older registry is told from the newest one.
+  another disk.
 - **`rekey tenant` is refused for a tenant whose catalog was put back from an
   older copy.** Put back the newest copy first.
 
 What is different in 0.7.4:
 
-- **Security:** update for this alone. A client with a key could hold the
-  server's memory with many bodies at once, and one without a key its
-  connections, with answers it did not read. A start on a data directory with an older copy in it could
-  remove sealed vCons that a newer copy names. With the catalogs in PostgreSQL,
-  a rotation or a removal beside another server could lose a vCon. The
-  [changelog](https://github.com/NormB/vcon-server/blob/main/CHANGELOG.md) has
-  each of them.
+- **This release contains security fixes. Please update.**
 - **A refusal for a number says it.** With more than 16 signatures, 64
   recipients or 16 `crit` names, `detail` gives how many there are and how many
   are taken.
@@ -158,9 +150,7 @@ What is different in 0.7.4:
   server stored before 0.7.3.
 - **`audit erasures-missing` reads the exported log once,** and no longer again
   for each erasure in it.
-- **`libvcon` is 0.1.1.** Releases 0.7.0 to 0.7.3 all carried 0.1.0, so that
-  number does not show whether a copy has the security repair of 0.7.3. If you
-  have 0.1.0, [install 0.1.1](@/docs/libvcon.md#install-it) and restart the
+- **`libvcon` is 0.1.1.** If you have 0.1.0, [install 0.1.1](@/docs/libvcon.md#install-it) and restart the
   programs that use it. They need not be compiled again.
 
 ## From 0.7.2 to 0.7.3
@@ -172,8 +162,7 @@ Copy the data directory first, as in
 install 0.7.3 and start it. Your certificate and your configuration stay.
 
 A downgrade is possible: install 0.7.2 again and start it on the same
-data directory. A list and a search then show every vCon again, also of a
-tenant that requires consent.
+data directory. Its lists and searches ask for no purpose.
 
 Look at this before you upgrade:
 
@@ -198,9 +187,7 @@ Look at this before you upgrade:
 
 What is different in 0.7.3:
 
-- **Security:** a client with a key could hold the server's memory or threads
-  with a vCon of long lists, of many signatures or of many recipients, or with
-  long pages of an MCP tool. The work is now bounded. Update for this alone.
+- **This release contains security fixes. Please update.**
 - **An erasure can take the `subject` and the exact times too** (see
   [erasing one party's data](@/docs/http-api.md#erasing-one-party-s-data)).
 - **`export parquet --omit-names`** leaves out the columns that hold names and
@@ -235,7 +222,7 @@ Look at this before you upgrade:
 What is different in 0.7.2:
 
 - **`signatures.refuse_unsigned = true`** refuses a vCon with no signature.
-  `signatures.require` alone still takes it (see
+  `signatures.require` alone takes it (see
   [only signed vCons](@/docs/configuration.md#only-signed-vcons)).
 - **`vcon-server jwk`** makes the file of `signatures.trusted_keys` from keys
   and certificates in PEM (see
@@ -273,6 +260,7 @@ Look at these before you upgrade:
 
 What is different in 0.7.1:
 
+- **This release contains security fixes. Please update.**
 - **`tls.allow_classical_tls = false`** refuses every TLS peer without a
   post-quantum key exchange, on the listeners and on every connection the
   server makes. The default still takes them (see
@@ -330,6 +318,7 @@ Look at these before you upgrade, for 0.7.0 refuses what 0.6.6 took:
 
 What is different in 0.7.0:
 
+- **This release contains security fixes. Please update.**
 - **`backup` can seal a backup to custodians**, whose private keys the server
   never has (see [seal backups to a custodian](@/docs/sealed-backups.md)). A
   plain backup works as before and prints a warning. From 1.0 on it is
@@ -341,7 +330,7 @@ What is different in 0.7.0:
   defaults do not change (see
   [post-quantum or classical](@/docs/cryptography.md#post-quantum-or-classical)).
 - **The MCP audit tools say when a page ends before the log does**, in the
-  member `truncated`, and mark the text a signer wrote.
+  member `truncated`.
 - **`libvcon`** checks and builds vCons from a program in C (see
   [its page](@/docs/libvcon.md)).
 
@@ -365,14 +354,14 @@ Look at these before you upgrade:
   cryptographic library. A script that reads the version uses
   `vcon-server -V`, which prints one line.
 - **A `storage.s3.prefix` with `.` or `..` between slashes is refused** at the
-  start, and so is a trusted Ed25519 key of small order in
-  `signatures.trusted_keys`, which no program generates.
+  start. If the start names a key of `signatures.trusted_keys`, replace that key.
 - **A build of your own without the default features** names its cryptographic
   library: add `aws-lc` or `openssl` to `--features` (see
   [cryptography](@/docs/cryptography.md)).
 
 What is different in 0.6.6:
 
+- **This release contains security fixes. Please update.**
 - **Two stores of the same bytes that overlap both succeed.** 0.6.5 could
   refuse one of them with 409.
 - **X25519 alone and ChaCha20-Poly1305 leave the default TLS profile in a
@@ -385,16 +374,14 @@ What is different in 0.6.6:
 - **`cert create`** makes a certificate for a first try or a private network
   (see [certificates](@/docs/command-line.md#certificates)). A server with a
   certificate has no use for it.
-- **`mcp`, `tui` and `fleet inventory` follow no redirect to plain HTTP.**
 - **A client program, `vcon-client`**, uses a server from another machine
   (see [its page](@/docs/vcon-client.md)).
 
 ## From 0.6.4 to 0.6.5
 
 **If OpenBao or Vault holds the root key, repair your backups first.**
-`vcon-server backup` of 0.6.2, 0.6.3 and 0.6.4 left `registry.key` out of
-the copy and exited 0. Such a backup cannot be opened, and if the original
-data directory is lost, its data is lost. Copy `registry.key` from the data
+A backup made by 0.6.2, 0.6.3 or 0.6.4 needs one more file, `registry.key`, to
+open. Copy `registry.key` from the data
 directory into each of them, before the next `rekey master`, as in
 [repair a backup](@/docs/openbao-transit.md#repair-a-backup-made-by-0-6-2-to-0-6-4),
 and take a new backup after the upgrade. A server with a master key file is
@@ -415,8 +402,7 @@ upgrade, but answers [`damaged`](@/problems/damaged.md) for each one 0.6.5
 stored, and its `check` counts each as damaged. It does not remove the
 files: 0.6.3 or later on the same directory reads them again. To go back
 further than 0.6.3, use the copy taken before the upgrade. An upgrade may
-skip 0.6.3 and 0.6.4; the way back still ends at 0.6.3. Prefer 0.6.4: 0.6.3
-has the vulnerability that [0.6.4 fixes](#from-0-6-3-to-0-6-4).
+skip 0.6.3 and 0.6.4; the way back still ends at 0.6.3. Prefer 0.6.4.
 
 What is different in 0.6.5:
 
@@ -441,20 +427,16 @@ What is different in 0.6.5:
 - **A backup with `registry.key` opens for whoever may decrypt with the
   service's key.** Keep the two with different people (see
   [who may open a backup](@/docs/openbao-transit.md#who-may-open-a-backup)).
-
-- **No storage quota refuses the erasure of a party.** 0.6.4 refuses it with
-  507 for a full tenant's vCon that has one version.
-- **`key_wrap.idle_close_after` closes a tenant no request uses.** Up to
-  0.6.4 a value above `audit.checkpoint_interval` never did (see
+- **No storage quota refuses the erasure of a party.**
+- **`key_wrap.idle_close_after` closes a tenant no request uses** (see
   [bound the open tenants](@/docs/bound-open-tenants.md)).
-- **A refused MCP `legal_release` is recorded in the audit log as `release`**,
-  no longer as `hold`.
+- **A refused MCP `legal_release` is recorded in the audit log as `release`.**
 
 ## From 0.6.3 to 0.6.4
 
-A security release: upgrade soon. The upgrade is the binary alone: the
-catalogs stay at schema version 17, a PostgreSQL database at schema version
-22, and no format changes. Copy the data directory first, as in
+**This release contains security fixes. Please update.** The upgrade is the
+binary alone: the catalogs stay at schema version 17, a PostgreSQL database at
+schema version 22, and no format changes. Copy the data directory first, as in
 [copy the data directory](#copy-the-data-directory), stop the server,
 install 0.6.4 and start it.
 
@@ -463,12 +445,6 @@ data directory; it opens the data 0.6.4 wrote.
 
 What is different in 0.6.4:
 
-- **The server and its commands read no OpenSSL configuration of the
-  host.** An `openssl.cnf` no longer changes what code they run. This fixes
-  a vulnerability rated high. The advisory
-  [GHSA-jxgg-3956-vcp9](https://github.com/NormB/vcon-server/security/advisories/GHSA-jxgg-3956-vcp9),
-  published with this release, has the affected versions, the conditions
-  and a workaround.
 - **SQLCipher uses OpenSSL 4.0.4**, where 0.6.3 has 3.6.3, whose support
   ended on 2026-11-01. The catalogs' file format is the same.
 - **The systemd unit of [getting started](@/docs/getting-started.md#start-it-with-systemd)
@@ -490,14 +466,13 @@ first: 0.6.2 does not know the table and refuses to start with it.
 
 What is different in 0.6.3:
 
-- **The purge sweep and the audit checkpoint no longer stop a large
-  tenant's requests**: they read its catalog in steps and let requests in
-  between (see
+- **The purge sweep and the audit checkpoint let a large tenant's requests in
+  between**: they read its catalog in steps (see
   [a tenant of ten million vCons](@/docs/scale.md#a-tenant-of-ten-million-vcons)).
 - **A request waits at most 30 seconds for its tenant's catalog.** Then it
   is answered 503 [`unavailable`](@/problems/unavailable.md) with
-  `Retry-After: 10`, and nothing is stored; 0.6.2 lets it wait without
-  end. A client should send such a request again.
+  `Retry-After: 10`, and nothing is stored. A client should send such a
+  request again.
 - **A directory that takes no more files is answered 507
   [`directory-full`](@/problems/directory-full.md)**, where 0.6.2 answers
   500 (see [directory full](@/docs/troubleshooting.md#directory-full)).
@@ -808,9 +783,8 @@ From release 0.5.0, an encrypted (JWE) vCon
 is refused with [`encrypted-refused`](@/problems/encrypted-refused.md)
 (422) when a check that has to read a vCon is in force: the tenant's
 setting `analysis_sources` or `voice_metadata` is `require`, or the
-server's `signatures.require` is `true`. The server cannot read an
-encrypted vCon, so release 0.4.27 stored it without that check, and said
-nothing. The answer names the setting in its `unchecked` member.
+server's `signatures.require` is `true`: the server cannot read an
+encrypted vCon. The answer names the setting in its `unchecked` member.
 
 A tenant with none of the three is not affected: its encrypted vCons are
 stored as before, and each store is now logged and counted in
@@ -1446,11 +1420,9 @@ different in 0.4.14:
   pack failed with `A stored version is damaged`; it now reads the version
   again from its pack file. See
   [Parquet storage](@/docs/parquet-storage.md#check-that-the-server-packs-its-objects).
-- **url 2.5.9 (RUSTSEC-2026-0592).** The affected url version leaves the
-  build. Nothing is to be configured.
-- **parquet 60.2.0 (RUSTSEC-2026-0595).** The affected parquet version
-  leaves the build. Nothing is to be configured; vcon-server writes no
-  Bloom filter and no modular encryption, so no file it wrote is affected.
+- **This release contains security fixes. Please update.** Nothing is to be
+  configured.
+- **url 2.5.9 and parquet 60.2.0** are in the build.
 
 ## From 0.4.12 to 0.4.13
 
@@ -1511,10 +1483,8 @@ upgrade all the same, as in
 [copy the data directory](#copy-the-data-directory). One thing is
 different in 0.4.10:
 
-- **A server whose log reader stops reading goes on answering.** Releases
-  0.4.0 to 0.4.9 answered no request once the standard error pipe was full;
-  0.4.10 keeps the lines on a queue, drops and counts those that find it
-  full, and answers. See
+- **A server whose log reader stops reading goes on answering.** It keeps the
+  lines on a queue, and drops and counts those that find it full. See
   [when the log's reader goes away](@/docs/operations.md#when-the-log-s-reader-goes-away).
 
 ## From 0.4.8 to 0.4.9
@@ -1527,9 +1497,8 @@ upgrade all the same, as in
 [copy the data directory](#copy-the-data-directory). One thing is
 different in 0.4.9:
 
-- **A server whose standard error is closed goes on answering.** Releases
-  0.4.0 to 0.4.8 reset every request once the reader of their log went
-  away; 0.4.9 drops the log lines it cannot write and answers. See
+- **A server whose standard error is closed goes on answering.** It drops
+  the log lines it cannot write. See
   [when the log's reader goes away](@/docs/operations.md#when-the-log-s-reader-goes-away).
 
 ## From 0.4.7 to 0.4.8
@@ -1756,9 +1725,8 @@ fifth is new and optional.
   [recording player](@/docs/console.md#play-a-recording). Pass both, and
   pass each answer's `Content-Security-Policy` header unchanged: the
   player's page has a policy of its own.
-- **Clients that hold many connections, or hold them long.** Release 0.4.2
-  kept every connection for as long as the client did, and took as many as
-  it was offered. The server now holds at most 512 connections on a
+- **Clients that hold many connections, or hold them long.**
+  The server now holds at most 512 connections on a
   listener, closes one that has waited 120 seconds for its next request
   (an HTTP/2 connection after a GOAWAY frame), and closes one whose TLS
   handshake takes more than 10 seconds or whose request head more than 30.
@@ -1769,7 +1737,7 @@ fifth is new and optional.
   it. A proxy that keeps idle connections to the server should keep them
   for less than 120 seconds, or `limits.timeouts.idle` should be raised
   above the proxy's own time. An idle HTTP/1.1 connection is kept up to
-  120 seconds. Release 0.4.2 set no time on it. To close idle connections
+  120 seconds. To close idle connections
   sooner, for example after 30 seconds, set `idle = 30` in
   `[limits.timeouts]`; to keep them as long as the key allows, set
   `idle = 3600`. `limits.timeouts.head` covers only a request head that
@@ -1816,8 +1784,8 @@ key, the TLS key, the S3 and export secret access key files, the PostgreSQL
 password and client key, and the MCP stdio key file (see
 [secret files](@/docs/configuration.md#secret-files)). A file that other
 users may read, or that its group may change, or that another user owns, now
-stops the server at start, and stops each command that reads it. 0.4.0
-used such a file without a word. **This is a breaking change:** a host whose
+stops the server at start, and stops each command that reads it.
+**This is a breaking change:** a host whose
 master key is `0644` starts under 0.4.0 and does not start under 0.4.1.
 
 Before you install the new binary, list the mode and the owner of each

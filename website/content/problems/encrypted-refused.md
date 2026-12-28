@@ -16,7 +16,7 @@ settings '{"analysis_sources": null, "encrypted_vcons": null}'
 
 ## What happened {#when}
 
-The server cannot look into an encrypted vCon. The tenant asks for a check that needs the
+The server cannot look into an [encrypted vCon](@/docs/glossary.md#encrypted-vcon). The [tenant](@/docs/glossary.md#tenant) asks for a check that needs the
 content, so the server refused the vCon rather than store it unchecked. Or the tenant takes no
 encrypted vCons at all. Nothing was stored.
 
@@ -53,7 +53,7 @@ Choose one:
 - **Send the vCon signed or plain.** The server encrypts what it stores in any case, with a key
   of its own for each vCon.
 - **Store it unchecked.** The administrator of the tenant decides this, with a key that has the
-  scope `tenant_admin`. The server then writes into its log that it stored a vCon that it could
+  [scope](@/docs/glossary.md#scope) `tenant_admin`. The server then writes into its log that it stored a vCon that it could
   not check:
 
   ```sh

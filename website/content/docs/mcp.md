@@ -1,6 +1,6 @@
 +++
 title = "MCP"
-description = "Connecting an AI agent to vcon-server over MCP, and every tool with its parameters and an example."
+description = "The tools an AI agent gets from vcon-server over MCP: what each does and which scope it needs, how to connect, and every argument with an example."
 weight = 65
 
 [extra]
@@ -8,11 +8,27 @@ group = "reference"
 recording_law = true
 +++
 
-vcon-server serves the Model Context Protocol (MCP), so an AI agent can store,
-read, list and delete vCons, read the legal record and the audit logs, and an
-operator's agent can manage tenants and keys. Each tool does the work of one
-[HTTP API](@/docs/http-api.md) route, with the same keys, scopes and tenant
-bounds, and leaves the same records in the [audit logs](@/docs/audit-logs.md).
+vcon-server speaks the Model Context Protocol (MCP), so an AI agent can read, list and store
+[vCons](@/docs/glossary.md#vcon) without a program of yours in between. Each tool does the work of one
+[HTTP API](@/docs/http-api.md) route. It needs the same [scope](@/docs/glossary.md#scope), stays in the same
+[tenant](@/docs/glossary.md#tenant), and leaves the same record in the [audit log](@/docs/audit-logs.md).
+
+To connect an agent step by step, follow [the guide](@/docs/connect-mcp.md). This page is for
+looking things up.
+
+| The agent wants to … | Tools | Scope | On at the start |
+|---|---|---|---|
+| find and read vCons | [`vcon_list`](#vcon-list), [`vcon_get`](#vcon-get), [`vcon_search`](#vcon-search) | `read` | yes; `vcon_search` when [search](@/docs/search-text.md) is on |
+| store or replace a vCon | [`vcon_store`](#vcon-store), [`vcon_replace`](#vcon-replace) | `write` | no |
+| delete a vCon | [`vcon_delete`](#vcon-delete) | `delete` | no |
+| read old versions and deleted vCons | [`legal_versions`](#legal-versions), [`legal_get`](#legal-get) | `legal` | yes |
+| hold, release or restore a vCon | [`legal_hold`](#legal-hold), [`legal_release`](#legal-release), [`legal_restore`](#legal-restore) | `legal` | no |
+| read the tenant's audit log | [`audit_read`](#audit-read) | `audit` | yes |
+| see tenants, keys and the admin log | [`admin_tenant_list`](#admin-tenant-list), [`admin_key_list`](#admin-key-list), [`admin_audit_read`](#admin-audit-read) | `admin` | yes |
+| change tenants and keys | [`admin_tenant_create`](#admin-tenant-create), [`admin_tenant_retention`](#admin-tenant-retention), [`admin_tenant_remove`](#admin-tenant-remove), [`admin_key_create`](#admin-key-create), [`admin_key_revoke`](#admin-key-revoke) | `admin` | no |
+
+A tool that is not on must be named in the configuration first: see
+[tools that write](#tools-that-write).
 
 ## Connect over HTTPS
 
@@ -37,7 +53,7 @@ tools that write it serves.
 Every `POST` to `/mcp` is counted in the key's audit log under the action
 `mcp`, with its status, or, past the key's request rate, under
 `rate_limited`; a `GET` or `DELETE` is answered `405` before a key is read,
-and not counted; an operator key's requests are counted in the admin
+and not counted; an [operator key](@/docs/glossary.md#operator-key)'s requests are counted in the admin
 log. See [audit logs](@/docs/audit-logs.md).
 
 ## Connect over stdio
@@ -60,8 +76,7 @@ the guide: see
 ## Tools that write
 
 A server serves the tools that only read. Each of the 11 others must be named
-in the [configuration](@/docs/configuration.md) (since 0.7.0; up to 0.6.6 every
-tool is served):
+in the [configuration](@/docs/configuration.md) (since 0.7.0):
 
 ```toml
 [mcp]
@@ -69,8 +84,8 @@ write_tools = ["vcon_store", "legal_hold"]
 ```
 
 A key's scopes say what its holder may do. An agent also reads text that other
-people wrote, and such text can ask it to delete a vCon or to release a legal
-hold. So name only the tools an agent needs, and give it a key with only the
+people wrote, and such text can ask it to delete a vCon or to release a [legal
+hold](@/docs/glossary.md#legal-hold). So name only the tools an agent needs, and give it a key with only the
 scopes they need. `admin_key_create` puts a new key's token into the model's
 context, and `admin_key_revoke` lets the model choose the key.
 
@@ -222,7 +237,7 @@ Scope: read. Hints: read-only, idempotent.
 
 A tenant whose setting `consent_required` is on refuses this tool unless
 it is given a `purpose`: one token, as the `Purpose` header of
-`GET /vcons/{uuid}` takes, that the vCon's consent record lists and whose
+`GET /vcons/{uuid}` takes, that the vCon's [consent record](@/docs/glossary.md#consent-record) lists and whose
 scope is `full`. The refusals are the HTTP routes' own, with the same
 problem types: [`purpose-required`](@/problems/purpose-required.md),
 [`consent-required`](@/problems/consent-required.md),

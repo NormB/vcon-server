@@ -6,8 +6,8 @@
    in the order of their weights. A page names its group in its front matter
    (`[extra] group`); tests/docs_index.rs holds every page to one of these
    groups, in this order, with no two pages at one weight. The groups follow
-   Diataxis: the first-visit path, how-to guides, explanation (concepts) and
-   reference, then the pages about the project itself. The groups and their
+   Diataxis: the first-visit path, how-to guides, guides for what no request
+   uses yet (preview), explanation (concepts) and reference, then the pages about the project itself. The groups and their
    headings are `docs_groups` in config.toml, which the documentation's own
    index (section.html) reads too; a component sees only its arguments, so
    each caller passes the list. #}
@@ -52,13 +52,29 @@
 </aside>
 {% endcomponent recording_law %}
 
-{# Rendered markdown, with each code block and table reachable by keyboard.
-   Both scroll sideways when wider than the page (style.scss), and a region
-   that scrolls must take focus so a keyboard can scroll it (WCAG 2.1.1, axe
-   rule scrollable-region-focusable). Every template that prints markdown
-   goes through this one rule. #}
+{# The HTML of a page's markdown. A block of commands is marked `code-run`,
+   and the block of text that follows it under the same heading
+   `code-output`, so a reader sees what to type and what comes back. A block
+   of text that begins with a prompt, `$ `, shows both at once: it is an
+   example to read, and gets that label. A block that can scroll sideways,
+   and a table, can be reached with the keyboard; output wraps, so it never
+   scrolls. #}
 {% component prose(html) %}
-{{ html | replace(from="<pre>", to='<pre tabindex="0">') | replace(from="<table>", to='<table tabindex="0">') | safe }}
+{%- set_global after_run = false -%}
+{%- for part in html | replace(from="<table>", to='<table tabindex="0">') | split(pat="<pre>") -%}
+{%- if loop.first -%}
+{%- elif part is starting_with(pat='<code data-lang="sh">') or part is starting_with(pat='<code data-lang="bash">') -%}
+{%- set_global after_run = true -%}<pre class="code-run" tabindex="0">
+{%- elif after_run and part is starting_with(pat='<code data-lang="text">') -%}
+{%- set_global after_run = false -%}<pre class="code-output">
+{%- elif part is starting_with(pat='<code data-lang="text">$ ') -%}
+{%- set_global after_run = false -%}<pre class="code-output code-example">
+{%- else -%}
+{%- set_global after_run = false -%}<pre tabindex="0">
+{%- endif -%}
+{{- part | safe -}}
+{%- if part is containing(pat="<h") -%}{%- set_global after_run = false -%}{%- endif -%}
+{%- endfor -%}
 {% endcomponent prose %}
 
 {# The home page's feature icons: 24-unit line drawings in the text color,

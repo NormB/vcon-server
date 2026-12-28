@@ -9,7 +9,7 @@ areas = ["content"]
 
 ## What happened {#when}
 
-One of the large parts of the vCon has the wrong kind of value: a list was expected, and
+One of the large parts of the [vCon](@/docs/glossary.md#vcon) has the wrong kind of value: a list was expected, and
 there is something else, or `subject` is not text. Nothing was stored.
 
 Here there is one party, and it is not in a list:

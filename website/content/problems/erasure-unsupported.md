@@ -13,7 +13,7 @@ small 69 | jq -c '.parties = [{"tel": "+15555550100"}] | .amended_from = {"uuid"
 
 ## What happened {#when}
 
-To erase one person, the server writes a new version of the vCon without him, and marks it as
+To erase one person, the server writes a new version of the [vCon](@/docs/glossary.md#vcon) without him, and marks it as
 redacted, with the member `redacted_from`. This vCon says already that it is an addition to
 another one, with `amended_from`. The format does not allow both. Nothing was erased.
 

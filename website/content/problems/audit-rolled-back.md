@@ -27,7 +27,7 @@ sudo rm -r /var/backups/acme-older /var/backups/acme-newest
 
 ## What happened {#when}
 
-Each tenant has a database, the file `catalog.sqlite`, with its list of vCons and its
+Each [tenant](@/docs/glossary.md#tenant) has a database, the file `catalog.sqlite`, with its list of [vCons](@/docs/glossary.md#vcon) and its
 audit log. The server keeps proof elsewhere of how far that log had come. At its last
 start the log was shorter than the proof, or different: somebody put back an older copy
 of the file. Records would be missing, so the server refuses all requests of this tenant

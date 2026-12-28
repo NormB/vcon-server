@@ -134,8 +134,7 @@ fn text_field<'a>(object: &'a Map<String, Value>, name: &str) -> Option<&'a str>
 }
 
 /// `text` as JSON, or none when it is not that or its values would take more
-/// memory than a vCon's may. One stored before 0.7.4 can: it was not asked
-/// then.
+/// memory than a vCon's may.
 pub(crate) fn json(text: &str) -> Option<Value> {
     vcon::read::json_memory(text.as_bytes(), vcon::read::MAX_JSON_MEMORY)?;
     serde_json::from_str(text).ok()

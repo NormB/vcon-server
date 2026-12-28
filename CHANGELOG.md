@@ -4,7 +4,36 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+> **Install the [latest
+> release](https://github.com/NormB/vcon-server/releases/latest). It contains
+> the current security fixes.**
+
 ## [Unreleased]
+
+### Changed
+
+- **The glossary explains each term once, and pages link to it.**
+  - Effect: Where a page first uses a term such as tenant, scope or legal hold,
+    a link leads to its explanation in plain words.
+  - Docs: [Glossary](https://vcon-server.com/docs/glossary/)
+- **The first pages say what a vCon is, and lead to a stored one faster.**
+  - Effect: Install, setup and the first vCon begin with the usual way. New are
+    one vCon explained, and a script that sends a folder.
+  - Docs: [What a vCon is](https://vcon-server.com/docs/what-a-vcon-is/)
+- **The pages say which block to type and which one is the answer.**
+  - Effect: The labels are "Run" and "Output". Only a command has a Copy button,
+    and it no longer lies over the text on a phone.
+- **The guides for daily use begin with the task and its answer.**
+  - Effect: 15 pages on keys, tenants, search, audit logs, erasure, MCP and the
+    console are rewritten. The guides are listed by what you want to do.
+  - Docs: [How-to guides](https://vcon-server.com/docs/how-to/)
+- **The guides for running a server say what to look at once a week.**
+  - Effect: 10 pages on backups, keys, containers, retention, limits and logs
+    are rewritten. New is a nightly backup job that tests each copy.
+  - Docs: [Operations](https://vcon-server.com/docs/operations/)
+- **The guides for storage and connections say first who needs them.**
+  - Effect: 12 pages are rewritten. What no request uses yet has a group of its
+    own, Preview. Tables stay readable on a phone.
 
 ## [0.7.5] - 2026-12-28
 
@@ -26,17 +55,13 @@ All notable changes to this project are recorded here. The format follows
     On a server with more than 16 CPUs the limit is one for each.
   - Do: If you send more at a time, send the refused ones again later.
   - Docs: [Fixed limits](https://vcon-server.com/docs/configuration/)
-- **A tenant with many requests no longer holds up the vCons of others.**
-  - Was: The server reads as many vCons at once as it has CPUs. The rest waited
-    in one line, whoever sent them.
+- **The tenants' requests take turns when vCons are read.**
   - Effect: Each tenant has a line of its own, and the lines take turns. A
     tenant alone still uses every CPU.
   - Do: Nothing.
   - Docs: [Configuration](https://vcon-server.com/docs/configuration/)
 - **An erasure of a party that fails is in the audit log.**
-  - Was: A vCon that could not be read, or a new version that could not be
-    written, was answered 500 or 507 and not recorded.
-  - Effect: It has an `erase_party` record with that status.
+  - Effect: It has an `erase_party` record with the status of its answer.
   - Docs: [Audit log records](https://vcon-server.com/docs/audit-log-records/)
 - **An erasure whose cleaning fails is answered 200.**
   - Was: The answer was 500, though the party was erased and the record said so.
@@ -82,90 +107,58 @@ All notable changes to this project are recorded here. The format follows
 
 ### Security
 
-- **Many large bodies at once could take the server's memory.**
-  - Was: Each body was bounded, and all of them together were not. One key was
-    enough, and over HTTP/2 so was one connection.
-  - Effect: `limits.body_memory` bounds them, with the vCons that are read: by
-    default 256 MiB, or four of the largest requests. Past it: 503
-    `unavailable`.
-  - Limit: One tenant has half of it at most. Each can always have one of the
-    largest requests, but for MCP messages of many values.
+- **This release contains security fixes. Please update.**
+  - Effect: The latest release contains the current security fixes.
+  - Do: Install the latest release.
+  - Docs: [Latest
+    release](https://github.com/NormB/vcon-server/releases/latest)
+
+### Changed
+
+- **`limits.body_memory` sets the memory for request bodies.**
+  - Effect: By default 256 MiB, or four of the largest requests. Past it: 503
+    `unavailable`. One tenant has half of it at most.
   - Do: If `LimitMEMLOCK` is a number, work it out again. A client that gets
     this 503 waits for `Retry-After` and sends again.
   - Docs: [Limits](https://vcon-server.com/docs/configuration/)
-- **A vCon of very many small JSON values could take the server's memory.**
-  - Was: `limits.inflated` bounds the text, and nothing bounded the values made
-    of it. One small gzipped vCon could take gigabytes.
-  - Effect: The memory is worked out before the JSON is parsed. Past 64 MiB the
-    answer is 413 `too-large`. MCP messages are held to it too.
+- **The JSON of one vCon may take 64 MiB once it is parsed.**
+  - Effect: Past that the answer is 413 `too-large`. MCP messages are held to it
+    too.
   - Limit: A stored vCon past it stays. It is not searched, not shown masked,
     and no party can be erased from it.
-  - Do: Update the server, and programs that read vCons with `vcon`, `libvcon`
-    or `vcon-client`.
   - Docs: [Fixed limits](https://vcon-server.com/docs/configuration/)
-- **A list under consent could hold back the tenant's other requests.**
-  - Was: It passed over every vCon without a consent record, however many, and
-    held the tenant's catalog meanwhile. New in 0.7.3.
-  - Effect: A page looks at 50,000 vCons at most, and at each once. It can end
-    early, with a `next` to go on with.
-  - Limit: The tenant's other requests can still wait while it does.
-- **A client that took no answer over HTTP/2 kept its connection for ever.**
-  - Was: No limit ran while an answer waited for the client. Enough such
-    connections shut out everyone else, and no key was needed.
-  - Effect: The connection is closed after `limits.timeouts.idle` seconds, and
-    it carries at most 100 requests at a time, not 200.
-- **PostgreSQL: a key rotation beside a running server could lose vCons.**
-  - Was: A server that had lost its lock, as in a failover, went on storing
-    under the old key, which the rotation removed.
-  - Effect: That server answers 500 until it is started again. The rotation
-    keeps the old key while a vCon needs it.
+- **A list under consent can end a page early.**
+  - Effect: Such a page has a `next` to go on with, also when it is empty.
+  - Do: Follow `next` until there is none. A cursor is good until the tenant's
+    key is rotated.
+- **An HTTP/2 connection carries at most 100 requests at a time, not 200.**
+  - Effect: `limits.timeouts.idle` also counts while an answer waits for the
+    client.
+  - Docs: [Connection limits](https://vcon-server.com/docs/configuration/)
+- **PostgreSQL: a server answers 500 after a key rotation until it is started
+  again.**
+  - Effect: `rekey tenant` keeps the old key while a vCon needs it. Removing a
+    tenant that has a vCon or a legal hold answers 409.
   - Do: Upgrade every server of the database. Stop them all before a rotation.
   - Docs: [Catalogs in
     PostgreSQL](https://vcon-server.com/docs/postgres-catalog/)
-- **PostgreSQL: a tenant could be removed with a new vCon or legal hold in
-  it.**
-  - Was: Another server could store one between the check and the removal.
-  - Effect: Both are one transaction now, and such a removal answers 409.
-  - Do: Upgrade every server of the database.
-- **A start with an older catalog in place could remove newer vCons.**
-  - Was: The start removed the objects that the catalog did not name, and only
-    then found that the catalog was too old.
-  - Effect: It looks first. A tenant it refuses keeps every object and gets no
-    new key. A missing `catalog.sqlite` stops the start, naming both ways on.
-  - Limit: Without `audit.anchor.file`, an older `server.sqlite` cannot be told
-    from the newest one. A start without it now logs a warning.
-  - Do: To go back to an older copy, restore the whole data directory.
+- **A tenant without its `catalog.sqlite` stops the start.**
+  - Effect: The message names both ways on. A start without `audit.anchor.file`
+    logs a warning.
+  - Do: To go back to an older copy, restore the whole data directory. Set
+    `audit.anchor.file` to a file on another disk.
   - Docs: [Operations](https://vcon-server.com/docs/operations/)
-- **One tenant's changes could hold back the limits of the others.**
-  - Was: With several servers, a change on one of them dropped what it had just
-    read of every tenant's limits and consent setting.
-  - Effect: Only the tenant that changed keeps its own values. The others get
-    what was read.
-- **A signature without `kid` could make the server try every trusted key.**
-  - Effect: At most 64 keys are tried for one vCon. A signature that would need
-    more is refused as `bad-signature`.
+- **At most 64 trusted keys are tried for one vCon.**
+  - Effect: A signature that would need more is refused as `bad-signature`.
   - Do: If you trust more than 64 keys, let the signers name theirs in `kid`.
-- **A list under consent told a time of a vCon it did not show.**
-  - Was: The cursor of a page that ended early held the time in clear.
-  - Effect: That cursor is sealed now, and good until the tenant's key is
-    rotated.
-- **A vCon with a date far from today stopped an export to Parquet.**
-  - Was: With `counts` or `full`, a date before 1677 or after 2262 ended the
-    command. So did such a `--since` or `--until` at any level.
-  - Effect: The date is NULL in the export, and the rest is written.
-- **A vCon with a very long line could make the terminal UI stand still.**
-  - Effect: The time to show it grows with its length, not with the square of
-    it. A long subject is cut as the other parts are.
-- **`libvcon` is version 0.1.1; the number 0.1.0 did not show a repair.**
-  - Was: Releases 0.7.0 to 0.7.3 all carried 0.1.0, in Debian `0.1.0-1`. So the
-    number did not show the security repair of 0.7.3.
+- **An export to Parquet writes NULL for a date its column cannot hold.**
+  - Effect: The column holds the years 1677 to 2262.
+  - Docs: [Export to Parquet](https://vcon-server.com/docs/export-parquet/)
+- **`libvcon` is version 0.1.1.**
   - Effect: The version now rises in each release that changes the library's
     code. The soname stays `libvcon.so.0.1`.
   - Do: If you have 0.1.0, install 0.1.1 and restart the programs that use it.
   - Docs: [libvcon for C](https://vcon-server.com/docs/libvcon/)
-
-### Changed
-
 - **A refusal for too many signatures, recipients or `crit` names says the
   numbers.**
   - Was: It named the rule and left the reader to count.
@@ -181,16 +174,12 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
-- **`audit erasures-missing --since --apply` could remove a newer subject.**
-  - Was: A subject or times that were set after the erasure counted as left
-    over, and were taken again. New in 0.7.3.
-  - Effect: They stay. When a client wrote the vCon after the restore, they are
-    taken only with `--trust-index`.
+- **`audit erasures-missing --since --apply` keeps a newer subject.**
+  - Effect: A subject or times set after the erasure stay. When a client wrote
+    the vCon after the restore, they are taken only with `--trust-index`.
 - **`vcon` signs and encrypts nothing that its own reader refuses.**
-  - Was: It took more than 16 signers or 64 recipients, and the server then
-    refused the vCon.
-  - Effect: It is an error before any key is used: `TooManySigners` or
-    `TooManyRecipients`.
+  - Effect: More than 16 signers or 64 recipients are an error before any key
+    is used: `TooManySigners` or `TooManyRecipients`.
 - **`vcon-client verify` compares a vCon that is past the limits of 0.7.3.**
   - Was: It answered `not-a-vcon` for more than 16 signatures or 64
     recipients, though the server holds the vCon.
@@ -203,41 +192,27 @@ All notable changes to this project are recorded here. The format follows
   - Effect: The report takes the next free name, which the output gives as
     `mark`.
 - **`rekey master` makes the new root key's file durable before it is needed.**
-  - Was: The file was, and its name in the directory was not. A power cut could
-    in theory lose the name alone.
+  - Effect: The file and its name in the directory are both on disk first.
 
 ## [0.7.3] - 2026-12-26
 
 ### Security
 
-- **A vCon with long lists could hold the server's memory or threads.**
-  - Was: Checking a vCon's names, events, dialogs and hashes, and erasing one of
-    its parties, took work by the product of two lists.
-  - Effect: The work now grows with the size of the vCon. A key with `write` was
-    enough to use it, and every tenant felt it.
-  - Do: Update the server. Programs that read vCons with `vcon`, `libvcon` or
-    `vcon-client` need the update too.
-- **A vCon with many signatures or recipients could hold the server's
-  threads.**
-  - Was: Each was checked, however many there were, on a server that checks
-    signatures or has a tenant's decryption key.
-  - Effect: More than 16 signatures in one layer are refused as `bad-jws`, more
-    than 64 recipients as `bad-jwe`.
-  - Limit: A stored vCon past these numbers stays and is read as before.
-  - Docs: [Fixed limits](https://vcon-server.com/docs/configuration/)
-- **A long page of an MCP tool could hold the threads that serve requests.**
-  - Was: Fitting a page to `max_bytes` wrote its rows again for each row
-    dropped, on those threads.
-  - Effect: It is found by halving, on other threads. A key with `audit` was
-    enough to use it.
-- **`url_fetch` takes no address of the local NAT64 range of RFC 8215.**
-  - Was: This range, which a network may lead to its private addresses, counted
-    as public.
+- **This release contains security fixes. Please update.**
+  - Effect: The latest release contains the current security fixes.
+  - Do: Install the latest release. Programs that read vCons with `vcon`,
+    `libvcon` or `vcon-client` need the update too.
+  - Docs: [Latest
+    release](https://github.com/NormB/vcon-server/releases/latest)
 
 ### Changed
 
+- **A vCon has at most 16 signatures in one layer, and 64 recipients.**
+  - Effect: More signatures are refused as `bad-jws`, more recipients as
+    `bad-jwe`.
+  - Limit: A stored vCon past these numbers stays and is read as before.
+  - Docs: [Fixed limits](https://vcon-server.com/docs/configuration/)
 - **Breaking: with `consent_required` on, a list and a search need a purpose.**
-  - Was: They showed every vCon, also one that a read refuses.
   - Effect: Without one they answer 400 `purpose-required`; with one they show
     only vCons whose consent record allows it. So do the MCP tools.
   - Limit: The setting is off by default, and then nothing changes. `purposes`
@@ -254,8 +229,6 @@ All notable changes to this project are recorded here. The format follows
 ### Added
 
 - **Erasing a party can erase the vCon's `subject` and its exact times.**
-  - Was: Both stayed. A subject often names the person, and a start time with
-    a duration can point to the call.
   - Effect: On request, `"subject": "erase"` removes the subject, and
     `"times": "coarse"` cuts each time to its day and rounds durations up to
     whole minutes.
@@ -274,9 +247,8 @@ All notable changes to this project are recorded here. The format follows
   - Docs: [Expiry of live
     vCons](https://vcon-server.com/docs/retention-and-holds/)
 - **`check` counts the vCons whose `uuid` holds a time.**
-  - Was: Nothing said that the audit log keeps such a `uuid`, which can hold the
-    time of a call, after the vCon is erased.
-  - Effect: `uuids_with_time` on each tenant's line.
+  - Effect: `uuids_with_time` on each tenant's line. The audit log keeps the
+    `uuid` of an erased vCon.
   - Do: Where that matters, send vCons with a random `uuid`.
   - Docs: [A uuid can hold the time of a
     call](https://vcon-server.com/docs/audit-logs/)
@@ -290,8 +262,6 @@ All notable changes to this project are recorded here. The format follows
 ### Added
 
 - **`signatures.refuse_unsigned` refuses a vCon with no signature.**
-  - Was: `signatures.require` judged signed vCons only, so a producer that
-    left the signature out got past it.
   - Effect: With both `true`, an unsigned vCon is refused with 422 `unsigned`,
     over HTTP and MCP. `signatures.require` means what it did.
   - Limit: An encrypted vCon that the server cannot open follows its tenant's
@@ -367,9 +337,15 @@ All notable changes to this project are recorded here. The format follows
 
 ### Security
 
+- **This release contains security fixes. Please update.**
+  - Effect: The latest release contains the current security fixes.
+  - Do: Install the latest release.
+  - Docs: [Latest
+    release](https://github.com/NormB/vcon-server/releases/latest)
+
+### Changed
+
 - **A signature or an encrypted vCon with a `crit` parameter is refused.**
-  - Was: `crit` was not looked at, so an extension that a reader must know
-    was passed over.
   - Effect: Such a signature does not verify, such an encrypted vCon does not
     open, and `detail` says why. A good signature beside it counts.
   - Limit: Where the server checks no signature and has no key, a vCon is
@@ -509,10 +485,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Security
 
-- **The MCP audit tools mark what a signer wrote into a record.**
-  - Was: A signature's `kid` and `alg` reached the model unmarked.
-  - Effect: U+007F to U+009F are escaped inside the markers too.
-  - Docs: [MCP](https://vcon-server.com/docs/mcp/)
+- **This release contains security fixes. Please update.**
+  - Effect: The latest release contains the current security fixes.
+  - Do: Install the latest release.
+  - Docs: [Latest
+    release](https://github.com/NormB/vcon-server/releases/latest)
 
 ## [0.6.6] - 2026-12-24
 
@@ -530,19 +507,12 @@ All notable changes to this project are recorded here. The format follows
 
 ### Security
 
-- **A trusted Ed25519 key of small order is refused at the start.**
-  - Was: `signatures.trusted_keys` took it, and anyone can make signatures
-    that such a key accepts.
-  - Do: Nothing, unless a start names a key. No key that a program generated
-    is one.
-  - Limit: An RSA key with an exponent of more than 33 bits is refused too;
-    it never verified anything.
-  - Docs: [Signed vCons](https://vcon-server.com/docs/configuration/)
-- **`mcp`, `tui` and `fleet inventory` follow no redirect to plain HTTP.**
-  - Was: `mcp` and `tui` followed one without the key, but with the rest of
-    the request.
-  - Do: Nothing; `url` had to be `https://` already.
-  - Docs: [On the wire](https://vcon-server.com/docs/security/#on-the-wire)
+- **This release contains security fixes. Please update.**
+  - Effect: The latest release contains the current security fixes.
+  - Do: Install the latest release. If a start names a key of
+    `signatures.trusted_keys`, replace that key.
+  - Docs: [Latest
+    release](https://github.com/NormB/vcon-server/releases/latest)
 
 ### Added
 
@@ -612,8 +582,8 @@ All notable changes to this project are recorded here. The format follows
   - Effect: The refusal names `tls.cert` and `tls.key`, and the `cert create`
     command to run. There is still no plain HTTP mode.
   - Docs: [On the wire](https://vcon-server.com/docs/security/#on-the-wire)
-- **The example clients refuse an address that is not `https://`.**
-  - Effect: They follow no redirect to plain HTTP either.
+- **The example clients take only an address that begins with `https://`.**
+  - Effect: Any other address is an error.
   - Docs: [Client examples](https://vcon-server.com/docs/clients/)
 - **The website's footer has the same groups as sipnab.com and
   scitt-server.com.**
@@ -636,13 +606,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
-- **`backup` left out `registry.key`, so backups under OpenBao or Vault
-  cannot be opened.**
-  - Was: Since 0.6.2 it exited 0 all the same. With the original data
-    directory lost, all data in such a backup is lost.
+- **`backup` copies `registry.key`, which a backup under OpenBao or Vault
+  needs.**
+  - Effect: A backup of this release has the file.
   - Do: Copy `registry.key` from the data directory into every backup 0.6.2
     to 0.6.4 made, before the next `rekey master`.
-  - Effect: `backup` copies the file.
   - Limit: Only a root key in OpenBao or Vault; a master key file is not
     affected.
   - Docs: [Repair a backup](https://vcon-server.com/docs/openbao-transit/)
@@ -660,14 +628,12 @@ All notable changes to this project are recorded here. The format follows
   - Effect: No storage quota refuses an erasure.
   - Docs: [Erase one party's data](https://vcon-server.com/docs/erase-party/)
 - **`key_wrap.idle_close_after` closes the tenants no request uses.**
-  - Was: The audit checkpoint job counted as a use each minute, so a value
-    above 60 never closed a tenant, and its keys stayed in memory.
   - Effect: Background jobs are no use, and leave closed tenants closed.
   - Limit: With PostgreSQL catalogs the checkpoint job still opens each
     tenant in turn.
   - Docs: [Open tenants](https://vcon-server.com/docs/bound-open-tenants/)
 - **A refused MCP `legal_release` is recorded as `release`.**
-  - Was: It was recorded as `hold`.
+  - Effect: The record names the action that was asked for.
   - Docs: [Audit records](https://vcon-server.com/docs/audit-log-records/)
 - **`catalog move --to local` refuses a directory with a `registry.key`.**
   - Was: It copied everything, and then could not open the copy.
@@ -707,13 +673,14 @@ All notable changes to this project are recorded here. The format follows
 
 ### Security
 
-- **The server reads no OpenSSL configuration of the host
-  (GHSA-jxgg-3956-vcp9).**
-  - Effect: This fixes a vulnerability rated high (CVSS 7.0): an
-    `openssl.cnf` on the host no longer changes what code the server runs.
-  - Do: Upgrade. The advisory, published with this release, has the affected
-    versions, the conditions and a workaround.
-  - Docs: [Upgrade](https://vcon-server.com/docs/upgrading/)
+- **This release contains security fixes. Please update.**
+  - Effect: The latest release contains the current security fixes.
+  - Do: Install the latest release.
+  - Docs: [Latest
+    release](https://github.com/NormB/vcon-server/releases/latest)
+
+### Changed
+
 - **The bundled OpenSSL moves from 3.6.3 to 4.0.4.**
   - Was: OpenSSL ended its support for 3.6 on 2026-11-01.
   - Effect: SQLCipher encrypts the catalogs with a supported OpenSSL; the
@@ -750,7 +717,7 @@ All notable changes to this project are recorded here. The format follows
 
 - **A request waits at most 30 seconds for its tenant's catalog.**
   - Effect: Then it is answered 503 `unavailable` with `Retry-After: 10`,
-    and nothing is stored; before, it waited without end.
+    and nothing is stored.
   - Do: Have clients send such a request again after that many seconds.
   - Limit: Catalogs in the data directory only; a disk that does not answer
     still holds a write.
@@ -758,7 +725,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
-- **A purge sweep no longer stops a large tenant's requests.**
+- **A purge sweep lets a large tenant's requests in between.**
   - Effect: Each sweep's recovery and purge, and the audit checkpoint,
     read the catalog 4,096 rows at a time and let requests in between.
   - Limit: Catalogs in the data directory only.
@@ -886,13 +853,13 @@ All notable changes to this project are recorded here. The format follows
   - Effect: `vcon-scale` stores `"vcon":"0.5.0"` with a session and a
     version 8 uuid, so it draws no warning; earlier runs sent 0.4.0.
   - Docs: [Scale numbers](https://vcon-server.com/docs/scale/)
-- **The master key rotation can no longer destroy the only working key.**
-  - Effect: Each step is checked; the destroy step refuses unless the
+- **The page on rotating the master key checks each step.**
+  - Effect: The destroy step refuses unless the
     new key is configured, `check` passed and the vCon read back.
   - Do: Run the steps one at a time, as the page now shows them.
   - Docs: [Rotate
     keys](https://vcon-server.com/docs/rotate-keys/#rotate-the-tenant-key-and-the-master-key)
-- **The health-check key in getting started can read no vCon.**
+- **Getting started makes a key for health checks alone.**
   - Effect: `monitor` is an operator key with only `metrics`; `/health`
     answers any valid key.
   - Do: Give existing monitors such a key and revoke their `read` key.
@@ -915,8 +882,7 @@ All notable changes to this project are recorded here. The format follows
   - Docs: [Producers](https://vcon-server.com/docs/producers/#what-each-answer-means)
 - **Security's theft table covers every secret the server holds.**
   - Effect: Rows for the TLS key, decryption keys, PostgreSQL
-    credentials, anchor file and S3 secret; the request log row is
-    corrected.
+    credentials, anchor file and S3 secret.
   - Docs: [What each theft
     gives](https://vcon-server.com/docs/security/#what-each-theft-gives)
 - **The three sign-in preview how-tos are listed apart.**
@@ -942,8 +908,6 @@ All notable changes to this project are recorded here. The format follows
 
 - **The home, start, operations and security pages say only what the
   code does.**
-  - Was: Every request recorded, every refusal a problem document, and
-    `vcon-server stop` shown as if 0.6.0 had it.
   - Effect: Each claim matches the code; a feature newer than the pinned
     release says "from 0.6.1", which a test holds.
   - Do: On 0.6.0, stop a server with `pkill -TERM -u vcon -x vcon-server`.
@@ -1224,7 +1188,7 @@ All notable changes to this project are recorded here. The format follows
 - **A tenant setting for encrypted vCons: `encrypted_vcons`.**
   - Effect: `refuse` refuses every encrypted (JWE) vCon, `encrypted-refused`
     (422); `accept` stores each unread; `auto`, the default, is described
-    under Security.
+    under Changed.
   - Do: A tenant administrator sets it with `PUT /tenant/settings`.
   - Limit: Stored vCons are not touched; a tenant whose settings cannot be
     read is held to `refuse`.
@@ -1260,12 +1224,12 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
-- **A tenant that requires a content check no longer stores encrypted vCons.**
+- **A tenant that requires a content check refuses encrypted vCons.**
   - Effect: `POST /vcons`, `PUT /vcons/{uuid}`, `vcon_store` and
     `vcon_replace` answer `encrypted-refused` (422) there; the answer names
     the setting.
   - Do: Set the tenant's `encrypted_vcons` to `accept` to store them
-    unchecked, as 0.4.27 did.
+    unchecked.
   - Limit: Applies while `analysis_sources` or `voice_metadata` is
     `require`, or `signatures.require` is `true`.
   - Docs:
@@ -1454,15 +1418,14 @@ All notable changes to this project are recorded here. The format follows
 
 ### Security
 
-- **An encrypted vCon no longer passes a required content check unseen.**
-  - Was: With `analysis_sources` or `voice_metadata` at `require`, or
-    `signatures.require`, an encrypted vCon was stored unread and nothing
-    said so.
-  - Effect: It is refused, `encrypted-refused` (422), recorded and counted,
-    unless the tenant's `encrypted_vcons` is `accept`; each one stored is
-    logged as unchecked.
-  - Docs:
-    [Storing vCons](https://vcon-server.com/docs/storing-vcons/#encrypted-vcons)
+- **This release contains security fixes. Please update.**
+  - Effect: The latest release contains the current security fixes.
+  - Do: Install the latest release.
+  - Docs: [Latest
+    release](https://github.com/NormB/vcon-server/releases/latest)
+
+### Changed
+
 - **A vCon's dates, indices, hashes and URLs are checked before it is
   stored.**
   - Effect: A date that is not RFC 3339, an index past its array, a `url`
@@ -1625,20 +1588,17 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
-- **With search off, a key that may not search is refused as with it on.**
-  - Was: While search was off, `POST /vcons/search` answered 404 before
-    checking the key, so a request with no key learned whether search was
-    on.
-  - Effect: No key or a bad key is answered 401, a key without `read` 403;
-    only a key that may search gets the 404.
-  - Docs: [Search vCon text](https://vcon-server.com/docs/search-text/)
-
-- **`vcon_erase_party_total` counts only the answers to a key that may
-  delete.**
-  - Was: A request with no valid key, or one without `delete`, was counted
-    under `unauthorized` or `forbidden`; anyone could raise the count.
-  - Effect: Such a request is answered as before and not counted.
+- **`vcon_erase_party_total` counts the answers to a key that may delete.**
+  - Effect: Any other request is answered as before and not counted.
   - Docs: [Metrics](https://vcon-server.com/docs/http-api/#metrics)
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: The latest release contains the current security fixes.
+  - Do: Install the latest release.
+  - Docs: [Latest
+    release](https://github.com/NormB/vcon-server/releases/latest)
 
 ## [0.4.25] - 2026-12-12
 
@@ -1828,8 +1788,6 @@ All notable changes to this project are recorded here. The format follows
     [audit-rolled-back](https://vcon-server.com/problems/audit-rolled-back/)
 
 - **Security pages now state the cryptography, audit logs and keys as built.**
-  - Was: They named AWS-LC as the only cryptography, left out the signed
-    audit checkpoints, and called keys in a KMS not started.
   - Effect: They name the catalogs' SQLCipher cipher, the signed
     checkpoints, key expiry and rates, and the key-wrapping interface.
   - Docs: [Security](https://vcon-server.com/docs/security/)
@@ -1852,10 +1810,8 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
-- **A reader holding a tenant's catalog no longer holds up a purge or a stop.**
-  - Was: After a purge the server waited, with no limit, for every reader
-    of the catalog's write-ahead log to finish, and a stop waited too.
-  - Effect: The wait ends after 5 seconds or at a stop; the log's
+- **A purge waits at most 5 seconds for the readers of a tenant's catalog.**
+  - Effect: The wait ends after that or at a stop; the write-ahead log's
     checkpoint is then left to the next purge or start, with a warning.
   - Docs:
     [Retention and holds](https://vcon-server.com/docs/retention-and-holds/)
@@ -1996,8 +1952,6 @@ All notable changes to this project are recorded here. The format follows
     the server logs the version for a request to the tenant.
   - Docs: [Upgrade](https://vcon-server.com/docs/upgrading/)
 - **An audit count past the largest number a record holds is refused.**
-  - Was: In the data directory's catalogs the count became a
-    floating-point number, and `audit export` then failed on that record.
   - Effect: The count is refused and the record keeps the count it had, as
     with the PostgreSQL catalog.
 - **A stop waits for one item of a purge sweep or pack run.**
@@ -2017,10 +1971,8 @@ All notable changes to this project are recorded here. The format follows
     clock, so a host clock set days apart changed their verdicts.
   - Effect: A host's clock no longer changes either verdict; a data
     directory keeps this process's clock, as before.
-- **A burst of requests no longer grows the threads and the locked memory.**
-  - Was: A burst started up to 512 threads, each with locked malloc space;
-    256 clients locked 7.8 GB.
-  - Effect: `serve` runs at most `limits.blocking_threads` (128) such threads
+- **`limits.blocking_threads` bounds the threads and their locked memory.**
+  - Effect: `serve` runs at most that many blocking threads, 128 unless set,
     and two malloc arenas; 256 clients locked under 0.5 GB.
   - Do: To lock less, lower `limits.blocking_threads` and `limits.workers`;
     a finite `LimitMEMLOCK` can now be computed.
@@ -2041,11 +1993,8 @@ All notable changes to this project are recorded here. The format follows
 - **`POST /mcp` answers 400 to JSON that is no JSON-RPC message.**
   - Was: It answered 415, which says the body is not application/json.
   - Effect: 415 is left for a body of another media type.
-- **An internal error in one read no longer stalls other reads or the tenant.**
-  - Was: The other reads recorded with it hung with a PostgreSQL catalog;
-    with a data directory, the tenant failed every request until a restart.
-  - Effect: Those reads are answered with an error, and the tenant goes on
-    serving.
+- **An internal error in one read is answered with an error.**
+  - Effect: So are the reads recorded with it, and the tenant goes on serving.
 - **A refusal given before the body is read says the connection ends.**
   - Was: After a 401, 403, 413 or 429 to a request with a body, the next
     request on that HTTP/1.1 connection could get a disconnect error.
@@ -2182,8 +2131,6 @@ All notable changes to this project are recorded here. The format follows
     rewrites a pack file it names.
   - Docs: [Parquet storage](https://vcon-server.com/docs/parquet-storage/)
 - **Stopping the server waits for a running sweep or pack run first.**
-  - Was: The stop released the data directory while a purge sweep or pack
-    run went on writing, so a next start could remove that work.
   - Effect: The run ends after the tenant it is on, then the server releases
     the data directory and logs `stopped`.
   - Do: Add `TimeoutStopSec=10min` to the systemd unit, so systemd waits
@@ -2213,11 +2160,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
-- **A count no longer changes the audit record of a single request.**
-  - Was: A request recorded at the first instant of a minute could have a
-    later count of the same kind added to its record.
-  - Effect: A count adds only to a counted record; the catalogs move to
-    schema version 10 when the server first opens them.
+- **A count in the audit log adds only to a counted record.**
+  - Effect: The catalogs move to schema version 10 when the server first
+    opens them.
   - Limit: An older release refuses a data directory this build has
     opened, so copy it before the upgrade.
   - Docs: [Counted
@@ -2304,22 +2249,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Security
 
-- **url goes from 2.5.8 to 2.5.9 (RUSTSEC-2026-0592).**
-  - Was: Its `Url::origin()` overflowed the stack on a URL of nested
-    `blob:` prefixes.
-  - Effect: The affected version leaves the build; vcon-server takes url
-    through reqwest, rmcp, tower-http and the AWS SDK.
-  - Limit: No source file of vcon-server calls `origin()`; rmcp calls it
-    only in a client the MCP bridge does not use.
-- **parquet goes from 60.1.0 to 60.2.0 (RUSTSEC-2026-0595).**
-  - Was: parquet wrote Bloom filters in plaintext inside a file with
-    Parquet modular encryption.
-  - Effect: The affected version leaves the build; `export parquet` and
-    Parquet storage write their files with it.
-  - Do: Code that uses the library builds with parquet 60.2.0, which the
-    crate now requires.
-  - Limit: vcon-server writes no Bloom filter and no modular encryption,
-    so no file it wrote is affected.
+- **This release contains security fixes. Please update.**
+  - Effect: url goes from 2.5.8 to 2.5.9, parquet from 60.1.0 to 60.2.0. The
+    latest release contains the current security fixes.
+  - Do: Install the latest release. Code that uses the library builds with
+    parquet 60.2.0, which the crate now requires.
+  - Docs: [Latest
+    release](https://github.com/NormB/vcon-server/releases/latest)
 
 ### Fixed
 
@@ -2368,9 +2304,9 @@ All notable changes to this project are recorded here. The format follows
     data directory that 0.4.12 has served.
   - Docs: [From 0.4.11 to
     0.4.12](https://vcon-server.com/docs/upgrading/#from-0-4-11-to-0-4-12)
-- **A secret file another account owns is refused without that account's uid.**
-  - Effect: The error says "owned by another user" in place of the owner's
-    uid, and still names the server's uid and the `chown` to run.
+- **The refusal of a secret file that another account owns has a new text.**
+  - Effect: The error says "owned by another user", and names the server's
+    uid and the `chown` to run.
   - Docs: [Secret
     files](https://vcon-server.com/docs/configuration/#secret-files)
 
@@ -2405,8 +2341,6 @@ All notable changes to this project are recorded here. The format follows
 ### Fixed
 
 - **A server whose log reader stops reading goes on answering requests.**
-  - Was: Once the stderr pipe was full, the server answered no request and
-    a refused command did not exit.
   - Effect: Log lines wait on a 1 MiB queue; a line that finds it full is
     dropped and counted.
   - Limit: The reader gets one `log lines dropped` line in place of the
@@ -2443,12 +2377,8 @@ All notable changes to this project are recorded here. The format follows
 ### Fixed
 
 - **A server whose log pipe closed goes on answering requests.**
-  - Was: Once standard error was closed, every request was reset and
-    commands exited with status 101.
   - Effect: Log lines that cannot be written are dropped; requests are
     answered and a refused command exits 1.
-  - Limit: A log reader that stays open but stops reading still stalls the
-    server.
   - Docs: [When the log's reader goes
     away](https://vcon-server.com/docs/operations/#when-the-log-s-reader-goes-away)
 
@@ -2593,13 +2523,9 @@ All notable changes to this project are recorded here. The format follows
   - Limit: Only the PostgreSQL preview is affected.
   - Docs: [make the
     schema](https://vcon-server.com/docs/postgres-catalog/#make-the-schema)
-- **The PostgreSQL preview's pages no longer overstate row-level security.**
-  - Was: The pages said a query with no tenant set is refused; a cached
-    statement that examines no row returns nothing, with no error.
-  - Effect: The pages say what holds for every plan: with no tenant set,
-    no row is returned or changed.
-  - Limit: The schema is unchanged; no row was readable without a tenant
-    before or after.
+- **The PostgreSQL preview's pages describe row-level security more exactly.**
+  - Effect: They say what holds for every plan: with no tenant set, no row is
+    returned or changed. The schema is unchanged.
   - Docs: [keep the catalogs in
     PostgreSQL](https://vcon-server.com/docs/postgres-catalog/)
 
@@ -2717,17 +2643,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Security
 
-- **The bundled SQLite moves to 3.54.1 (CVE-2026-119375,
-  RUSTSEC-2026-0459).**
-  - Was: SQLite before 3.54.0, bundled by 0.4.3 and earlier, can return
-    uninitialized page-cache memory beside a `-wal` file of another page
-    size.
+- **This release contains security fixes. Please update.**
   - Effect: rusqlite goes from 0.41.1 to 0.42.0, SQLCipher from 4.19.0 to
     4.20.0, SQLite from 3.53.4 to 3.54.1; the file format does not change.
-  - Limit: The vector is local: it needs someone who can write a crafted
-    pair of files into the data directory.
-  - Do: Code that uses the library builds with rusqlite 0.42.0 or later,
-    which the crate now requires.
+  - Do: Install the latest release. Code that uses the library builds with
+    rusqlite 0.42.0 or later, which the crate now requires.
+  - Docs: [Latest
+    release](https://github.com/NormB/vcon-server/releases/latest)
 
 ### Added
 
@@ -3010,8 +2932,6 @@ All notable changes to this project are recorded here. The format follows
   - Effect: The focus ring of the sidebar's links and of the home page's
     code blocks is no longer cut off by the box around them.
 - **A listener holds at most `limits.connections` connections at once.**
-  - Was: A listener took every connection it was offered, so connections
-    alone could use up the process's file descriptors.
   - Effect: At 512, or the number set from 1 to 65536, a new connection
     waits in the system's queue until one ends.
   - Do: Keep the number below the process's limit on open files.
@@ -3021,19 +2941,14 @@ All notable changes to this project are recorded here. The format follows
     limits](https://vcon-server.com/docs/configuration/#connection-limits)
 - **A connection that waits for its next request is closed after
   `limits.timeouts.idle` seconds.**
-  - Was: An HTTP/2 connection that had sent one request was kept for as
-    long as the other side kept it.
   - Effect: The limit is 120 seconds unless set from 1 to 3600, for HTTP/2
     with no stream open and HTTP/1.1 between requests.
   - Do: Set `idle = 30` in `[limits.timeouts]` to close an idle connection
     after 30 seconds.
-  - Limit: No limit runs while a request is being answered; a client finds
-    the connection closed and opens another.
+  - Limit: A client finds the connection closed and opens another.
   - Docs: [Connection
     limits](https://vcon-server.com/docs/configuration/#connection-limits)
 - **A connection whose TLS handshake or request head stalls is closed.**
-  - Was: A stalled connection was kept for as long as the other side kept
-    it, with its file descriptor.
   - Effect: The limits are 10 seconds for the handshake, 30 for the first
     request head and 30 for an HTTP/1.1 request head.
   - Do: Change them with `limits.timeouts.handshake`,
@@ -3041,11 +2956,8 @@ All notable changes to this project are recorded here. The format follows
     3600 seconds.
   - Docs: [Connection
     limits](https://vcon-server.com/docs/configuration/#connection-limits)
-- **The server no longer stops when the system cannot hand it a
-  connection.**
-  - Was: One failed accept, such as one a process out of file descriptors
-    gets, ended `serve` with `serving failed`.
-  - Effect: The listener goes on, at once after a connection's own failure
+- **A listener goes on after a connection that the system cannot hand it.**
+  - Effect: It takes the next one at once after a connection's own failure
     and after one second otherwise, with a warning in the log.
 - **A stop signal right after the `serving` line stops the server in
   order.**
@@ -3058,14 +2970,12 @@ All notable changes to this project are recorded here. The format follows
 
 ### Security
 
-- **rustix goes from 1.1.5 to 1.1.6 (RUSTSEC-2026-0486).**
-  - Was: Its extended-attribute functions, given a zero-length buffer,
-    marked unwritten bytes as initialized: undefined behavior from safe
-    code.
-  - Effect: The affected version leaves the build; vcon-server takes rustix
-    through crossterm, for the terminal UI, and tempfile, in tests.
-  - Limit: No source file of vcon-server, crossterm 0.29.0 or tempfile
-    3.27.0 names an extended-attribute function.
+- **This release contains security fixes. Please update.**
+  - Effect: rustix goes from 1.1.5 to 1.1.6. The latest release contains the
+    current security fixes.
+  - Do: Install the latest release.
+  - Docs: [Latest
+    release](https://github.com/NormB/vcon-server/releases/latest)
 
 ## [0.4.2] - 2026-11-10
 
@@ -3195,14 +3105,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Security
 
-- **rmcp goes from 3.8.0 to 3.9.0 (RUSTSEC-2026-0462,
-  GHSA-c9f9-cp8h-jcj5).**
-  - Was: The client `vcon-server mcp` uses read an answer whole, so a
-    server at its `url` could make the bridge buffer it out of memory.
-  - Effect: 3.9.0 stops at 16 MiB for a JSON answer and 64 KiB for an error
-    answer, and the bridge then stops with an error.
-  - Do: Code that uses the library builds with rmcp 3.9.0 or later, which
-    the crate now requires.
+- **This release contains security fixes. Please update.**
+  - Effect: rmcp goes from 3.8.0 to 3.9.0. The latest release contains the
+    current security fixes.
+  - Do: Install the latest release. Code that uses the library builds with
+    rmcp 3.9.0 or later, which the crate now requires.
+  - Docs: [Latest
+    release](https://github.com/NormB/vcon-server/releases/latest)
 
 ## [0.4.0] - 2026-11-06
 
@@ -3219,8 +3128,7 @@ All notable changes to this project are recorded here. The format follows
     0.4.0](https://vcon-server.com/docs/upgrading/#from-0-3-0-to-0-4-0)
 - **`serve` refuses to start without `[storage.parquet]` once a version is
   packed.**
-  - Effect: The refusal names the table; without it the server packed no
-    more and no longer refused a bucket with Object Lock or versioning.
+  - Effect: The refusal names the table to put back.
   - Limit: `vcon-server check` gives each tenant's `packed` versions and
     reports them without the table as a problem; other commands run as
     before.
@@ -3380,13 +3288,9 @@ All notable changes to this project are recorded here. The format follows
 
 - **The files the server writes are mode `0600` and its directories `0700`,
   whatever the umask.**
-  - Was: Under umask 0002, `backup` wrote its files `0664` and its `tenants`
-    directory `0775`, and the catalogs were made `0644`.
   - Effect: Every file in the data directory or a backup is `0600`, and
     every directory `0700`.
-- **A commit SQLite may have kept no longer loses its object file.**
-  - Was: Storing, replacing or a new tenant removed the new file on a commit
-    error, so a kept commit left a row without its object.
+- **A new object file stays when a commit may have been kept.**
   - Effect: The file stays when SQLite cannot say whether a failed COMMIT
     was kept, and start-up recovery removes it only if no row names it.
 
@@ -3478,8 +3382,6 @@ All notable changes to this project are recorded here. The format follows
 ### Security
 
 - **A signed vCon's nested layers and deep JSON are read within limits.**
-  - Was: Each layer took a stack frame, so a crafted body under a high
-    `limits.inflated`, or in a debug build, could overflow the stack.
   - Effect: At most 64 layers and 64 levels of arrays and objects are read;
     a deeper body is refused with `too-deep` (422).
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and

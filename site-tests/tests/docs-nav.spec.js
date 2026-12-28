@@ -8,13 +8,13 @@ import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { TAGS, describe, borderContrast, ringCutBy } from "./axe.js";
 
-const GROUPS = ["Start here", "How-to guides", "Concepts", "Reference", "Project"];
+const GROUPS = ["Start here", "How-to guides", "Preview", "Concepts", "Reference", "Project"];
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
 });
 
-test("the sidebar lists the pages under five group headings, in order", async ({ page }) => {
+test("the sidebar lists the pages under their group headings, in order", async ({ page }) => {
   await page.goto("/docs/install/");
   const nav = page.getByRole("navigation", { name: "Documentation" });
   await expect(nav.locator(".doc-nav-group")).toHaveText(GROUPS);

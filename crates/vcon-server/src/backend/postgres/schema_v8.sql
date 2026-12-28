@@ -10,13 +10,9 @@
 --
 -- No row is changed and no privilege is granted.
 
--- The number of a row. Each seq is an identity column, GENERATED ALWAYS,
--- which refuses a value an INSERT gives, unless the statement says
--- OVERRIDING SYSTEM VALUE: with that clause any role that may insert chose
--- the number (found on vcon.version, PostgreSQL 18.6 and 16.15), and
--- UPDATE ... SET seq = DEFAULT gave a row there is a new one. The newest
--- version of a vCon and the order of an audit log are read by seq, so
--- the trigger below takes the number of a new row from the column's
+-- The number of a row. Each seq is an identity column, GENERATED ALWAYS.
+-- The newest version of a vCon and the order of an audit log are read by
+-- seq, so the trigger below takes the number of a new row from the column's
 -- sequence whatever the statement says, and keeps the number of a row
 -- that is updated. A row stored the plain way has taken one number for
 -- its default already, so the numbers of a table rise by two: they give

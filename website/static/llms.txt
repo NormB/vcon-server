@@ -6,18 +6,19 @@
 
 - [Install](https://vcon-server.com/docs/install/): download a release and check it, install with cargo, or build from source, on Debian, Ubuntu and Fedora
 - [Getting started](https://vcon-server.com/docs/getting-started/): the service account, memory locking, the master key, a certificate, the configuration, the first tenant and its keys, systemd
-- [Store your first vCon](https://vcon-server.com/docs/first-vcon/): store, store again, a refused conflict, read, list and delete, with a key for each scope
+- [Store your first vCon](https://vcon-server.com/docs/first-vcon/): one small vCon stored and read back, then the answers a program meets later: a repeat, a conflict, a warning, a key that may not, a deleted vCon
 
 ## How-to guides
 
-- [How-to guides](https://vcon-server.com/docs/how-to/): the list of the guides; CI runs each guide's commands against a live server
+- [How-to guides](https://vcon-server.com/docs/how-to/): find the guide for a task: install, store and read, keys and tenants, backups, upgrades, other programs
+- [Send vCons from a program](https://vcon-server.com/docs/producers/): a bash script that sends a folder of vCons, tries again after an error and sets a refused one aside; what to do after each answer; version 8 uuids; replacing a vCon
 - [Post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/): the hybrid key exchange X25519MLKEM768, by default offered first by every connection the server makes and agreed by its listeners with a client that lists it anywhere, the classical fallback (secp384r1 preferred, one extra round trip for a client that sent only an X25519 share), each connection's status, CNSA 2.0, and how to check the agreed group
-- [Use keys and scopes](https://vcon-server.com/docs/keys-and-scopes/): a key for each scope, what each may do and what it is refused
-- [Add a second tenant](https://vcon-server.com/docs/second-tenant/): a tenant made over the admin API, its key, its data kept apart, its retention period, its removal
+- [Use keys and scopes](https://vcon-server.com/docs/keys-and-scopes/): which scope each program needs, how to make a key, what each may do and what it is refused
+- [Add a second tenant](https://vcon-server.com/docs/second-tenant/): when you need one, and how to make it over the admin API: its key, its data kept apart, its retention period, its removal
 - [Revoke and rotate keys](https://vcon-server.com/docs/rotate-keys/): revoke an API key, replace one without a gap, rotate a tenant key and the master key
-- [Back up and restore](https://vcon-server.com/docs/backup-and-restore/): the master key and the data directory, a restore, and what the restore brings back
+- [Back up and restore](https://vcon-server.com/docs/backup-and-restore/): the master key and the data directory, a nightly job, a test of the copy, a restore, and what the restore brings back
 - [Seal backups to a custodian](https://vcon-server.com/docs/sealed-backups/): since 0.7.0, backups that the server cannot open, checked without a private key, and a restore rehearsed by two people
-- [Keep the root key in OpenBao or Vault](https://vcon-server.com/docs/openbao-transit/): since 0.6.2, the root key in the transit engine of OpenBao or HashiCorp Vault, the move and the way back
+- [Keep the root key in OpenBao or Vault](https://vcon-server.com/docs/openbao-transit/): when to use it, the root key in the transit engine of OpenBao or HashiCorp Vault, the move and the way back
 - [Upgrade](https://vcon-server.com/docs/upgrading/): a new binary over a running server, the data checked with it, the way back, and the steps for each release
 - [Run it in a container](https://vcon-server.com/docs/container/): an image built from a checked release, volumes, the memory-lock limit, Docker and Docker Compose
 - [Uninstall vcon-server](https://vcon-server.com/docs/uninstall/): the server stopped, the program, unit and service account removed, and what to do with the data, the master key and the backups
@@ -25,35 +26,35 @@
 - [Keep vCons as Parquet files in a bucket](https://vcon-server.com/docs/parquet-storage/): the objects packed into Parquet files, what a purge removes, and what each refusal means
 - [Export to Parquet](https://vcon-server.com/docs/export-parquet/): a copy of a tenant's vCons as Parquet files, the clear columns of each metadata level, a read with DuckDB
 - [Keep the catalogs in PostgreSQL](https://vcon-server.com/docs/postgres-catalog/): a preview: the roles, the schema and migrate, TLS, the configuration, and what each refusal at start means
-- [Connect an AI agent over MCP](https://vcon-server.com/docs/connect-mcp/): a key for the agent, the handshake and the tool list over HTTPS and through vcon-server mcp
-- [Read the audit logs](https://vcon-server.com/docs/read-audit-logs/): a tenant's log and the admin log, on the host and over HTTPS, and who revealed which part of a vCon
-- [Erase one party's data from a stored vCon](https://vcon-server.com/docs/erase-party/): POST /vcons/{uuid}/erase-party with If-Match and a delete key, a shared dialog refused and erased, the audit records, and the key rotation that completes the purge
+- [Connect an AI agent over MCP](https://vcon-server.com/docs/connect-mcp/): a key for the agent, the configuration of its client, over HTTPS or through vcon-server mcp, and a test of each by hand
+- [Read the audit logs](https://vcon-server.com/docs/read-audit-logs/): who read a vCon and which part of it, a tenant's log and the admin log on the host and over HTTPS, and the check that nobody changed a log
+- [Erase one party's data from a stored vCon](https://vcon-server.com/docs/erase-party/): take one person out of a stored vCon, prove it with the audit log, do it again after a restore, and make old backups unreadable
 - [Use a server from another machine](https://vcon-server.com/docs/vcon-client/): the program vcon-client, for this vcon-server and not for the Conserver: store a folder, go on after an error, read, list, check offline and compare, with JSON output and exit codes
 - [Store sipnab's calls](https://vcon-server.com/docs/sipnab/): sipnab's capture and forwarder under systemd, a key that may only write, a test call with SIPp, the stored vCon read back, and the key replaced without a gap
-- [Search vCon text](https://vcon-server.com/docs/search-text/): turn search on, find the vCons of a time window whose parties, subject, dialog or analysis hold a text, over HTTPS and MCP, follow the cursor, and read the audit records
+- [Search vCon text](https://vcon-server.com/docs/search-text/): find the vCons of a time window that hold a word, over HTTPS or MCP, what a search costs, and its limits
 - [Terminal UI](https://vcon-server.com/docs/tui/): Look at a tenant's vCons in a terminal with vcon-server tui: set it up on one machine or two, use it task by task, and look up every key, setting and message.
 - [Operator listener](https://vcon-server.com/docs/operator-listener/): a second listener for operator keys only, its configuration, checks and what to change in proxies and clients
-- [Read several servers as a fleet](https://vcon-server.com/docs/fleet/): since 0.6.2, each server's inventory on the operator listener, a key of the inventory scope, and vcon-server fleet inventory over every server at once
+- [Read several servers as a fleet](https://vcon-server.com/docs/fleet/): each server's inventory on the operator listener, a key of the inventory scope, and vcon-server fleet inventory over every server at once
 - [Get a Let's Encrypt certificate](https://vcon-server.com/docs/lets-encrypt/): certbot by HTTP-01 or DNS-01, a deploy hook that installs each renewal and restarts the server, no CA file for clients
 - [CNSA 2.0 TLS profile](https://vcon-server.com/docs/cnsa2-tls/): tls.profile = "cnsa2" for TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only, ML-DSA-87 certificates from OpenSSL 3.5 or wolfCLU, the checks with curl, OpenSSL and wolfSSL, and when not to use it
 - [Add users and memberships](https://vcon-server.com/docs/users-and-memberships/): users made on the host, roles in a tenant or the operator role, each change in the audit logs; no request is allowed by a membership yet
-- [Roles, scopes and a tenant's role cap](https://vcon-server.com/docs/roles-and-scopes/): the scope each role of a membership gives, a membership's scopes, and the roles a tenant's memberships may be given; no request is allowed by a membership yet
-- [Administer a tenant with a key](https://vcon-server.com/docs/tenant-administration/): a key with the scope tenant_admin reads and changes its tenant's settings, issues and revokes the tenant's keys within its role cap, and lists its memberships
+- [Roles, scopes and a tenant's role cap](https://vcon-server.com/docs/roles-and-scopes/): the role cap, which limits the keys a tenant's administrator may make, and the scope each role stands for; no request is allowed by a membership yet
+- [Administer a tenant with a key](https://vcon-server.com/docs/tenant-administration/): a department makes and revokes its own keys, changes its tenant's settings and reads its usage, with one administrator's key
 - [Set a listener's public origin for sessions](https://vcon-server.com/docs/session-origin/): the configuration keys public_origin and operator.public_origin, what a request by session must carry (cookie, Origin or Sec-Fetch-Site, CSRF token), and each refusal; no sign-in method starts a session yet
 - [Bound the open tenants](https://vcon-server.com/docs/bound-open-tenants/): the configuration keys key_wrap.idle_close_after and key_wrap.max_open_tenants, the memory-lock limit as a base plus a share per open tenant, and what a cap below the active tenants costs
 - [Limit each tenant's requests and storage](https://vcon-server.com/docs/tenant-limits/): a rate for each key and each tenant, a storage quota for each tenant, one tenant's own limits, the refusals a client sees, and each tenant's usage
 
 ## Concepts
 
-- [Tenants and keys](https://vcon-server.com/docs/tenants-and-keys/): tenants, the scopes write, read, delete, legal, audit and tenant_admin of a tenant key, and admin or metrics of an operator key
+- [What a vCon is](https://vcon-server.com/docs/what-a-vcon-is/): the format in one example, line by line; plain, signed and encrypted; what the server adds
+- [Tenants and keys](https://vcon-server.com/docs/tenants-and-keys/): how tenants keep data apart, the scopes write, read, delete, legal, audit and tenant_admin of a tenant key, and admin, metrics and inventory of an operator key
 - [Storing vCons](https://vcon-server.com/docs/storing-vcons/): accepted forms and media types, checks, versions, ETag and If-Match
 - [Retention and legal holds](https://vcon-server.com/docs/retention-and-holds/): the purge rule, retention periods, legal holds and the legal routes
 - [Audit logs](https://vcon-server.com/docs/audit-logs/): what is recorded, where, and what never is recorded
 - [Security](https://vcon-server.com/docs/security/): the key hierarchy, memory protection, and what each theft gives
 - [Cryptography](https://vcon-server.com/docs/cryptography/): each use of cryptography with its algorithm, standard and library, a build on the system's OpenSSL, and what may be said about FIPS
 - [Assurance case](https://vcon-server.com/docs/assurance-case/): the threat model, the trust boundaries, and how common weaknesses are countered
-- [Producers](https://vcon-server.com/docs/producers/): sending vCons and handling each answer
-- [Operations](https://vcon-server.com/docs/operations/): the data directory, locks, the purge sweep, logs, health, backups and key rotation
+- [Operations](https://vcon-server.com/docs/operations/): what to look at once a week, health, logs, stopping, key rotation, backups, the purge sweep, the data directory and memory
 - [Durability](https://vcon-server.com/docs/durability/): when an answered request is on disk, what a crash or power cut keeps, and the crash test
 - [Governed memory](https://vcon-server.com/docs/governed-memory/): which guardrails of the paper "When Voice Becomes Memory" the server meets, which it does not, and what the roadmap covers
 - [Voice signal and speaker](https://vcon-server.com/docs/voice-signal/): recording codec, sampling rate and speaker apart from the calling line, and the tenant setting that requires them
@@ -63,9 +64,9 @@
 ## Reference
 
 - [HTTP API](https://vcon-server.com/docs/http-api/): every route with its scope, what it takes and what it answers
-- [Client examples](https://vcon-server.com/docs/clients/): programs in curl, Python, TypeScript, Go and Rust that use the HTTP API and MCP
-- [MCP](https://vcon-server.com/docs/mcp/): the MCP server for AI agents, over HTTPS or the stdio command, the gate each tool call passes, and every tool with its parameters and an example
-- [Console](https://vcon-server.com/docs/console/): the web console the server serves at /console/
+- [Client examples](https://vcon-server.com/docs/clients/): a few lines of Python that store a vCon, and example programs in curl, Python, TypeScript, Go and Rust
+- [MCP](https://vcon-server.com/docs/mcp/): every tool an AI agent gets: what it does, its scope, its arguments and an example, and how to connect
+- [Console](https://vcon-server.com/docs/console/): the server's web page at /console/: open it, read a vCon without showing names, play a recording, manage tenants and keys
 - [Audit log records](https://vcon-server.com/docs/audit-log-records/): the members of a record and every action
 - [Command line](https://vcon-server.com/docs/command-line/): every command, its output and exit codes, and which may run beside a serving server
 - [Configuration](https://vcon-server.com/docs/configuration/): every key of the configuration file and its default
@@ -76,7 +77,7 @@
 - [Stability](https://vcon-server.com/docs/stability/): what a release keeps compatible, which changes break a client, and how to compare the HTTP API, the command line, the configuration file, the MCP tools, the environment variables, the on-disk formats and the audit records of two releases, and the check CI runs on each pull request
 - [Conformance vectors](https://vcon-server.com/docs/conformance/): vCons valid and invalid under the vCon core draft, each citing its section, for any implementation to run, and how vcon-server answers each
 - [Glossary](https://vcon-server.com/docs/glossary/): the words these pages use with a meaning of their own, such as the two kinds of tenant key, operator, scope and the three kinds of version
-- [Troubleshooting](https://vcon-server.com/docs/troubleshooting/): where to look when the server does not start or a request is refused, and each page's own list of what goes wrong
+- [Troubleshooting](https://vcon-server.com/docs/troubleshooting/): what to look at first, the most common faults with commands, and each page's own list
 
 ## Project
 
@@ -84,7 +85,7 @@
 - [Roadmap](https://vcon-server.com/docs/roadmap/): the milestones through December 2027 by target month, and what is not planned
 - [The 1.0 checklist](https://vcon-server.com/docs/production-checklist/): the work planned before release 1.0, the first stable release, with the evidence for each item
 - [Scale numbers](https://vcon-server.com/docs/scale/): measured ingest rates, read latencies and disk use, with the machine and commit of each run, and how to run the harness
-- [Security reviews](https://vcon-server.com/docs/security-review/): each security review made, what it tested, what it found and the pull requests that fixed it
+- [Security reviews](https://vcon-server.com/docs/security-review/): how vcon-server is reviewed for security, which parts were reviewed and when, and the checks that every change passes
 - [Development](https://vcon-server.com/docs/development/): the code's layout, tests and gates
 - [Lean model of the vCon draft](https://vcon-server.com/docs/formal-model/): a Lean 4 model of the rules of draft-ietf-vcon-vcon-core-05 for an unsigned vCon, what is proved of it, and how the reader and the migration are compared with it
 

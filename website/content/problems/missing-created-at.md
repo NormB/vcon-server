@@ -9,7 +9,7 @@ areas = ["content"]
 
 ## What happened {#when}
 
-Each vCon says in the member `created_at` when it was made, and this one does not.
+Each [vCon](@/docs/glossary.md#vcon) says in the member `created_at` when it was made, and this one does not.
 Nothing was stored.
 
 ```sh

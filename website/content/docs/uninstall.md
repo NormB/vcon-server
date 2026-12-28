@@ -1,6 +1,6 @@
 +++
 title = "Uninstall vcon-server"
-description = "Take vcon-server off a host: stop the server, remove the program, its systemd unit and its service account, and decide on purpose what becomes of the data, the master key, the configuration and the backups, which stay until you remove them."
+description = "Take vcon-server off a host: stop it, remove the program, its service and its account, and then decide what becomes of the data, the master key and the backups."
 weight = 28
 
 [extra]
@@ -8,15 +8,13 @@ group = "how-to"
 +++
 
 This page undoes [install](@/docs/install.md) and
-[getting started](@/docs/getting-started.md). The program and the service
-go first, and nothing in them holds a vCon. The data, the master key, the
-configuration and the backups stay until you remove them yourself, in the
-last section: once the master key and every copy of it are gone, no one can
-read the data or any backup again.
+[getting started](@/docs/getting-started.md), in two halves:
 
-CI runs this page at the end of the how-to pages, on Debian 13 under
-systemd and on Debian 13 and Fedora 44 with the server in the foreground,
-and after each install path (release archive, cargo, source) on Debian 13.
+1. **The program and the service** go first. Nothing in them holds a [vCon](@/docs/glossary.md#vcon), and you can
+   install them again.
+2. **The data, the [master key](@/docs/glossary.md#master-key), the configuration and the backups stay** until you remove them
+   yourself, in the [last section](#what-stays-until-you-remove-it). Once the master key and every copy of it are gone, no one
+   can read the data or any backup again.
 
 ## Before you start
 
@@ -26,8 +24,8 @@ and after each install path (release archive, cargo, source) on Debian 13.
   container, follow [remove everything](@/docs/container.md#remove-everything)
   on the container page instead: it removes the container, the image and
   the volumes, the data and the master key with them.
-- **Whether the vCons must be kept.** Retention periods and legal holds
-  live in the data directory, and so do the audit logs. If anyone may still
+- **Whether the vCons must be kept.** [Retention periods](@/docs/glossary.md#retention-period) and [legal holds](@/docs/glossary.md#legal-hold)
+  live in the data directory, and so do the [audit logs](@/docs/glossary.md#audit-log). If anyone may still
   need them, take a backup first, as in
   [back up and restore](@/docs/backup-and-restore.md), with a copy of the
   master key kept apart from it, and keep both.
@@ -50,15 +48,11 @@ Removed '/etc/systemd/system/multi-user.target.wants/vcon-server.service'.
 inactive
 ```
 
-Without systemd, since 0.6.1, stop it with `vcon-server stop`. It sends
+Without systemd, stop it with `vcon-server stop`. It sends
 SIGTERM to the server that holds this configuration's data directory and
 to no other process, so a `vcon-server` in a container on the same host
 keeps running. It waits until the server has exited, then prints
 `{"pid":<pid>,"stopped":true}`, or `{"stopped":false}` when none runs.
-Release 0.6.0 and earlier have no `stop`: run
-`sudo pkill -TERM -u vcon -x vcon-server`, which signals every
-`vcon-server` the `vcon` account runs on this host, then wait until
-`pgrep -u vcon -x vcon-server` prints nothing. Since 0.6.1:
 
 <!-- docs-test: only no-systemd -->
 ```sh
@@ -130,7 +124,20 @@ sudo rm /etc/systemd/system/vcon-server.service
 sudo systemctl daemon-reload
 ```
 
-The memory-lock limit, the copy of the certificate for clients, and the
+The timer for the nightly backup, if you
+[made one](@/docs/backup-and-restore.md#back-up-every-night):
+
+<!-- docs-test: only systemd -->
+```sh
+if systemctl cat vcon-server-backup.timer >/dev/null 2>&1; then
+  sudo systemctl disable --now vcon-server-backup.timer 2>/dev/null
+fi
+sudo rm -f /etc/systemd/system/vcon-server-backup.service \
+  /etc/systemd/system/vcon-server-backup.timer /usr/local/sbin/vcon-server-backup
+sudo systemctl daemon-reload
+```
+
+The [memory-lock](@/docs/glossary.md#memory-lock) limit, the copy of the certificate for clients, and the
 service account with its group:
 
 <!-- docs-test: only service -->
@@ -179,7 +186,7 @@ decides what removing the rest means:
   and every backup made under it can never be read again, by anyone. A
   backup that you keep is then only bytes. Do this only when no vCon may
   be needed again, and no retention period or legal hold says otherwise.
-- **A sealed backup needs both keys**: a custodian's private seal key and
+- **A sealed backup needs both keys**: a [custodian](@/docs/glossary.md#custodian)'s private seal key and
   the master key. Keep both, or it is only bytes.
 
 To remove the data, its copies and the configuration with the master key:

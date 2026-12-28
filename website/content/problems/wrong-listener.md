@@ -16,7 +16,7 @@ put_back
 
 ## What happened {#when}
 
-This server has two ports: one for the keys of tenants and one for the keys of
+This server has two ports: one for the keys of [tenants](@/docs/glossary.md#tenant) and one for the keys of
 operators. The key is good, and the request went to the other port. Nothing was
 read or changed.
 

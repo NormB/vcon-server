@@ -1,50 +1,57 @@
 +++
 title = "Search vCon text"
-description = "Find the vCons of a time window whose parties, subject, dialog or analysis hold a word or a pattern, with nothing indexed: turn search on, search over HTTPS and MCP, follow the cursor, and read what the audit log records."
-weight = 46
+description = "Find the vCons in which a word was said: turn search on, search a time window over HTTPS or MCP, go on where an answer stopped, and see what a search costs."
+weight = 40
 
 [extra]
 group = "how-to"
 +++
 
-A search finds the vCons of one tenant, first stored in a time window, whose
-parties, subject, dialog or analysis hold a text. The server opens each vCon
-of the window in memory, one at a time, matches it, and keeps nothing: no
-index, no cache, no file. The answer names each vCon that matched and the
-parts it matched in, never its text; the text is then read with a read or a
-reveal, which the audit log records as usual.
+Which calls of this week were about a refund? A search finds the [vCons](@/docs/glossary.md#vcon) of one
+[tenant](@/docs/glossary.md#tenant) that hold a word. You name the word and the start of a time window:
 
-CI runs every command on this page against a live server, after
-[getting started](@/docs/getting-started.md), and checks each answer.
+```json
+{"text": "refund", "since": "2026-12-21T00:00:00Z"}
+```
+
+The answer names each vCon that has the word, and the part it is in. This one has it once in a
+dialog:
+
+```json
+{"uuids": ["01a07da8-c2bb-83e5-b9a2-279e0d16bc90"], "parts": {"dialog": 1}}
+```
+
+It never holds the text itself. You read the vCon next, and the audit log shows that read as any
+other.
+
+**What it costs.** The server keeps no index, because an index would hold the words of the
+vCons in a second place. It opens each vCon of the window, one after the other. So a search is
+right for a question now and then, over days or weeks, and wrong for a search box that many
+people use. One call looks at 1000 vCons at most, unless you [change the limit](#limits).
 
 ## Before you start
 
-- A running server, set up as in [getting started](@/docs/getting-started.md),
-  with the tenant `acme`, and the certificate's copy for clients at
-  `/usr/local/share/vcon-server/ca.pem`.
-- `curl` and `jq` on the machine you search from.
-- Memory: the server locks all its memory (`LimitMEMLOCK`, see
-  [install](@/docs/install.md)). A search holds one vCon at a time, decrypted
-  and parsed. Measured peak: see [Limits](#limits).
-- Turning search on restarts the server, so every request waits or fails for
-  the seconds the restart takes. Nothing changes on any other system.
-- One shell for every step: later steps use variables that earlier steps set.
+You need the server from [getting started](@/docs/getting-started.md), with its tenant `acme`,
+and a shell on the same machine. Use one shell for the whole page: later steps use what
+earlier steps set. `export CURL_CA_BUNDLE=…` tells `curl` which certificate to trust. Leave
+that line out if yours comes from a public authority.
+
+Turning search on restarts the server. Requests fail for the few seconds this takes.
 
 ## Turn search on
 
-Search is off until the configuration turns it on. Off, `POST /vcons/search`
-answers `404` to a key that may read, and the MCP tool `vcon_search` is not
-listed. A request with no valid key, or a key without `read`, is refused
-`401` or `403` whether search is on or off.
+Search is off at the start. While it is off, `POST /vcons/search` answers `404`.
 
-1. Set the variables, and make a key that stores and reads vCons:
+1. Make a key that stores and reads vCons:
 
    ```sh
-   CONFIG=/etc/vcon-server/vcon-server.toml
    URL=https://vcon.example.com:8443
-   CA=/usr/local/share/vcon-server/ca.pem
-   TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG | jq -r 'select(.name == "acme") | .id')
-   KEY=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --scope write --label search --config $CONFIG | jq -r .token)
+   export CURL_CA_BUNDLE=/usr/local/share/vcon-server/ca.pem
+   CONFIG=/etc/vcon-server/vcon-server.toml
+   TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG \
+     | jq -r 'select(.name == "acme") | .id')
+   KEY=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --scope write \
+     --label search --config $CONFIG | jq -r .token)
    ```
 
 2. Add the `[search]` table at the end of the configuration:
@@ -58,21 +65,17 @@ listed. A request with no valid key, or a key without `read`, is refused
    <!-- docs-test: only systemd -->
    ```sh
    sudo systemctl restart vcon-server
-   timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+   timeout 30 sh -c 'until curl -s -o /dev/null https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
    ```
 
    ```text
    answering
    ```
 
-   Or, without systemd, stop it and start it again. `vcon-server stop` is
-   since 0.6.1; with 0.6.0 or earlier, stop the server with
-   `sudo kill -TERM "$(pidof vcon-server)"` and wait until
-   `pidof vcon-server` prints nothing.
+   Or, without systemd, stop it and start it again:
 
    <!-- docs-test: only no-systemd -->
    ```sh
-   # since 0.6.1
    sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
    ```
 
@@ -92,48 +95,69 @@ listed. A request with no valid key, or a key without `read`, is refused
 
 ## Search
 
-1. Store a vCon whose dialog holds the word `refund`. `SINCE` is a time in
-   whole seconds, so the command waits one second before it reads the
-   clock: the window then starts after every vCon stored before it, even
-   one stored earlier in the same second:
+1. Store a vCon in which somebody says `refund`. `SINCE` is the start of the window. The
+   `sleep` makes sure that only this vCon is in it:
 
    ```sh
    sleep 1
    SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-   curl -sS --cacert $CA -X POST "$URL/vcons" -H "Authorization: Bearer $KEY" \
-     -H 'Content-Type: application/vcon' \
-     --data '{"vcon":"0.5.0","uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc90","created_at":"2026-11-24T12:00:00Z","subject":"Billing call","parties":[{"name":"Agent Example"}],"sessions":[{"start":"2026-11-24T12:00:00Z","parties":[0],"dialog":[0]}],"dialog":[{"type":"text","start":"2026-11-24T12:00:00Z","parties":[0],"mediatype":"text/plain","encoding":"none","body":"The refund was sent today."}]}' \
-     -o /dev/null -w '%{http_code}\n'
+   cat > refund.vcon <<'END'
+   {
+     "vcon": "0.5.0",
+     "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc90",
+     "created_at": "2026-11-24T12:00:00Z",
+     "subject": "Billing call",
+     "parties": [{"mailto": "agent@example.com"}],
+     "sessions": [{"start": "2026-11-24T12:00:00Z", "parties": [0], "dialog": [0]}],
+     "dialog": [
+       {"type": "text", "start": "2026-11-24T12:00:00Z", "parties": [0],
+        "mediatype": "text/plain", "encoding": "none", "body": "The refund was sent today."}
+     ]
+   }
+   END
+   curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" \
+     -H "Authorization: Bearer $KEY" -H "Content-Type: application/vcon" \
+     --data-binary @refund.vcon
    ```
 
    ```text
    201
    ```
 
-2. Search the window from `SINCE` to now for `refund`. The body is JSON, so
-   the text never appears in a URL or an access log:
+2. Search from `SINCE` to now:
 
    ```sh
-   curl -sS --cacert $CA -X POST "$URL/vcons/search" -H "Authorization: Bearer $KEY" \
+   curl -sS -X POST "$URL/vcons/search" -H "Authorization: Bearer $KEY" \
      -H 'Content-Type: application/json' \
-     --data "{\"text\": \"refund\", \"since\": \"$SINCE\"}" | jq -c '{uuids: [.hits[].uuid], parts: .hits[0].parts, scanned, stopped}'
+     --data "{\"text\": \"refund\", \"since\": \"$SINCE\"}" \
+     | jq -c '{uuids: [.hits[].uuid], parts: .hits[0].parts, scanned, stopped}'
    ```
 
    ```text
    {"uuids":["01a07da8-c2bb-83e5-b9a2-279e0d16bc90"],"parts":{"dialog":1},"scanned":1,"stopped":"end"}
    ```
 
-3. Read the dialog of the hit, as a reveal of that part:
+   `scanned` counts the vCons it opened. `stopped` is `end`: it reached the end of the window.
+
+3. Read what was said. `reveal=dialog` says in the audit log that you looked at the dialog:
 
    ```sh
-   curl -sS --cacert $CA "$URL/vcons/01a07da8-c2bb-83e5-b9a2-279e0d16bc90?reveal=dialog" -H "Authorization: Bearer $KEY" | jq -r '.dialog[0].body'
+   curl -sS "$URL/vcons/01a07da8-c2bb-83e5-b9a2-279e0d16bc90?reveal=dialog" \
+     -H "Authorization: Bearer $KEY" | jq -r '.dialog[0].body'
    ```
 
    ```text
    The refund was sent today.
    ```
 
-The request's fields:
+### Go on where an answer stopped
+
+If `stopped` is `scan`, `hits`, `bytes` or `time`, the answer stopped before the end of the
+window. It then has a member `next`. Send the same request again, with `cursor` set to that
+value.
+
+### The fields of a request
+
 
 | Field | Meaning | Default |
 |---|---|---|
@@ -147,25 +171,18 @@ The request's fields:
 | `hits` | Hits to answer in this call, 1 to `search.max_hits` | `search.max_hits` |
 | `cursor` | The `next` of an earlier answer, to go on | none |
 
-The catalog's clock is the one the stored times are kept by. With a
-PostgreSQL catalog it is the database server's clock, so a vCon that another
-server stored a moment ago is inside a window without `until`, even when this
-host's clock is behind. With a data directory it is this server's clock.
-
-An answer that stops before the window's end (`stopped` is `scan`, `hits`,
-`bytes` or `time`) carries `next`: send the same request again with `cursor`
-set to it.
+The catalog's clock is this server's own clock. With a
+[PostgreSQL catalog](@/docs/postgres-catalog.md) it is the clock of the database server.
 
 A tenant that [requires consent](@/docs/http-api.md#reading-under-consent)
-needs the header `Purpose` with a search, since 0.7.3. Only vCons whose consent
-record lists that purpose with the scope `full` are searched, and `scanned`
+needs the header `Purpose` with a search, since 0.7.3. Only vCons whose [consent
+record](@/docs/glossary.md#consent-record) lists that purpose with the scope `full` are searched, and `scanned`
 counts no other.
 
 ## Search over MCP
 
 The MCP tool `vcon_search` takes the same fields as its arguments and
-answers the same object. [Connect an MCP client](@/docs/connect-mcp.md) shows
-how to call a tool.
+answers the same object. [Connect an AI agent](@/docs/connect-mcp.md) shows how to call a tool.
 
 The tool's answer is held to `mcp.response_bytes` (1 MiB by default): it
 answers at most as many hits as fit at their longest, 278 bytes each after
@@ -173,15 +190,16 @@ answers at most as many hits as fit at their longest, 278 bytes each after
 `next` when its `unreadable` uuids would pass the budget. With search on, the
 server does not start with `mcp.response_bytes` under 580 bytes.
 
-## Verify
+## See it in the audit log {#verify}
 
-The tenant's audit log holds one `search` record for the search, whose
-target is the window, and one `search_hit` record for each hit, under the
-hit's version. The text searched for is in no record.
+The tenant's audit log has one record `search` for each search, with its window, and one
+`search_hit` for each vCon found. The word you searched for is in no record:
 
 ```sh
-AUDIT=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope audit --label search-audit --config $CONFIG | jq -r .token)
-curl -sS --cacert $CA "$URL/audit" -H "Authorization: Bearer $AUDIT" | jq -c 'select(.action == "search" or .action == "search_hit") | {action, status}'
+AUDIT=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope audit \
+  --label search-audit --config $CONFIG | jq -r .token)
+curl -sS "$URL/audit" -H "Authorization: Bearer $AUDIT" \
+  | jq -c 'select(.action == "search" or .action == "search_hit") | {action, status}'
 ```
 
 ```text
@@ -196,21 +214,19 @@ curl -sS --cacert $CA "$URL/audit" -H "Authorization: Bearer $AUDIT" | jq -c 'se
 - Dialog and analysis bodies held in the vCon: text as it is; a body of
   encoding `json`, its string values (never its keys); a `base64url` body
   only when its media type is `text/*` or `application/json`.
-- A signed vCon's payload.
+- A [signed vCon](@/docs/glossary.md#signed-vcon)'s payload.
 
 Never matched: content held at a `url` (a search makes no request), audio,
 video and images, attachments, extensions, a reference to another vCon
 (`redacted`, `appended`, `amended`, `redacted_from`, `amended_from`),
-deleted and older versions, and an encrypted (JWE) vCon, which is counted
+deleted and older versions, and an encrypted ([JWE](@/docs/glossary.md#encrypted-vcon)) vCon, which is counted
 in `skipped.encrypted`.
 
-From release 0.5.0, in a vCon that says `"vcon": "0.5.0"`, a reference to a redacted
-string is not text of the conversation. Where a string holds
-`__REDACTED_REF_n` and `redacted_strings` has the entry `n`, neither the
-reference nor the entry's `type` is matched, the text before it and the
-text after it are matched apart, and the `orig` an entry may keep is not
-searched. A reference with no entry is what was said, and is matched as
-text. Release 0.4.27 matches a reference as text.
+A string can hold a mark such as `__REDACTED_REF_1` in the place of words that were taken out.
+If `redacted_strings` has an entry for it, the mark is not text of the conversation. A search
+passes over the mark, over the entry's `type` and over the `orig` it may keep, and matches the
+text before and after it apart. A mark without an entry is matched as text.
+
 Case-insensitive matching lowers both sides (Unicode lower case, not full
 case folding: `ß` does not match `SS`). A regular expression's `case:
 insensitive` is ASCII only.
@@ -229,12 +245,8 @@ insensitive` is ASCII only.
 | `search.per_tenant_per_minute` | Searches one tenant's keys may make in a minute | `30` | `6000` |
 | `search.concurrent` | Searches running at once on the server; a tenant runs one | `2` | the host's cores, at most 1024 |
 
-Measured peak memory of one search, by hand when search was added in
-November 2026 (no result file is kept): a release build on aarch64 Linux, with
-one stored vCon of 16,773,120 bytes whose dialog text held the term at its
-end, rose from 71 MiB at rest to 119 MiB during the search, a peak 48 MiB
-higher, about three times the vCon's size (three runs, each within 1 MiB).
-A search holds one vCon at a time, so on a host short of memory, lower
+A search holds one vCon in memory at a time. It needs about three times the size of that vCon:
+measured, a vCon of 16 MiB took 48 MiB more. On a host with little memory, lower
 `search.max_vcon_bytes`.
 
 ## When a step fails
@@ -253,3 +265,22 @@ A search holds one vCon at a time, so on a host short of memory, lower
   bucket. Narrow the window, or follow `next`.
 - **A uuid in `unreadable`:** that vCon's object did not open. Run
   `vcon-server check` (see [operations](@/docs/operations.md)).
+
+## Clean up
+
+Revoke the two keys, and delete the file. Search stays on. To turn it off, take the `[search]`
+table out of the configuration and restart the server:
+
+```sh
+sudo -u vcon vcon-server key list --config $CONFIG \
+  | jq -r 'select(.label == "search" or .label == "search-audit") | .id' \
+  | while read -r id; do sudo -u vcon vcon-server key revoke "$id" --config $CONFIG; done
+rm refund.vcon
+unset CURL_CA_BUNDLE
+```
+
+## Next
+
+- [Let an AI agent search](@/docs/connect-mcp.md).
+- [See who read what](@/docs/read-audit-logs.md).
+- For many questions over all vCons, [export them to Parquet](@/docs/export-parquet.md).

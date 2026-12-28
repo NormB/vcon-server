@@ -1,37 +1,41 @@
 +++
 title = "Revoke and rotate keys"
-description = "Revoke an API key over HTTP or on the host, replace a key without a gap, and rotate a tenant's key and the master key, with every command and its output."
+description = "Stop a key that was stolen, replace one before it ends, and rotate the keys that encrypt the data, so that old copies and backups can no longer be read."
 weight = 23
 
 [extra]
 group = "how-to"
 +++
 
-Two kinds of key need replacing from time to time:
+The server has two kinds of key, and this page has a half for each:
 
-- **API keys**, the bearer tokens that clients send. Revoking one refuses its
-  next request. Replacing one is: make the new key, move the client to it,
-  revoke the old one.
-- **Encryption keys**: each tenant's key and the master key above them. A
-  purge erases a version from the live system, but a copy made earlier (an
-  old disk, a backup) still holds it. Rotating the keys and destroying the
-  old ones makes those copies unreadable.
+| What happened | Do | Takes |
+|---|---|---|
+| A program's key was stolen, or somebody leaves | [Revoke it](#revoke-a-key-over-http). Its next request is refused | one command |
+| A program's key ends soon | [Replace it without a gap](#replace-a-key-without-a-gap) | three steps, and no restart |
+| What was deleted must be unreadable in old disks and backups too, or the master key was stolen | [Rotate the tenant key and the master key](#rotate-the-tenant-key-and-the-master-key) | the server is stopped for it |
 
-CI runs every command on this page against a live server, after
-[getting started](@/docs/getting-started.md), and checks each answer.
+**API keys** are what clients send with each request. They open nothing by themselves on a stolen disk.
+**Encryption keys** are on the server only: one for each [tenant](@/docs/glossary.md#tenant), and the
+[master key](@/docs/glossary.md#master-key) above them.
 
 ## Before you start
 
-- A running server, set up as in [getting started](@/docs/getting-started.md),
-  with the tenant `acme`, and the certificate's copy for clients at
-  `/usr/local/share/vcon-server/ca.pem`.
-- One shell for every step: later steps use variables that earlier steps set.
+You need the server from [getting started](@/docs/getting-started.md), with its tenant `acme`,
+and a shell on the same machine. Use one shell for the whole page: later steps use what
+earlier steps set. `export CURL_CA_BUNDLE=…` tells `curl` which certificate to trust. Leave
+that line out if yours comes from a public authority.
+
+`OPS` is an [operator key](@/docs/glossary.md#operator-key), which may manage the keys of every tenant:
 
 ```sh
 URL=https://vcon.example.com:8443
+export CURL_CA_BUNDLE=/usr/local/share/vcon-server/ca.pem
 CONFIG=/etc/vcon-server/vcon-server.toml
-TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG | jq -r 'select(.name == "acme") | .id')
-OPS=$(sudo -u vcon vcon-server key create --operator --label rotate-ops --config $CONFIG | jq -r .token)
+TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG \
+  | jq -r 'select(.name == "acme") | .id')
+OPS=$(sudo -u vcon vcon-server key create --operator --label rotate-ops --config $CONFIG \
+  | jq -r .token)
 ```
 
 ## Revoke a key over HTTP
@@ -40,11 +44,12 @@ Make a key to revoke, and keep its id and token. The id is the 16
 hexadecimal digits after `vcs_` in the token, and is not secret:
 
 ```sh
-CREATED=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --label rotate-old --config $CONFIG)
+CREATED=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read \
+  --label rotate-old --config $CONFIG)
 OLD_ID=$(echo "$CREATED" | jq -r .id)
 OLD_KEY=$(echo "$CREATED" | jq -r .token)
 unset CREATED
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" -H "Authorization: Bearer $OLD_KEY"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" -H "Authorization: Bearer $OLD_KEY"
 ```
 
 ```text
@@ -55,7 +60,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 `204`:
 
 ```sh
-curl -sS -i --cacert /usr/local/share/vcon-server/ca.pem -X DELETE "$URL/admin/keys/$OLD_ID" -H "Authorization: Bearer $OPS"
+curl -sS -i -X DELETE "$URL/admin/keys/$OLD_ID" -H "Authorization: Bearer $OPS"
 ```
 
 ```text
@@ -66,7 +71,7 @@ date: <date>
 Its next request is refused with `401`:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" -H "Authorization: Bearer $OLD_KEY"
+curl -sS "$URL/vcons" -H "Authorization: Bearer $OLD_KEY"
 ```
 
 ```text
@@ -78,7 +83,7 @@ again answers `204` too. The key list keeps the key, with the time it was
 revoked:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/admin/tenants/$TENANT/keys" -H "Authorization: Bearer $OPS" \
+curl -sS "$URL/admin/tenants/$TENANT/keys" -H "Authorization: Bearer $OPS" \
   | jq -c --arg id "$OLD_ID" '.[] | select(.id == $id) | {label, revoked: (.revoked_at != null)}'
 ```
 
@@ -91,8 +96,10 @@ Only an operator key may revoke at this address. A tenant key gets `403`
 [`DELETE /tenant/keys/{id}`](@/docs/tenant-administration.md#list-and-revoke-the-tenant-s-keys)):
 
 ```sh
-SPARE=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --label rotate-spare --config $CONFIG | jq -r .token)
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem -X DELETE "$URL/admin/keys/$OLD_ID" -H "Authorization: Bearer $SPARE"
+SPARE=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read \
+  --label rotate-spare --config $CONFIG | jq -r .token)
+curl -sS -o /dev/null -w '%{http_code}\n' -X DELETE "$URL/admin/keys/$OLD_ID" \
+  -H "Authorization: Bearer $SPARE"
 ```
 
 ```text
@@ -105,9 +112,10 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 server running or not. `key list` finds a key's id by its label:
 
 ```sh
-SPARE_ID=$(sudo -u vcon vcon-server key list --tenant "$TENANT" --config $CONFIG | jq -r 'select(.label == "rotate-spare") | .id')
+SPARE_ID=$(sudo -u vcon vcon-server key list --tenant "$TENANT" --config $CONFIG \
+  | jq -r 'select(.label == "rotate-spare") | .id')
 sudo -u vcon vcon-server key revoke "$SPARE_ID" --config $CONFIG
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" -H "Authorization: Bearer $SPARE"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" -H "Authorization: Bearer $SPARE"
 ```
 
 ```text
@@ -119,38 +127,38 @@ and exits 0.
 
 ## Replace a key without a gap
 
-A client keeps working while its key is replaced, when the new key exists
-before the old one goes. A key is due for it before it
-[expires](@/docs/operations.md#key-expiry); these are the keys that expire
-within the warning period: 14 days in release 0.6.1, and since 0.6.2
-`keys.expiry_warning_days`, 31 days by default. Since 0.6.1 the server
-also warns of them, once a day in its log and as `vcon_keys_expiring_soon`
-on `GET /metrics`; 0.6.0 does not warn. Set `DAYS` to the period your
-server uses, here the default since 0.6.2:
+A client keeps working while its key is replaced, if the new key exists before the old one goes. A key
+[ends](@/docs/operations.md#key-expiry) 90 days after it was made, unless you chose another number. The server
+warns 31 days before: once a day in its log, and as `vcon_keys_expiring_soon` on `GET /metrics`.
+`keys.expiry_warning_days` sets another number. This lists the keys that end within that time. It prints nothing
+if there are none:
 
 ```sh
 DAYS=31
 SOON=$(date -u -d "+$DAYS days" +%Y-%m-%dT%H:%M:%SZ)
-sudo -u vcon vcon-server key list --config $CONFIG \
-  | jq -c --arg soon "$SOON" 'select(.revoked_at == null and .expires_at != null and .expires_at < $soon) | {id, label, expires_at}'
+sudo -u vcon vcon-server key list --config $CONFIG | jq -c --arg soon "$SOON" \
+  'select(.revoked_at == null and .expires_at != null and .expires_at < $soon)
+    | {id, label, expires_at}'
 ```
 
-Then:
+To replace one:
 
-1. Make the new key, with the same scopes and a label that says it replaces
+1. Make the new key, with the same [scopes](@/docs/glossary.md#scope) and a label that says it replaces
    the old one. Here `CURRENT` stands for the client's old key, made first
    so that the page has one to replace, and `NEXT` is the new key:
 
    ```sh
-   CURRENT=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --label rotate-current-1 --config $CONFIG | jq -r .token)
-   NEXT=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --label rotate-current-2 --config $CONFIG | jq -r .token)
+   CURRENT=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read \
+     --label rotate-current-1 --config $CONFIG | jq -r .token)
+   NEXT=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read \
+     --label rotate-current-2 --config $CONFIG | jq -r .token)
    ```
 
 2. Give the client the new token, and check that the client uses it.
    `GET /key` shows which key a token is:
 
    ```sh
-   curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/key" -H "Authorization: Bearer $NEXT" | jq -r .scopes[]
+   curl -sS "$URL/key" -H "Authorization: Bearer $NEXT" | jq -r .scopes[]
    ```
 
    ```text
@@ -162,10 +170,12 @@ Then:
    shows there before you revoke it.
 
    ```sh
-   CURRENT_ID=$(sudo -u vcon vcon-server key list --tenant "$TENANT" --config $CONFIG | jq -r 'select(.label == "rotate-current-1") | .id')
-   curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem -X DELETE "$URL/admin/keys/$CURRENT_ID" -H "Authorization: Bearer $OPS"
-   curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" -H "Authorization: Bearer $CURRENT"
-   curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" -H "Authorization: Bearer $NEXT"
+   CURRENT_ID=$(sudo -u vcon vcon-server key list --tenant "$TENANT" --config $CONFIG \
+     | jq -r 'select(.label == "rotate-current-1") | .id')
+   curl -sS -o /dev/null -w '%{http_code}\n' -X DELETE "$URL/admin/keys/$CURRENT_ID" \
+     -H "Authorization: Bearer $OPS"
+   curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" -H "Authorization: Bearer $CURRENT"
+   curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" -H "Authorization: Bearer $NEXT"
    ```
 
    ```text
@@ -176,36 +186,31 @@ Then:
 
 ## Rotate the tenant key and the master key
 
-A purge erases a version from the live system. A copy made earlier still
-holds its sealed file and its wrapped key, readable with the tenant key and
-the master key of that time. Rotation gives the tenant a new key and the
-server a new master key, then the old master key is destroyed. After that,
-no copy taken before the rotation can be read. [Operations](@/docs/operations.md#key-rotation)
-explains when to rotate. `check` shows how many purges wait for rotation.
+A deleted [vCon](@/docs/glossary.md#vcon) is [purged](@/docs/glossary.md#purge) from the server when its time is over. But a backup or an old disk
+from before still holds it, and the keys of that time open it. A rotation gives the tenant a new key and the
+server a new master key. When you then destroy the old master key, **nothing that was copied before the rotation
+can be read any more**: not what was deleted, and none of the old backups either.
+[What becomes of the old master key](#what-becomes-of-the-old-master-key) helps you to choose when.
 
-The vCons on this page get their `uuid` from `uuid_v8`, the bash function
-of [store your first vCon](@/docs/first-vcon.md#write-a-vcon): a version 8
-uuid, as draft -05 asks:
+Rotate when `check` shows purges that wait for it, when the server's log says `key rotation overdue`, or when the
+master key may have been seen by somebody. [Operations](@/docs/operations.md#key-rotation) says more on when.
 
-```bash
-uuid_v8() {
-  local h u
-  h=$(printf %s "$HOSTNAME" | sha1sum | cut -c1-16)
-  u=$(printf '%012x8%03x%016x' "$(date +%s%3N)" $((RANDOM % 4096)) \
-    $(((16#$h >> 2) & 0x3fffffffffffffff | 0x8000000000000000)))
-  echo "${u:0:8}-${u:8:4}-${u:12:4}-${u:16:4}-${u:20:12}"
-}
-```
+The steps: stop the server, rotate each tenant key, rotate the master key to a new file, point the
+configuration at it, check, start, back up, and only then destroy the old key.
 
 First store a vCon, to read back after the rotation:
 
 ```sh
-WRITER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope write --scope read --label rotate-writer --config $CONFIG | jq -r .token)
-UUID=$(uuid_v8)
-printf '{"vcon":"0.5.0","uuid":"%s","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550104"}],"dialog":[],"attachments":[],"analysis":[]}' \
-  "$UUID" > rotate.vcon
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" \
-  -H "Authorization: Bearer $WRITER" -H "Content-Type: application/vcon" --data-binary @rotate.vcon
+WRITER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope write --scope read \
+  --label rotate-writer --config $CONFIG | jq -r .token)
+UUID=01a2b7e8-b201-8$(openssl rand -hex 2 | cut -c2-)-bb82-041452eb905f
+cat > rotate.vcon <<EOF
+{"vcon": "0.5.0", "uuid": "$UUID",
+ "created_at": "2026-10-27T12:00:00Z", "parties": [{"tel": "+15555550104"}]}
+EOF
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" \
+  -H "Authorization: Bearer $WRITER" -H "Content-Type: application/vcon" \
+    --data-binary @rotate.vcon
 ```
 
 ```text
@@ -220,7 +225,7 @@ systemd:
 sudo systemctl stop vcon-server
 ```
 
-Or, without systemd, with `vcon-server stop`, since 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
+Or, without systemd:
 
 <!-- docs-test: only no-systemd -->
 ```sh
@@ -238,7 +243,8 @@ A rotation command refuses while the server runs, with
 rotated:
 
 ```sh
-sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name != null) | {name, purges_awaiting_rotation}'
+sudo -u vcon vcon-server check --config $CONFIG \
+  | jq -c 'select(.name != null) | {name, purges_awaiting_rotation}'
 ```
 
 ```text
@@ -286,7 +292,7 @@ vcon-server: warning: no journal of sealed backups was read: <why, and what to l
 {"master_key_id":"<new master key id>","next":"point master_key in the configuration at the new key file, start the server, then destroy every copy of the old master key"}
 ```
 
-The warning is there when no sealed backup was made (since 0.7.0). With
+The warning is there when no sealed backup was made. With
 [sealed backups](@/docs/sealed-backups.md#keys-over-time), `rekey master`
 first lists those that need the old key, and those of `backup seal`, whose
 need is not known. Then it stops and changes nothing. Keep the old key until
@@ -311,7 +317,8 @@ step:
 
 ```sh
 sudo test -s "$NEW_MASTER" && sudo sed -i "s|^master_key = .*|master_key = \"$NEW_MASTER\"|" $CONFIG
-CHECKED=$(sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == null) | {problems}')
+CHECKED=$(sudo -u vcon vcon-server check --config $CONFIG \
+  | jq -c 'select(.name == null) | {problems}')
 echo "$CHECKED"
 ```
 
@@ -326,7 +333,7 @@ start the server, under systemd:
 <!-- docs-test: only systemd -->
 ```sh
 sudo systemctl start vcon-server
-timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+timeout 30 sh -c 'until curl -s -o /dev/null https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
 ```
 
 ```text
@@ -348,7 +355,7 @@ sudo -u vcon vcon-server serve --config /etc/vcon-server/vcon-server.toml
 The vCon stored before the rotation reads back the same:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $WRITER" -o rotated.vcon
+curl -sS "$URL/vcons/$UUID" -H "Authorization: Bearer $WRITER" -o rotated.vcon
 cmp rotated.vcon rotate.vcon && echo "the same bytes"
 ```
 
@@ -368,7 +375,7 @@ Decide what those backups are worth before the next step:
 
 If you may need to restore one of them, keep one copy of the old key, away
 from the server and from the backups, until the last backup that needs it
-has expired and is destroyed. Then destroy that copy too. Since 0.6.5
+has expired and is destroyed. Then destroy that copy too.
 `backup` prints `master_key_id`, the id of the key its copy needs. If the
 rotation is there to make purged data unreadable, make a new backup first,
 prove it by a [restore](@/docs/backup-and-restore.md#restore-the-data-directory)
@@ -404,14 +411,13 @@ data backup that needs one has expired, as decided above. Once none is left,
 data purged before the rotation cannot be read from any copy taken before
 it.
 
-With the root key in OpenBao or Vault this step does not exist: `rekey
+With the [root key](@/docs/glossary.md#root-key) in OpenBao or Vault this step does not exist: `rekey
 master` does not close the older backups, which open with the service's key
 version of their time. What closes them is on
 [what opens an old backup](@/docs/openbao-transit.md#what-opens-an-old-backup).
 
 A rotation step that stops part way is finished by
-running it again. The test suite also plays this procedure end to end with
-the binary (`crates/vcon-server/tests/rotation.rs`).
+running it again.
 
 With the [catalogs in PostgreSQL](@/docs/postgres-catalog.md), a preview,
 the steps and the commands are the same. `rekey master` moves the
@@ -419,7 +425,6 @@ registry to the new key in one transaction of the database, so it changed
 everything or nothing, and it is refused while a server or another command
 holds the database. The copies that a rotation makes unreadable are then
 the dumps and base backups of the database and the copies of the bucket.
-The test suite plays the procedure on PostgreSQL too, in the same file.
 
 ## Move the registry root to a master key file
 
@@ -428,8 +433,7 @@ key file, it wraps every tenant key; with OpenBao or Vault, the service
 wraps a key of each tenant's own that wraps the tenant key. `rekey master --to-backend <backend>` moves the root,
 and every tenant key under it, a pending one too, to the backend it names.
 
-This section moves the root to a master key file, `--to-backend file`. Since
-0.6.2 the root can also move to a key in the transit engine of OpenBao or
+Most readers do not need this section. It moves the root to a master key file, `--to-backend file`. The root can also move to a key in the transit engine of OpenBao or
 HashiCorp Vault, `--to-backend openbao-transit` or `vault-transit`: see
 [keep the root key in OpenBao or Vault](@/docs/openbao-transit.md). The
 other key backends, AWS KMS, Google Cloud KMS, Azure Key Vault and PKCS#11,
@@ -453,7 +457,7 @@ The move runs only with the server stopped. Stop it, under systemd:
 sudo systemctl stop vcon-server
 ```
 
-Or, without systemd, with `vcon-server stop`, since 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
+Or, without systemd:
 
 <!-- docs-test: only no-systemd -->
 ```sh
@@ -511,7 +515,8 @@ it:
 
 ```sh
 sudo test -s "$MOVED_MASTER" && sudo sed -i "s|^master_key = .*|master_key = \"$MOVED_MASTER\"|" $CONFIG
-CHECKED=$(sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == null) | {problems}')
+CHECKED=$(sudo -u vcon vcon-server check --config $CONFIG \
+  | jq -c 'select(.name == null) | {problems}')
 echo "$CHECKED"
 ```
 
@@ -524,7 +529,7 @@ Start the server, under systemd:
 <!-- docs-test: only systemd -->
 ```sh
 sudo systemctl start vcon-server
-timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+timeout 30 sh -c 'until curl -s -o /dev/null https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
 ```
 
 ```text
@@ -546,7 +551,7 @@ sudo -u vcon vcon-server serve --config /etc/vcon-server/vcon-server.toml
 Verify that the vCon stored before the move reads back the same:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $WRITER" -o moved.vcon
+curl -sS "$URL/vcons/$UUID" -H "Authorization: Bearer $WRITER" -o moved.vcon
 cmp moved.vcon rotate.vcon && echo "the same bytes"
 ```
 
@@ -576,10 +581,6 @@ Destroy every other copy of it, now or once the last data backup that needs
 it has expired:
 [what becomes of the old master key](#what-becomes-of-the-old-master-key).
 
-The test suite plays the move with the binary
-(`crates/vcon-server/tests/commands.rs`) and on PostgreSQL
-(`crates/vcon-server/tests/serve.rs`).
-
 ## When a step fails
 
 - **A `curl` error, or `401`, `403` or `503` where this page shows another
@@ -601,7 +602,7 @@ The test suite plays the move with the binary
   directory is wrong. Nothing changed and the old master key is still the
   one in use. Make the file again in an existing directory.
 - **`<n> sealed backup(s) open only with the root key this would replace, or may need it`:**
-  nothing was changed (since 0.7.0). Keep a copy of the old master key for as
+  nothing was changed. Keep a copy of the old master key for as
   long as those backups, and run the command again with
   `--acknowledge-backups`.
 - **`rekey master` printed another error:** the data is still under the old
@@ -618,8 +619,8 @@ The test suite plays the move with the binary
   the name is a key backend that a later release brings. Nothing changed.
   Move the root with `--to-backend file`.
 - **`--to-backend <name> is not a key backend`:** the name is misspelled.
-  The message lists the names; this release takes `file`, and since 0.6.2
-  `openbao-transit` and `vault-transit`.
+  The message lists the names; this release takes `file`, `openbao-transit` and
+  `vault-transit`.
 - **`the registry's root key is wrapped by the key backend <kind> (registry.key), not by the master key file`:**
   the data directory, or the PostgreSQL registry (`vcon.registry_key`), was
   moved to a key backend. With `openbao-transit` or `vault-transit`, name it
@@ -636,11 +637,24 @@ The test suite plays the move with the binary
 Revoke the keys this page made:
 
 ```sh
-sudo -u vcon vcon-server key list --config $CONFIG | jq -r 'select(.label | startswith("rotate-")) | select(.revoked_at == null) | .id' \
+sudo -u vcon vcon-server key list --config $CONFIG \
+  | jq -r 'select(.label | startswith("rotate-")) | select(.revoked_at == null) | .id' \
   | while read -r id; do sudo -u vcon vcon-server key revoke "$id" --config $CONFIG; done
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" -H "Authorization: Bearer $NEXT"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" -H "Authorization: Bearer $NEXT"
 ```
 
 ```text
 401
 ```
+
+Then take the certificate back out of the shell:
+
+```sh
+unset CURL_CA_BUNDLE
+```
+
+## Next
+
+- [Back up and restore](@/docs/backup-and-restore.md): a new backup after a rotation.
+- [Use keys and scopes](@/docs/keys-and-scopes.md): what each key may do.
+- [Keep the root key in OpenBao or Vault](@/docs/openbao-transit.md): no master key file on the host.

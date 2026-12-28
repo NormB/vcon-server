@@ -1,6 +1,6 @@
 +++
 title = "Export to Parquet"
-description = "Write a copy of a tenant's vCons as Parquet files, to a directory or an S3 bucket, beside a running server: choose which clear columns the files carry, read them with DuckDB, check the export, and see what each refusal means."
+description = "Ask questions about many vCons with DuckDB, Spark or Athena: write a copy of a tenant's vCons as Parquet files, choose how much they show, and read them."
 weight = 32
 
 [extra]
@@ -8,36 +8,37 @@ group = "how-to"
 recording_law = true
 +++
 
-`vcon-server export parquet` writes a copy of one tenant's kept versions,
-current and hidden, as [Apache Parquet](https://parquet.apache.org/) files,
-for analytics tools such as DuckDB, Athena or Spark. It runs beside a
-serving server and reads the store without changing it; it adds one
-`export` record to the tenant's [audit log](@/docs/audit-logs.md).
+How many conversations were there each day? The HTTP API answers one vCon at a time, so it is the wrong tool for that.
+`vcon-server export parquet` writes a copy of one [tenant](@/docs/glossary.md#tenant)'s vCons as
+[Parquet](https://parquet.apache.org/) files, and a tool such as [DuckDB](https://duckdb.org/) answers in one line:
 
-Each row holds one version's sealed object, byte for byte, in the column
-`sealed`. That is ciphertext: only the server, with the tenant's keys, can
-open it. Beside it, the files hold clear columns, as the tenant's metadata
-level says: by default only the version id and the time it was stored.
+```text
+$ duckdb -c "SELECT created_at::DATE AS day, count(*) AS vcons, sum(party_count) AS parties
+             FROM '/var/lib/vcon-export/*/*/*.parquet' GROUP BY day ORDER BY day"
+┌────────────┬───────┬─────────┐
+│    day     │ vcons │ parties │
+│    date    │ int64 │ int128  │
+├────────────┼───────┼─────────┤
+│ 2026-12-21 │     2 │       4 │
+│ 2026-12-22 │     2 │       4 │
+│ 2026-12-23 │     2 │       4 │
+└────────────┴───────┴─────────┘
+```
 
-An export is a copy as of the moment it starts. A version purged later stays
-in every export made before the purge. Its sealed body can no longer be
-opened, because the purge destroys its data key, but its clear columns stay
-readable. Remove old exports on the tenant's retention schedule, and keep
-them where only the people who may read the tenant's records can reach them.
+The export runs beside the server and changes nothing in it. It adds one record to the tenant's
+[audit log](@/docs/audit-logs.md).
 
-**The export is in release 0.4.0 and later.** Release 0.3.0 has no
-`export` command. Install 0.4.0 or later as [install](@/docs/install.md)
-shows.
+**You choose what the files show in clear.** At the start that is nothing but a random id and a time. For the question
+above, set the level to `counts`. At `full` the files also hold subjects, telephone numbers and names. The vCon itself
+is in the files too, but encrypted, and only the server can open it.
 
-CI runs this page from top to bottom on each push to main, every night and
-on release pull requests: after
-[getting started](@/docs/getting-started.md) in a Debian 13 container under
-systemd, and after [keep vCons in an S3 bucket](@/docs/s3-storage.md) with
-RustFS, where it also runs the steps for a bucket.
+**An export does not forget.** A vCon that you delete later stays in each export made before. Its body cannot be opened
+after the [purge](@/docs/glossary.md#purge), but the columns in clear stay readable. So delete old exports as your
+[retention rules](@/docs/retention-and-holds.md) say, and let only those people read them who may read the vCons.
 
 ## Before you start
 
-- **A server set up as [getting started](@/docs/getting-started.md) shows.**
+- **The server** from [getting started](@/docs/getting-started.md), and a shell on its host with `sudo`.
   The steps use its shell variables (`$TENANT`, `$RECORDER`, `$OPS`) and its
   files in `/etc/vcon-server`.
 - **For a directory:** a directory on the server's host that the service
@@ -60,29 +61,17 @@ RustFS, where it also runs the steps for a bucket.
 
 ## Store vCons to export
 
-The vCons on this page get their `uuid` from `uuid_v8`, the bash function
-of [store your first vCon](@/docs/first-vcon.md#write-a-vcon): a version 8
-uuid, as draft -05 asks:
-
-```bash
-uuid_v8() {
-  local h u
-  h=$(printf %s "$HOSTNAME" | sha1sum | cut -c1-16)
-  u=$(printf '%012x8%03x%016x' "$(date +%s%3N)" $((RANDOM % 4096)) \
-    $(((16#$h >> 2) & 0x3fffffffffffffff | 0x8000000000000000)))
-  echo "${u:0:8}-${u:8:4}-${u:12:4}-${u:16:4}-${u:20:12}"
-}
-```
-
-Store two vCons with the write key:
+Store two vCons with the write key. `export CURL_CA_BUNDLE=…` tells `curl` which certificate to trust:
 
 ```sh
+export CURL_CA_BUNDLE=/usr/local/share/vcon-server/ca.pem
 for tel in +15555550101 +15555550102; do
   n=${tel: -1}
   printf '{"vcon":"0.5.0","uuid":"%s","created_at":"2026-11-05T12:00:00Z","subject":"Export example %s","parties":[{"tel":"%s","name":"Caller Example"}],"dialog":[],"attachments":[],"analysis":[]}' \
-    "$(uuid_v8)" "$n" "$tel" > "export-$n.vcon"
-  curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/vcons \
-    -H "Authorization: Bearer $RECORDER" -H "Content-Type: application/vcon" --data-binary "@export-$n.vcon"
+    "01a2b7e8-c20$n-8$(openssl rand -hex 2 | cut -c2-)-bb82-041452eb905f" "$n" "$tel" > "export-$n.vcon"
+  curl -sS -o /dev/null -w '%{http_code}\n' https://vcon.example.com:8443/vcons \
+    -H "Authorization: Bearer $RECORDER" -H "Content-Type: application/vcon" \
+      --data-binary "@export-$n.vcon"
 done
 ```
 
@@ -102,12 +91,11 @@ level adds to the one before:
 | `counts` | also `form`, `gzip`, `size`, `created_at`, `updated_at`, `party_count`, `dialog_count` | how the vCon arrived, its own times, and how many parties and dialogs it has |
 | `full` | also `uuid`, `subject`, `parties` | the vCon's uuid, its subject, and each party's `tel`, `mailto` and `name`: personal data, in clear |
 
-From release 0.5.0, the `subject` and the parties' members of a vCon that says
+The `subject` and the parties' members of a vCon that says
 `"vcon": "0.5.0"` hold `[redacted TYPE]` where the vCon holds a reference
 to a redacted string, `__REDACTED_REF_n` with an entry in
 `redacted_strings`: `TYPE` is the entry's `type`, or `UNSPECIFIED`. The
-`orig` an entry may keep is not written. Release 0.4.27 writes the
-reference as it is.
+`orig` an entry may keep is not written.
 
 Since 0.7.3 an export says which of its columns hold names and numbers in clear:
 `personal`, in the command's line and in the manifest, is `["subject",
@@ -117,7 +105,7 @@ leaves the two columns out of a `full` export, which keeps the `uuid` and the
 counts; `personal` is then empty. The `uuid` holds no name or number, but it
 ties a row to the vCon, and one of version 7 or 8 holds the time it was made.
 
-An encrypted vCon shows only `form`, `gzip`, `size` and, at `full`, `uuid`:
+An [encrypted vCon](@/docs/glossary.md#encrypted-vcon) shows only `form`, `gzip`, `size` and, at `full`, `uuid`:
 its other columns are empty (NULL). The level applies to the next export; a
 file already written keeps the level it was written at, which it records in
 its own metadata.
@@ -132,11 +120,12 @@ sudo -u vcon vcon-server tenant set-metadata "$TENANT" counts --config /etc/vcon
 {"metadata":"counts"}
 ```
 
-An operator key sets it over HTTPS too:
+An [operator key](@/docs/glossary.md#operator-key) sets it over HTTPS too:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem -X PUT "https://vcon.example.com:8443/admin/tenants/$TENANT/metadata" \
-  -H "Authorization: Bearer $OPS" -H "Content-Type: application/json" --data '{"metadata":"counts"}' | jq -c '{metadata}'
+curl -sS -X PUT "https://vcon.example.com:8443/admin/tenants/$TENANT/metadata" \
+  -H "Authorization: Bearer $OPS" \
+    -H "Content-Type: application/json" --data '{"metadata":"counts"}' | jq -c '{metadata}'
 ```
 
 ```text
@@ -153,7 +142,8 @@ Make the directory, owned by the service account, and export acme to it:
 ```sh
 sudo install -d -m 0700 -o vcon -g vcon /var/lib/vcon-export
 sudo -u vcon vcon-server export parquet --tenant "$TENANT" --to /var/lib/vcon-export \
-  --config /etc/vcon-server/vcon-server.toml | jq -c '{metadata, seq, files, rows, skipped, unread}'
+  --config /etc/vcon-server/vcon-server.toml \
+    | jq -c '{metadata, seq, files, rows, skipped, unread}'
 ```
 
 ```text
@@ -203,16 +193,16 @@ the newest manifest, as below, to see one export and no other.
 stored at or after `--since` and before `--until`, such as one day's:
 `--since 2026-11-05T00:00:00Z --until 2026-11-06T00:00:00Z`.
 
-A vCon may carry any date. Since 0.7.4 a `created_at` or `updated_at` before
-1677 or after 2262, which the column cannot hold, is NULL. Before, one such
-vCon stopped every export at `counts` or `full` that included it.
+A vCon may carry any date. A `created_at` or `updated_at` before 1677 or after
+2262, which the column cannot hold, is NULL.
 
 ## Read it with DuckDB
 
 Download the DuckDB command-line program for the host's CPU and check it
-against the SHA-256 of its release asset:
+against the SHA-256 of its release asset. The first line lets `curl` trust public certificates again:
 
 ```sh
+unset CURL_CA_BUNDLE
 DUCKDB_VERSION=1.5.6
 case "$(uname -m)" in
   x86_64) DUCKDB_ARCH=amd64 DUCKDB_SHA256=6e89deac1ebbc36eed0291caf8b567b030c7b86ac35998f71854e22b3c5d5e2f ;;
@@ -433,3 +423,9 @@ vcon-server: "yesterday" is not an RFC 3339 time such as 2026-11-05T00:00:00Z
 
 A version purged while the export runs is left out and counted in
 `skipped`.
+
+## Next
+
+- [Keep vCons as Parquet files in a bucket](@/docs/parquet-storage.md): the same format for the server's own storage.
+- [Read the audit logs](@/docs/read-audit-logs.md): find who made an export, and when.
+- [Command line](@/docs/command-line.md): every option of `export parquet`.

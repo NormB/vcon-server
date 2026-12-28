@@ -1,68 +1,76 @@
 +++
 title = "Use keys and scopes"
-description = "Make a key for each scope, see what each one may do and what it is refused, and make a key with more than one scope. Every request and its answer is shown."
+description = "Give each program a key that can do only its own job: which scope to choose, how to make the key, and what the server answers when a key may not do something."
 weight = 21
 
 [extra]
 group = "how-to"
 +++
 
-A key holds scopes, and each route needs one scope. This how-to makes a key
-for each of the five tenant scopes a route needs and an operator key. It uses each key on
-the route its scope allows and on one route its scope does not allow.
-[Tenants and keys](@/docs/tenants-and-keys.md) lists every scope and route.
+Give each program and each person a key of its own. A key holds [scopes](@/docs/glossary.md#scope), and a scope
+is the right to do one kind of thing. If a key is lost, you revoke that one, and what it
+could do was limited from the start.
 
-CI runs every command on this page against a live server, after
-[getting started](@/docs/getting-started.md), and checks each answer.
+| Who needs the key | Scope |
+|---|---|
+| a recorder that sends vCons | `write` |
+| a report or an AI agent that reads them | `read` |
+| a program that adds a transcript to a stored vCon | `read` and `write` |
+| a program that deletes vCons, or erases a person's data | `delete` |
+| the legal department: old versions, deleted vCons, holds | `legal` |
+| an auditor | `audit` |
+| a department that manages its own keys | `tenant_admin`: see [its guide](@/docs/tenant-administration.md) |
+| you, to manage tenants | an operator key with `admin` |
+| your monitoring | an operator key with `metrics` |
+
+[Tenants and keys](@/docs/tenants-and-keys.md) lists every scope with its routes. This page
+makes one key for each scope, and shows what it may do and what it is refused.
 
 ## Before you start
 
-- A running server, set up as in [getting started](@/docs/getting-started.md),
-  with the tenant `acme`, and the certificate's copy for clients at
-  `/usr/local/share/vcon-server/ca.pem`.
-- One shell for every step: later steps use variables that earlier steps set.
+You need the server from [getting started](@/docs/getting-started.md), with its tenant `acme`,
+and a shell on the same machine. Use one shell for the whole page: later steps use what
+earlier steps set. `export CURL_CA_BUNDLE=…` tells `curl` which certificate to trust. Leave
+that line out if yours comes from a public authority.
 
 ```sh
 URL=https://vcon.example.com:8443
+export CURL_CA_BUNDLE=/usr/local/share/vcon-server/ca.pem
 CONFIG=/etc/vcon-server/vcon-server.toml
-TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG | jq -r 'select(.name == "acme") | .id')
+TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG \
+  | jq -r 'select(.name == "acme") | .id')
 ```
 
 ## Make a key for each scope
 
-A tenant key belongs to one tenant and holds any of `write`, `read`,
-`delete`, `legal`, `audit` and `tenant_admin`. `tenant_admin` is the scope of a
-tenant's administrator and has
-[a how-to of its own](@/docs/tenant-administration.md), so this page leaves it out.
-Make one key for each of the others, labeled with its
-scope. `key create` runs beside the server; the loop is bash (`declare` and
-`${scope^^}` are not in `sh`):
+A key of a [tenant](@/docs/glossary.md#tenant) is made on the server's host, with the server running or not.
+You give it its scopes, and a label that says who holds it. The answer shows the
+key once. This loop makes one for each scope. It is written for bash:
 
 ```bash
 for scope in write read delete legal audit; do
-  token=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope $scope --label "scopes-$scope" \
-    --config $CONFIG | jq -r .token)
+  token=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope $scope \
+    --label "scopes-$scope" --config $CONFIG | jq -r .token)
   declare "KEY_${scope^^}=$token"
 done
 ```
 
-That sets `KEY_WRITE`, `KEY_READ`, `KEY_DELETE`, `KEY_LEGAL` and `KEY_AUDIT`.
-An operator key belongs to no tenant and holds `admin`, or, for a metrics
-scraper, `metrics` alone (see [metrics](@/docs/http-api.md#metrics)), or,
-since 0.6.2, for reading the server as one of a fleet, `inventory` alone (see
-[the inventory](@/docs/http-api.md#inventory)). It is
-made on the server's host only, never over HTTP:
+Now `KEY_WRITE`, `KEY_READ`, `KEY_DELETE`, `KEY_LEGAL` and `KEY_AUDIT` are set. Each key ends
+after 90 days. `--expires-days` sets another number.
+
+An [operator key](@/docs/glossary.md#operator-key) belongs to no tenant. It can be made here only, never over HTTP:
 
 ```sh
-KEY_ADMIN=$(sudo -u vcon vcon-server key create --operator --label scopes-admin --config $CONFIG | jq -r .token)
+KEY_ADMIN=$(sudo -u vcon vcon-server key create --operator \
+  --label scopes-admin --config $CONFIG | jq -r .token)
 ```
 
 ## Ask a key what it holds
 
-`GET /key` answers any valid key with its own id, tenant and scopes:
+Not sure which key you hold? `GET /key` tells you its id, its tenant and its scopes:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/key" -H "Authorization: Bearer $KEY_LEGAL"
+curl -sS "$URL/key" -H "Authorization: Bearer $KEY_LEGAL"
 ```
 
 ```text
@@ -72,7 +80,7 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/key" -H "Authorizati
 An operator key's `tenant` is `null`:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/key" -H "Authorization: Bearer $KEY_ADMIN"
+curl -sS "$URL/key" -H "Authorization: Bearer $KEY_ADMIN"
 ```
 
 ```text
@@ -81,28 +89,16 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/key" -H "Authorizati
 
 ## write: store and replace
 
-The vCons on this page get their `uuid` from `uuid_v8`, the bash function
-of [store your first vCon](@/docs/first-vcon.md#write-a-vcon): a version 8
-uuid, as draft -05 asks:
-
-```bash
-uuid_v8() {
-  local h u
-  h=$(printf %s "$HOSTNAME" | sha1sum | cut -c1-16)
-  u=$(printf '%012x8%03x%016x' "$(date +%s%3N)" $((RANDOM % 4096)) \
-    $(((16#$h >> 2) & 0x3fffffffffffffff | 0x8000000000000000)))
-  echo "${u:0:8}-${u:8:4}-${u:12:4}-${u:16:4}-${u:20:12}"
-}
-```
-
-The write key stores a vCon:
+The write key stores a vCon. The first line makes a new uuid for this page. For real vCons,
+[make one from the time](@/docs/first-vcon.md#write-a-vcon):
 
 ```sh
-UUID=$(uuid_v8)
-printf '{"vcon":"0.5.0","uuid":"%s","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550102"}],"dialog":[],"attachments":[],"analysis":[]}' \
+UUID=01a2b7e8-aa01-8$(openssl rand -hex 2 | cut -c2-)-bb82-041452eb905f
+printf '{"vcon":"0.5.0","uuid":"%s","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550102"}]}' \
   "$UUID" > scopes.vcon
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" \
-  -H "Authorization: Bearer $KEY_WRITE" -H "Content-Type: application/vcon" --data-binary @scopes.vcon
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" \
+  -H "Authorization: Bearer $KEY_WRITE" -H "Content-Type: application/vcon" \
+  --data-binary @scopes.vcon
 ```
 
 ```text
@@ -112,7 +108,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 It cannot read one back:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY_WRITE"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons/$UUID" \
+  -H "Authorization: Bearer $KEY_WRITE"
 ```
 
 ```text
@@ -124,8 +121,10 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 The read key reads the vCon and lists the tenant's vCons:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY_READ"
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" -H "Authorization: Bearer $KEY_READ" | jq -r --arg u "$UUID" '.vcons[] | select(.uuid == $u) | .uuid'
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons/$UUID" \
+  -H "Authorization: Bearer $KEY_READ"
+curl -sS "$URL/vcons" -H "Authorization: Bearer $KEY_READ" \
+  | jq -r --arg u "$UUID" '.vcons[] | select(.uuid == $u) | .uuid'
 ```
 
 ```text
@@ -136,8 +135,9 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" -H "Authoriza
 It cannot store one:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" \
-  -H "Authorization: Bearer $KEY_READ" -H "Content-Type: application/vcon" --data-binary @scopes.vcon
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" \
+  -H "Authorization: Bearer $KEY_READ" -H "Content-Type: application/vcon" \
+  --data-binary @scopes.vcon
 ```
 
 ```text
@@ -149,8 +149,10 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 The read key cannot delete the vCon. The delete key can:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem -X DELETE "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY_READ"
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem -X DELETE "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY_DELETE"
+curl -sS -o /dev/null -w '%{http_code}\n' -X DELETE "$URL/vcons/$UUID" \
+  -H "Authorization: Bearer $KEY_READ"
+curl -sS -o /dev/null -w '%{http_code}\n' -X DELETE "$URL/vcons/$UUID" \
+  -H "Authorization: Bearer $KEY_DELETE"
 ```
 
 ```text
@@ -161,8 +163,10 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 The delete key cannot read what it deleted, and neither can the read key:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY_DELETE"
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY_READ"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons/$UUID" \
+  -H "Authorization: Bearer $KEY_DELETE"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons/$UUID" \
+  -H "Authorization: Bearer $KEY_READ"
 ```
 
 ```text
@@ -172,12 +176,12 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 
 ## legal: read what was deleted, hold it, restore it
 
-The `legal` scope reaches the `/legal/` routes. They read a deleted vCon,
-list its versions, hold it, and restore it. The legal key reads the deleted
-vCon. `vcon-state` says it is deleted:
+A deleted vCon is hidden first, and destroyed later. Until then the legal key can read it.
+The header `vcon-state` says that it is deleted:
 
 ```sh
-curl -sS -i --cacert /usr/local/share/vcon-server/ca.pem "$URL/legal/vcons/$UUID" -H "Authorization: Bearer $KEY_LEGAL" | grep -i -e '^HTTP' -e '^vcon-state'
+curl -sS -i "$URL/legal/vcons/$UUID" \
+  -H "Authorization: Bearer $KEY_LEGAL" | grep -i -e '^HTTP' -e '^vcon-state'
 ```
 
 ```text
@@ -188,20 +192,24 @@ vcon-state: deleted
 It lists the vCon's kept versions, oldest first:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/legal/vcons/$UUID/versions" -H "Authorization: Bearer $KEY_LEGAL" | jq -c '.[] | {current, hidden: (.hidden_at != null)}'
+curl -sS "$URL/legal/vcons/$UUID/versions" -H "Authorization: Bearer $KEY_LEGAL" \
+  | jq -c '.[] | {current, hidden: (.hidden_at != null)}'
 ```
 
 ```text
 {"current":false,"hidden":true}
 ```
 
-A legal hold keeps every version of the uuid from being purged, whatever its
-retention period. Hold it, restore it, and release the hold:
+A [legal hold](@/docs/glossary.md#legal-hold) keeps every version of the uuid from being [purged](@/docs/glossary.md#purge), whatever its
+[retention period](@/docs/glossary.md#retention-period). Hold it, restore it, and release the hold:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem -X PUT "$URL/legal/vcons/$UUID/hold" -H "Authorization: Bearer $KEY_LEGAL"
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem -X POST "$URL/legal/vcons/$UUID/restore" -H "Authorization: Bearer $KEY_LEGAL"
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem -X DELETE "$URL/legal/vcons/$UUID/hold" -H "Authorization: Bearer $KEY_LEGAL"
+curl -sS -o /dev/null -w '%{http_code}\n' -X PUT "$URL/legal/vcons/$UUID/hold" \
+  -H "Authorization: Bearer $KEY_LEGAL"
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST "$URL/legal/vcons/$UUID/restore" \
+  -H "Authorization: Bearer $KEY_LEGAL"
+curl -sS -o /dev/null -w '%{http_code}\n' -X DELETE "$URL/legal/vcons/$UUID/hold" \
+  -H "Authorization: Bearer $KEY_LEGAL"
 ```
 
 ```text
@@ -213,7 +221,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 The restored vCon is live again for the read key:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY_READ"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons/$UUID" \
+  -H "Authorization: Bearer $KEY_READ"
 ```
 
 ```text
@@ -223,7 +232,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 The read key cannot use the legal routes:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/legal/vcons/$UUID" -H "Authorization: Bearer $KEY_READ"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/legal/vcons/$UUID" \
+  -H "Authorization: Bearer $KEY_READ"
 ```
 
 ```text
@@ -235,12 +245,12 @@ deleted vCon is purged and what a hold stops.
 
 ## audit: the tenant's audit log
 
-The audit key reads the tenant's audit log, one JSON record a line, oldest
+The audit key reads the tenant's [audit log](@/docs/glossary.md#audit-log), one JSON record a line, oldest
 first. Each request above is in it, refusals included. The hold, the
 restore and the release are recorded as `hold`, `restore` and `release`:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit?limit=10000" -H "Authorization: Bearer $KEY_AUDIT" \
+curl -sS "$URL/audit?limit=10000" -H "Authorization: Bearer $KEY_AUDIT" \
   | jq -c 'select(.action == "hold" or .action == "restore" or .action == "release") | {action, status}'
 ```
 
@@ -253,7 +263,7 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit?limit=10000" -
 A key without `audit` is refused:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit" -H "Authorization: Bearer $KEY_LEGAL"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/audit" -H "Authorization: Bearer $KEY_LEGAL"
 ```
 
 ```text
@@ -267,7 +277,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 The operator key lists the tenants:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/admin/tenants" -H "Authorization: Bearer $KEY_ADMIN" | jq -r '.[].name'
+curl -sS "$URL/admin/tenants" -H "Authorization: Bearer $KEY_ADMIN" | jq -r '.[].name'
 ```
 
 ```text
@@ -277,8 +287,9 @@ acme
 It cannot read a vCon, and a tenant key cannot use the admin routes:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" -H "Authorization: Bearer $KEY_ADMIN"
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/admin/tenants" -H "Authorization: Bearer $KEY_AUDIT"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" -H "Authorization: Bearer $KEY_ADMIN"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/admin/tenants" \
+  -H "Authorization: Bearer $KEY_AUDIT"
 ```
 
 ```text
@@ -288,23 +299,22 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 
 ## A key with more than one scope
 
-A producer that stores vCons and reads them back needs `write` and `read`.
-Give `--scope` once for each:
+A program that adds a transcript reads the vCon first, and then writes it. Give `--scope`
+once for each:
 
 ```sh
-KEY_RW=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope write --scope read --label scopes-rw \
+KEY_RW=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope write --scope read \
+  --label scopes-rw \
   --config $CONFIG | jq -r .token)
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/key" -H "Authorization: Bearer $KEY_RW" | jq -c .scopes
+curl -sS "$URL/key" -H "Authorization: Bearer $KEY_RW" | jq -c .scopes
 ```
 
 ```text
 ["write","read"]
 ```
 
-Give each producer, reader and process its own key, with only the scopes it
-needs and a label that names who holds it. A request whose key lacks the
-scope is refused with [`forbidden`](@/problems/forbidden.md), and the audit
-log records the refusal.
+A request with a key that lacks the scope answers
+[`forbidden`](@/problems/forbidden.md), and the audit log keeps the refusal.
 
 ## When a step fails
 
@@ -320,12 +330,21 @@ log records the refusal.
 
 ## Clean up
 
-Revoke the keys this page made. `key revoke` runs beside the server:
+Revoke the keys of this page:
 
 ```sh
-sudo -u vcon vcon-server key list --config $CONFIG | jq -r 'select(.label | startswith("scopes-")) | .id' \
+sudo -u vcon vcon-server key list --config $CONFIG \
+  | jq -r 'select(.label | startswith("scopes-")) | .id' \
   | while read -r id; do sudo -u vcon vcon-server key revoke "$id" --config $CONFIG; done
-sudo -u vcon vcon-server key list --config $CONFIG | jq -r 'select(.label | startswith("scopes-")) | select(.revoked_at == null) | .label'
+sudo -u vcon vcon-server key list --config $CONFIG \
+  | jq -r 'select(.label | startswith("scopes-")) | select(.revoked_at == null) | .label'
+unset CURL_CA_BUNDLE
 ```
 
-The second command prints nothing: no key from this page is left unrevoked.
+The second command prints nothing: no key of this page is left.
+
+## Next
+
+- [Send vCons from a program](@/docs/producers.md) with a key that may only write.
+- [Replace a key](@/docs/rotate-keys.md) before it ends, without a gap.
+- [Let a department manage its own keys](@/docs/tenant-administration.md).

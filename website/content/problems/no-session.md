@@ -40,8 +40,8 @@ curl -sS "$URL/key" -H "Authorization: Bearer $KEY" | jq -c .scopes
 ```
 
 **In a browser,** sign in again, once a release offers it. A session ends 15
-minutes after its last use and 8 hours after its start; a tenant can set less. It
-also ends when the user signs out, when the roles of the user or the role cap of
+minutes after its last use and 8 hours after its start; a [tenant](@/docs/glossary.md#tenant) can set less. It
+also ends when the user signs out, when the roles of the user or the [role cap](@/docs/glossary.md#role) of
 the tenant change, when the user is deactivated and when the tenant is removed. The
 answer is the same for all of these, so that a stranger learns nothing from it.
 

@@ -92,9 +92,7 @@ Where the code differs from the design or settles what it left open:
   `redacted_strings`, make the rewrite refuse with `erasure-unsupported`: the server cannot tell which one is meant.
 - **No storage quota refuses an erasure.** Since 0.6.5 none is asked: the
   one version left takes the place of every other, and a tenant that is full
-  must be able to erase. Releases 0.4.24 to 0.6.4 did not count the version
-  replaced as freed, and refused a full tenant's vCon of one version with
-  507 `quota-exceeded`.
+  must be able to erase.
 - **The masked view is unchanged.** An erased party is `{}`, which the masked
   view shows as "no number, address or name", the line it shows for any party
   that holds none of those. A party a producer stored as `{}` cannot be told

@@ -7,16 +7,16 @@ weight = 35
 group = "how-to"
 +++
 
-`vcon-server tui` shows a tenant's vCons in a terminal: each vCon's uuid,
+`vcon-server tui` shows a [tenant](@/docs/glossary.md#tenant)'s [vCons](@/docs/glossary.md#vcon) in a terminal: each vCon's uuid,
 when the server first stored it and when it last changed, newest first. It
 reads them from a running server over HTTPS with one API key.
 
 {{ <tui_screen name="list" label="What the command shows after a start that works, in a terminal of 80 columns by 24 lines: the list of a tenant's vCons, one on each line with its uuid and two times, under a first line with the server's address, the tenant's id and the word connected." /> }}
 
-Press Enter on a vCon to see its version, its times and its masked view:
+Press Enter on a vCon to see its version, its times and its [masked view](@/docs/glossary.md#masked-view):
 what it holds, with every name, subject, full number, address and content
 hidden. A reveal key then shows one part of it, and the server records each
-reveal in the tenant's audit log. [Keys](#keys) lists every key. The command
+reveal in the tenant's [audit log](@/docs/glossary.md#audit-log). [Keys](#keys) lists every key. The command
 reads and never writes. For a tenant that requires consent for reads, the
 command asks for a purpose when the server wants one:
 [read under consent](#read-under-consent).
@@ -99,7 +99,7 @@ and holds a key that can only read.
 | One shell for the steps | both | Later steps use variables that earlier steps set. |
 
 The screens on this page are those of releases 0.4.23 to 0.7.5. Releases
-0.4.7 to 0.4.22 have no consent prompt, no consent record (`c`) and no
+0.4.7 to 0.4.22 have no consent prompt, no [consent record](@/docs/glossary.md#consent-record) (`c`) and no
 consent refusal screen, and before 0.4.20 the command takes the client
 file with `--config`. Releases 0.4.5 and 0.4.6 have no masked view and no
 reveal keys: they show an opened vCon's metadata only. Earlier releases
@@ -392,7 +392,7 @@ writes, and never the entry's `orig`. The whole vCon is shown as stored,
 under lines that name each redacted string, such as
 `__REDACTED_REF_1 is [redacted FIN_ID_NUM]`: it is the one reveal that shows
 an `orig`. It reads `GET /vcons/{uuid}?reveal=all` with the key's `read`
-scope and is recorded as `reveal_all`; the server has no scope for `orig`
+[scope](@/docs/glossary.md#scope) and is recorded as `reveal_all`; the server has no scope for `orig`
 alone.
 
 ### Read under consent
@@ -704,7 +704,7 @@ check. A changed `ca` is read at the next start.
 
 ### An operator key
 
-**When.** The token in `key_file` is an operator key's. Operator keys
+**When.** The token in `key_file` is an [operator key](@/docs/glossary.md#operator-key)'s. Operator keys
 manage tenants and read no vCon.
 
 {{ <tui_screen name="operator-key" label="An operator key: the first line says no tenant (operator key) and connected, and the middle says Could not list vCons: this is an operator key, which reaches no vCon: use a tenant key with the read scope. Then Press q to quit., and the last line says ? help and q quit." /> }}
@@ -725,7 +725,7 @@ put its token in `key_file` and start the command again.
 ### A key without the read scope
 
 **When.** The token is a tenant key's and the key does not hold the
-`read` scope, for example a producer's key with `write` alone.
+`read` scope, for example a [producer](@/docs/glossary.md#producer)'s key with `write` alone.
 
 {{ <tui_screen name="no-read-scope" label="A tenant key without the read scope: the first line names the tenant and says connected, and the middle says Could not list vCons: this key lacks the read scope: use a tenant key that holds it. Then Press q to quit., and the last line says ? help and q quit." /> }}
 

@@ -1,6 +1,6 @@
 +++
 title = "Run it in a container"
-description = "Build a container image from a checked release, keep the configuration and the data in volumes, allow the server to lock its memory, make the first keys, run it, back it up, and stop it, with Docker or Docker Compose."
+description = "Run vcon-server with Docker Compose: build an image from a checked release, keep the data in volumes, make the first keys, start it, back it up, and update it. Plain docker run works too."
 weight = 29
 
 [extra]
@@ -8,24 +8,23 @@ group = "how-to"
 recording_law = true
 +++
 
-The server runs in a container as it runs on a host, with one difference: a
-container's memory-lock limit is a ceiling that nothing inside it can raise.
-The server locks all of its memory at start and refuses to start if it
-cannot, so every container that runs `vcon-server` needs
-`--ulimit memlock=-1`.
+This page starts the server as a Compose service. At the end you have one container that starts again after a
+reboot, and three volumes that hold everything worth keeping:
 
-This how-to builds an image from a [release](@/docs/install.md#download-a-release),
-checked against its checksum while it is built. It keeps the configuration,
-the data and the backups in three named volumes, and runs the server with
-Docker, then with Docker Compose.
+| Volume | Holds | If you lose it, you lose |
+|---|---|---|
+| `vcon-etc` | the configuration, the certificate and the [master key](@/docs/glossary.md#master-key) | every vCon, because nothing else opens them |
+| `vcon-data` | the vCons, the keys and the logs, all encrypted | what was stored since the last backup |
+| `vcon-backup` | the backups | nothing, while the server is well |
 
-CI runs every command on this page with Docker on each push to `main`, each
-night and on each release pull request, and checks each answer.
+**One thing is different from other containers.** The server locks its memory, so that no key can reach the swap
+space, and it refuses to start if it cannot. Docker sets a low limit for that, and nothing inside a container can
+raise it. So the service needs `ulimits: memlock: -1`, and each `docker run` needs `--ulimit memlock=-1`.
 
 ## Before you start
 
-- Docker, and a user that may run it (a member of the `docker` group, or
-  root). `docker version` answers.
+- Docker with Compose, and a user that may run it (a member of the `docker` group, or
+  root). `docker compose version` answers.
 - `openssl`, `curl` and `jq` on the host, for the certificate and the checks.
   On Debian or Ubuntu: `sudo apt-get install -y openssl curl jq`.
 - One shell for every step: later steps use variables that earlier steps set.
@@ -68,10 +67,11 @@ ENTRYPOINT ["vcon-server"]
 CMD ["serve", "--config", "/etc/vcon-server/vcon-server.toml"]
 ```
 
-Build it, naming the version:
+Build it, naming the version. `export` is for Compose, which reads `VERSION` later:
 
 ```sh
 VERSION=0.7.5
+export VERSION
 docker build -q --build-arg VERSION=$VERSION -t vcon-server:$VERSION . >/dev/null
 docker run --rm vcon-server:$VERSION -V
 ```
@@ -143,10 +143,9 @@ rm privkey.pem
 ```
 
 The copy at `/usr/local/share/vcon-server/container-ca.pem` is for clients on
-this host: the `curl` commands below pass it by its absolute path, so they
-work from any directory. "Remove everything" deletes it.
+this host. "Remove everything" deletes it.
 
-Write the configuration, the same as on a host, and copy it in:
+Write the configuration, the same as on a host, and copy it in. The last command shows what is there:
 
 <!-- docs-test: file vcon-server.toml -->
 ```toml
@@ -173,7 +172,7 @@ vcs --entrypoint ls vcon-server:$VERSION -l /etc/vcon-server | awk 'NR > 1 { pri
 
 ## Make the first tenant and its keys
 
-`tenant create` runs only while no server does, so make the first tenant
+`tenant create` runs only while no server does, so make the first [tenant](@/docs/glossary.md#tenant)
 before you start one:
 
 ```sh
@@ -189,38 +188,40 @@ vcs vcon-server:$VERSION key list --config /etc/vcon-server/vcon-server.toml | j
 {"label":"monitor","scopes":["metrics"]}
 ```
 
-## Without the memory-lock limit
+## Start it with Compose
 
-A container started without `--ulimit memlock=-1` cannot lock the memory,
-and every command, `serve` included, refuses:
+Save this as `compose.yaml`. The volumes are the ones made above, so Compose uses them as they are
+(`external: true`):
 
-<!-- docs-test: exit 1 -->
-```sh
-docker run --rm -v vcon-etc:/etc/vcon-server -v vcon-data:/var/lib/vcon-server \
-  vcon-server:$VERSION check --config /etc/vcon-server/vcon-server.toml
+<!-- docs-test: file compose.yaml -->
+```yaml
+services:
+  vcon-server:
+    image: vcon-server:${VERSION}
+    container_name: vcon-server
+    restart: unless-stopped
+    ulimits:
+      memlock: -1
+    ports:
+      - "8443:8443"
+    volumes:
+      - vcon-etc:/etc/vcon-server
+      - vcon-data:/var/lib/vcon-server
+      - vcon-backup:/backup
+volumes:
+  vcon-etc:
+    external: true
+  vcon-data:
+    external: true
+  vcon-backup:
+    external: true
 ```
 
-```text
-vcon-server: memory cannot be locked: Cannot allocate memory (os error 12); allow it, for example LimitMEMLOCK=infinity
-```
-
-## Run the server
-
-Start it in the background, publishing port 8443. `--restart unless-stopped`
-starts it again after a crash or a reboot of the host:
+Start it, and wait until its log says that it is ready:
 
 ```sh
-docker run -d --name vcon-server --restart unless-stopped --ulimit memlock=-1 -p 8443:8443 \
-  -v vcon-etc:/etc/vcon-server -v vcon-data:/var/lib/vcon-server -v vcon-backup:/backup \
-  vcon-server:$VERSION >/dev/null
+docker compose up -d --quiet-pull 2>/dev/null
 timeout 30 sh -c 'until docker logs vcon-server 2>&1 | grep -q "purge sweep"; do sleep 1; done'
-```
-
-From 0.4.7 the server logs `serving` before the first purge sweep's line;
-release 0.4.6 can log the sweep's line first. The lines of `serve`:
-
-<!-- docs-test: since 0.4.7 -->
-```sh
 docker logs vcon-server 2>&1 | grep vcon_server::serve
 ```
 
@@ -229,16 +230,17 @@ docker logs vcon-server 2>&1 | grep vcon_server::serve
 <time>  INFO vcon_server::serve: purge sweep purged=0 <the other counts>
 ```
 
-The server logs to standard error, which `docker logs` shows.
-
 ## Check that it answers
 
-The certificate names `vcon.example.com`. `--resolve` points that name at
-this host for one request, without a DNS entry:
+The certificate is for `vcon.example.com`, a name that no DNS knows. `ask` is `curl` that looks for that name on this
+host and trusts the certificate:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/container-ca.pem --resolve vcon.example.com:8443:127.0.0.1 \
-  https://vcon.example.com:8443/health -H "Authorization: Bearer $MONITOR"
+ask() {
+  curl -sS --cacert /usr/local/share/vcon-server/container-ca.pem \
+    --resolve vcon.example.com:8443:127.0.0.1 "$@"
+}
+ask https://vcon.example.com:8443/health -H "Authorization: Bearer $MONITOR"
 ```
 
 ```text
@@ -260,9 +262,8 @@ docker exec vcon-server vcon-server key list --tenant "$TENANT" --config /etc/vc
 recorder-1
 ```
 
-[Store your first vCon](@/docs/first-vcon.md) works the same against this
-server, with `--resolve vcon.example.com:8443:127.0.0.1` added to each
-`curl`.
+Now [store your first vCon](@/docs/first-vcon.md). It works the same against this server, with `ask` in place of
+`curl -sS`.
 
 ## Back it up
 
@@ -279,7 +280,7 @@ vcon-server: warning: this backup is not sealed: <what that means, and where to 
 {"tenants":1,"tries":1,"versions":0}
 ```
 
-The warning, since 0.7.0, says that this copy is a plain one: see
+The warning says that this copy is a plain one: see
 [seal backups to a custodian](@/docs/sealed-backups.md).
 
 Copy the backup volume off the host, and the master key apart from it.
@@ -309,75 +310,68 @@ The data stays in its volume. Start the same container again:
 
 ```sh
 docker start vcon-server >/dev/null
-timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/container-ca.pem --resolve vcon.example.com:8443:127.0.0.1 https://vcon.example.com:8443/health; do sleep 1; done'
-curl -sS --cacert /usr/local/share/vcon-server/container-ca.pem --resolve vcon.example.com:8443:127.0.0.1 \
-  https://vcon.example.com:8443/health -H "Authorization: Bearer $MONITOR"
+for try in $(seq 30); do
+  ask -o /dev/null https://vcon.example.com:8443/health 2>/dev/null && break
+  sleep 1
+done
+ask https://vcon.example.com:8443/health -H "Authorization: Bearer $MONITOR"
 ```
 
 ```text
 {"status":"ok"}
 ```
 
-## Or with Docker Compose
+## Move to a new release
 
-The same container as a Compose service. The volumes are the ones made
-above, so Compose uses them as they are (`external: true`). Save this as
-`compose.yaml`:
+Read [what is different](@/docs/upgrading.md) in it, and make a backup. Then set the new number, build the image, and
+start the service again. The volumes stay as they are:
 
-<!-- docs-test: file compose.yaml -->
-```yaml
-services:
-  vcon-server:
-    image: vcon-server:${VERSION}
-    restart: unless-stopped
-    ulimits:
-      memlock: -1
-    ports:
-      - "8443:8443"
-    volumes:
-      - vcon-etc:/etc/vcon-server
-      - vcon-data:/var/lib/vcon-server
-      - vcon-backup:/backup
-volumes:
-  vcon-etc:
-    external: true
-  vcon-data:
-    external: true
-  vcon-backup:
-    external: true
+<!-- docs-test: skip there is one version on this page -->
+```sh
+export VERSION=<the new version>
+docker build -q --build-arg VERSION=$VERSION -t vcon-server:$VERSION . >/dev/null
+docker compose up -d
 ```
 
-Remove the container started by hand, then start the service. Compose reads
-`VERSION` from the environment, which `env` sets for it:
+## Or with docker run
+
+The same container without Compose. First remove the one that Compose made. The volumes stay:
 
 ```sh
-docker rm -f vcon-server >/dev/null
-env VERSION=$VERSION docker compose up -d --quiet-pull 2>/dev/null
-timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/container-ca.pem --resolve vcon.example.com:8443:127.0.0.1 https://vcon.example.com:8443/health; do sleep 1; done'
-curl -sS --cacert /usr/local/share/vcon-server/container-ca.pem --resolve vcon.example.com:8443:127.0.0.1 \
-  https://vcon.example.com:8443/health -H "Authorization: Bearer $MONITOR"
+docker compose down 2>/dev/null
+docker run -d --name vcon-server --restart unless-stopped --ulimit memlock=-1 -p 8443:8443 \
+  -v vcon-etc:/etc/vcon-server -v vcon-data:/var/lib/vcon-server -v vcon-backup:/backup \
+  vcon-server:$VERSION >/dev/null
+for try in $(seq 30); do
+  ask -o /dev/null https://vcon.example.com:8443/health 2>/dev/null && break
+  sleep 1
+done
+ask https://vcon.example.com:8443/health -H "Authorization: Bearer $MONITOR"
 ```
 
 ```text
 {"status":"ok"}
 ```
 
-Stop and remove the service. The volumes stay:
+## Without the memory-lock limit
 
+A container started without `--ulimit memlock=-1` cannot lock the memory,
+and every command, `serve` included, refuses:
+
+<!-- docs-test: exit 1 -->
 ```sh
-env VERSION=$VERSION docker compose down 2>/dev/null
-docker volume inspect vcon-data | jq -r '.[].Name'
+docker run --rm -v vcon-etc:/etc/vcon-server -v vcon-data:/var/lib/vcon-server \
+  vcon-server:$VERSION check --config /etc/vcon-server/vcon-server.toml
 ```
 
 ```text
-vcon-data
+vcon-server: memory cannot be locked: Cannot allocate memory (os error 12); allow it, for example LimitMEMLOCK=infinity
 ```
 
 ## With the objects in an S3 bucket
 
-The image above, built from release 0.4.0 or later, can keep its objects
-in an S3 bucket (see [keep vCons in an S3 bucket](@/docs/s3-storage.md));
-release 0.3.0 cannot. For a bucket:
+The server in the container can keep its objects in an S3 bucket too. [Keep vCons in an S3
+bucket](@/docs/s3-storage.md) sets up the bucket, its key and the configuration. For a container:
 
 - put the secret key file and the storage service's certificate authority
   in the `vcon-etc` volume, owned by `vcon` with mode `0400`, and name them
@@ -390,24 +384,20 @@ release 0.3.0 cannot. For a bucket:
   included, reaches the bucket at start (see the
   [command line](@/docs/command-line.md)).
 
-[Keep vCons in an S3 bucket](@/docs/s3-storage.md) sets up the bucket, its
-key and the configuration. This container path was not run by CI.
-
 ## When a step fails
 
 - **`memory cannot be locked: Cannot allocate memory (os error 12)`:** the
   container was started without `--ulimit memlock=-1`; see
   [without the memory-lock limit](#without-the-memory-lock-limit). With
-  Compose, the service needs the `ulimits` entry of the file above.
+  Compose, the service needs the `ulimits` entry of `compose.yaml`.
 - **`docker build` stops at `sha256sum`:** the archive downloaded is not
   the one `SHA256SUMS.txt` names. Build again; if it stops again, do not
   use the archive.
 - **`docker build` stops at `curl` with `404`:** no release has the version
   in `VERSION`. The
   [releases page](https://github.com/NormB/vcon-server/releases) lists them.
-- **`curl: (6) Could not resolve host: vcon.example.com`:** the request has
-  no `--resolve vcon.example.com:8443:127.0.0.1`, and the name is not in
-  DNS.
+- **`curl: (6) Could not resolve host: vcon.example.com`:** the request was
+  made with `curl` and not with `ask`, and the name is not in DNS.
 - **`curl: (7) Failed to connect`:** the container is not running, or port
   8443 is not published. `docker ps` lists it with its ports, and
   `docker logs vcon-server` shows why the server stopped.
@@ -420,9 +410,16 @@ a server you are trying out:
 
 <!-- docs-test: always -->
 ```sh
+docker compose down >/dev/null 2>&1
 docker rm -f vcon-server >/dev/null 2>&1
 docker volume rm vcon-etc vcon-data vcon-backup >/dev/null
 docker image rm vcon-server:$VERSION >/dev/null
 sudo rm -f /usr/local/share/vcon-server/container-ca.pem
 cd .. && rm -r vcon-container
 ```
+
+## Next
+
+- [Store your first vCon](@/docs/first-vcon.md).
+- [Back up and restore](@/docs/backup-and-restore.md): what a restore brings back.
+- [Operations](@/docs/operations.md): what to look at once a week.

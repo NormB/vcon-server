@@ -1399,15 +1399,6 @@ fn the_screens_have_no_tenant_or_address_that_is_not_an_example() {
     }
 }
 
-#[test]
-fn the_home_page_shows_a_screen_the_ui_draws() {
-    let home = read("website/templates/index.html");
-    let drawn: BTreeSet<String> = screens().into_iter().map(|(name, _, _)| name).collect();
-    let names: Vec<String> = shown(&home).into_iter().map(|(name, _)| name).collect();
-    assert_eq!(names, ["list"], "the home page shows the list");
-    assert!(drawn.contains("list"), "which the UI draws");
-}
-
 // The page as a guide.
 
 #[test]

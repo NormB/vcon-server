@@ -28,15 +28,15 @@ recording_law = true
   A missing, malformed, unknown or revoked key is
   [`unauthorized`](@/problems/unauthorized.md) (401); a key past its
   expiry is [`key-expired`](@/problems/key-expired.md) (401); a key without the
-  route's scope is [`forbidden`](@/problems/forbidden.md) (403). See
+  route's [scope](@/docs/glossary.md#scope) is [`forbidden`](@/problems/forbidden.md) (403). See
   [tenants and keys](@/docs/tenants-and-keys.md).
 - **One listener, or two.** By default one address serves every key. On a
   server with an [operator listener](@/docs/operator-listener.md), the
   address in `listen` serves tenant keys only and the address in
-  `operator.listen` serves operator keys only; a valid key at the other
+  `operator.listen` serves [operator keys](@/docs/glossary.md#operator-key) only; a valid key at the other
   address is [`wrong-listener`](@/problems/wrong-listener.md) (403) on
   every route. The operator listener is new in 0.4.3.
-- **A key names its tenant.** No route takes a tenant id for vCons; the
+- **A key names its tenant.** No route takes a tenant id for [vCons](@/docs/glossary.md#vcon); the
   key decides.
 - **MCP** is served at `POST /mcp` on the same listener, with the same keys:
   see [MCP](@/docs/mcp.md).
@@ -119,7 +119,7 @@ tenant whose `voice_metadata` setting is `require`,
 tenant whose `url_fetch` setting is `require`,
 [`url-unfetched`](@/problems/url-unfetched.md) (422) and the rule
 refusals of [files at a url](@/docs/storing-vcons.md#files-at-a-url), or,
-for an encrypted vCon that the tenant's `encrypted_vcons` setting does not
+for an [encrypted vCon](@/docs/glossary.md#encrypted-vcon) that the tenant's `encrypted_vcons` setting does not
 store, [`encrypted-refused`](@/problems/encrypted-refused.md) (422), or,
 for one the tenant's key in `[decryption]` does not open,
 [`undecryptable`](@/problems/undecryptable.md) (422), or, on a server set to
@@ -148,7 +148,7 @@ curl -X PUT $URL/vcons/$UUID \
 
 ### Consent records
 
-A vCon can have one consent record: what it may be read for, kept by the
+A vCon can have one [consent record](@/docs/glossary.md#consent-record): what it may be read for, kept by the
 server beside the vCon and found by its uuid. It is not part of the vCon.
 Setting, replacing or revoking it makes no version and changes no `ETag`,
 and a purge removes it with the vCon. A backup of the catalog holds it;
@@ -246,26 +246,17 @@ A list or a search does not name the vCons it leaves out: `scanned` does not
 count them, no cursor names one, and a purpose that no record lists gives an
 empty list.
 
-One page of a list looks at about 50,000 vCons at most. In 0.7.3 it was as many
-consent records, and vCons without one were passed over uncounted. After that it
+One page of a list looks at about 50,000 vCons at most. After that it
 ends early, with fewer than `limit` or with none, and a `next` to go on with.
 So a page may be empty and still have a `next`: only a `next` of `null` is the
-end. Since 0.7.4 the `next` of an early end is sealed. It holds no time that can
-be read, and is good until the tenant's key is
+end. The `next` of an early end is sealed, and is good until the tenant's key is
 [rotated](@/docs/operations.md#key-rotation): after that it is refused as
 [`bad-query`](@/problems/bad-query.md), and the list begins again without
 `cursor`.
 
-An early end does tell one thing: that the tenant has about 50,000 vCons or
-more between the start of the page and its end. A key that asks again with other
-values of `since` and `until` can learn about when such a number of them was
-stored. It learns no uuid, no single time and no purpose.
-
 The 400 of a list or a search without a purpose says in `detail`
 where the purpose goes, and lists in `purposes` those that the consent records
-in force of the tenant's newest 1,000 vCons name, at most 64. 0.7.3 looks for
-the newest 256 records instead. 0.7.2 and earlier list and search every vCon,
-with or without a purpose.
+in force of the tenant's newest 1,000 vCons name, at most 64.
 
 The check reads the record, then the vCon is read. A record revoked
 between the two does not stop the read already past the check.
@@ -347,7 +338,7 @@ keeps them: a vCon of 0.5.0 is marked
 
 The refusals, each recorded as `erase_party`:
 [`immutable`](@/problems/immutable.md) (409) for a signed or encrypted
-vCon, [`under-hold`](@/problems/under-hold.md) (409) for a legal hold,
+vCon, [`under-hold`](@/problems/under-hold.md) (409) for a [legal hold](@/docs/glossary.md#legal-hold),
 [`party-shared`](@/problems/party-shared.md) (409) when a dialog, session,
 event, analysis or attachment the erasure would touch is shared with another party,
 with the indices in the problem's `shared` member,
@@ -572,8 +563,8 @@ curl -s "$URL/vcons/$UUID?view=masked" -H "Authorization: Bearer $KEY"
 
 From 0.4.8 on, the two legal reads take `view=masked` too:
 `GET /legal/vcons/{uuid}?view=masked` and
-`GET /legal/vcons/{uuid}/versions/{version}?view=masked` answer the masked
-view of the version they read, with its `ETag` and `Vcon-State`. They need
+`GET /legal/vcons/{uuid}/versions/{version}?view=masked` answer the [masked
+view](@/docs/glossary.md#masked-view) of the version they read, with its `ETag` and `Vcon-State`. They need
 the `legal` scope, and each is recorded as `legal_read_masked`, a refused
 one (403, 404, 410) too. Release 0.4.7 refuses `view` on the legal routes
 as `bad-query`.
@@ -585,7 +576,7 @@ curl -s -i "$URL/legal/vcons/$UUID?view=masked" -H "Authorization: Bearer $LEGAL
 
 ## The signature of a stored vCon
 
-From release 0.7.0 the answer to a store or a replace of a signed vCon has
+From release 0.7.0 the answer to a store or a replace of a [signed vCon](@/docs/glossary.md#signed-vcon) has
 the header `Vcon-Signature`: the algorithm the signature names, then, when
 the server [checks signatures](@/docs/configuration.md#signed-vcons), what
 the check found:

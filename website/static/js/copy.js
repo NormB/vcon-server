@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 // A Copy button on each code block of the pages, so a command can be pasted
 // without selecting it by hand. Each block is wrapped in a box the button
-// sits in, at its top right; the terminal UI's screen is a picture of a
-// screen, not a command, and gets none. Without JavaScript, or without the
+// sits in, at its top right, above the code. What a command prints, and the
+// terminal UI's screen, are to be read, not typed, and get none. Without JavaScript, or without the
 // clipboard (a page served over plain HTTP from another host), there is no
 // button. The button says "Copied" for two seconds once the text is on the
 // clipboard; it is a button, so a screen reader reads the new text.
@@ -16,7 +16,7 @@
     var blocks = document.querySelectorAll("pre > code");
     Array.prototype.forEach.call(blocks, function (code) {
       var pre = code.parentElement;
-      if (pre.classList.contains("term-screen") || pre.parentElement.classList.contains("code-wrap")) {
+      if (pre.classList.contains("term-screen") || pre.classList.contains("code-output") || pre.parentElement.classList.contains("code-wrap")) {
         return;
       }
       var wrap = document.createElement("div");

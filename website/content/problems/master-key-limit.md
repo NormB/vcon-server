@@ -10,7 +10,7 @@ no_example = "This page shows no answer. It would need more than four thousand m
 
 ## What happened {#when}
 
-The master key is a file with which the server protects the keys of all tenants. It may
+The [master key](@/docs/glossary.md#master-key) is a file with which the server protects the keys of all [tenants](@/docs/glossary.md#tenant). It may
 be used 4,294,967,296 times (2<sup>32</sup>), and then it is no longer safe to use. This
 one has reached that number, so no tenant can be made and no tenant key can be rotated.
 Storing and reading go on.
@@ -19,7 +19,7 @@ Storing and reading go on.
 
 This is for the operator of the server.
 
-1. See how often the key was used. This needs a key with the scope `metrics`:
+1. See how often the key was used. This needs a key with the [scope](@/docs/glossary.md#scope) `metrics`:
 
    ```sh
    METRICS=$(sudo -u vcon vcon-server key create --operator --scope metrics --label count-uses --config $CONFIG | jq -r .token)

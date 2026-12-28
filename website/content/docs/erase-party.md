@@ -1,83 +1,96 @@
 +++
 title = "Erase one party's data from a stored vCon"
-description = "Erase one party's data from a stored vCon with POST /vcons/{uuid}/erase-party: If-Match and a delete key, the refusal of a shared dialog and its retry, the vCon and its versions after, the audit records, the erasure run again after a restore, and the key rotation that completes the purge."
-weight = 48
+description = "When a person asks you to erase their data: take one person out of a stored vCon, keep the rest, and make sure that no backup brings the data back."
+weight = 46
 
 [extra]
 group = "how-to"
 +++
 
-`POST /vcons/{uuid}/erase-party`, in releases from 0.4.24, removes one
-party's data from the current version of a vCon. The server writes a new
-version in which the party is `{}` and the dialogs, analyses and attachments
-that are the party's keep only the members that name no content, and
-destroys every older version of the vCon in the same commit, as a purge
-does. [Per-party erasure](@/docs/per-party-erasure.md) gives the design and
-what stays after an erasure; [the HTTP API](@/docs/http-api.md#erasing-one-party-s-data)
-gives the route.
+A person asks you to erase their data. They are in a stored vCon, together with somebody else.
+One request takes that person out and keeps the rest.
 
-A copy made before the erasure, such as a backup, still holds the destroyed
-versions until the tenant key and the master key are rotated and the old
-master key is destroyed, and a restore from it brings them back. This page
-restores such a backup and runs the erasure again with
-`vcon-server audit erasures-missing`, then rotates the keys.
+| Data | After the erasure |
+|---|---|
+| The person's name, number and address | gone |
+| What the person said or wrote | gone |
+| A recording of both people | gone for both, if you allow it; otherwise the request is refused |
+| All older versions of the vCon | destroyed, at once |
+| The other people and their parts | as before |
+| **Backups made before** | **still hold everything**, until you [rotate the keys](#complete-the-purge-with-a-key-rotation) |
+| Files at a `url`, exports, copies at other programs | not touched: delete them there |
 
-CI runs every command on this page against a live server, after
-[getting started](@/docs/getting-started.md), and checks each answer.
+**An erasure cannot be undone.** And it is complete only when no old backup can be read any more.
+This page does both parts, on a test vCon. [Per-party erasure](@/docs/per-party-erasure.md)
+explains what goes and what stays in detail.
+
+To remove a whole vCon instead, delete it: see
+[retention and legal holds](@/docs/retention-and-holds.md).
 
 ## Before you start
 
-- A running server of release 0.4.24 or later, set up as in
-  [getting started](@/docs/getting-started.md), with the tenant `acme`, and
-  the certificate's copy for clients at `/usr/local/share/vcon-server/ca.pem`.
-- The vCon to erase from is unsigned and unencrypted, has no `amended_from`
-  member (`amended` in a vCon of 0.4.0), and is under no legal hold: the
-  server refuses the others.
-- One shell for every step: later steps use variables that earlier steps set.
+You need the server from [getting started](@/docs/getting-started.md), with its tenant `acme`,
+and a shell on the same machine. Use one shell for the whole page: later steps use what
+earlier steps set. `export CURL_CA_BUNDLE=…` tells `curl` which certificate to trust. Leave
+that line out if yours comes from a public authority.
+
+The last two parts stop the server, restore a backup and replace the master key. Do them on a
+test server first.
+
+The server refuses to erase from a vCon that is signed or encrypted, that is under a
+[legal hold](@/docs/glossary.md#legal-hold), or that has a member `amended_from`.
 
 ## Make the keys
 
-An erasure needs a key with the `delete` scope. This page also makes a key
-that stores and reads, and a `legal` key that lists the versions a vCon
-keeps. `key create` runs beside the server:
+The erasure needs a key with the [scope](@/docs/glossary.md#scope) `delete`. The other two keys are for this page: one
+stores and reads, and one shows the versions that a vCon keeps:
 
 ```sh
 URL=https://vcon.example.com:8443
-CA=/usr/local/share/vcon-server/ca.pem
+export CURL_CA_BUNDLE=/usr/local/share/vcon-server/ca.pem
 CONFIG=/etc/vcon-server/vcon-server.toml
-TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG | jq -r 'select(.name == "acme") | .id')
-WRITER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope write --scope read --label erase-writer --config $CONFIG | jq -r .token)
-ERASER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope delete --label erase-eraser --config $CONFIG | jq -r .token)
-LEGAL=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope legal --label erase-legal --config $CONFIG | jq -r .token)
+TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG \
+  | jq -r 'select(.name == "acme") | .id')
+WRITER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope write --scope read \
+  --label erase-writer --config $CONFIG | jq -r .token)
+ERASER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope delete \
+  --label erase-eraser --config $CONFIG | jq -r .token)
+LEGAL=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope legal \
+  --label erase-legal --config $CONFIG | jq -r .token)
 ```
 
 ## Store a vCon with two versions
 
-The vCons on this page get their `uuid` from `uuid_v8`, the bash function
-of [store your first vCon](@/docs/first-vcon.md#write-a-vcon): a version 8
-uuid, as draft -05 asks:
-
-```bash
-uuid_v8() {
-  local h u
-  h=$(printf %s "$HOSTNAME" | sha1sum | cut -c1-16)
-  u=$(printf '%012x8%03x%016x' "$(date +%s%3N)" $((RANDOM % 4096)) \
-    $(((16#$h >> 2) & 0x3fffffffffffffff | 0x8000000000000000)))
-  echo "${u:0:8}-${u:8:4}-${u:12:4}-${u:16:4}-${u:20:12}"
-}
-```
-
-The first version has two parties, a caller (party 0) and an agent
-(party 1), and a text of each. Draft -05 asks that a session list every
-dialog; each text here is a session of its own party:
+The vCon has two people: the caller, who is party 0, and the agent, who is party 1. Each of
+them wrote one text. The first line makes a new uuid for this page:
 
 ```sh
-UUID=$(uuid_v8)
-cat > erase-1.vcon <<EOF
-{"vcon":"0.5.0","uuid":"$UUID","created_at":"2026-10-27T12:00:00Z","subject":"a call","parties":[{"tel":"+15555550101","name":"Caller Example"},{"mailto":"agent@example.com","name":"Agent Example"}],"sessions":[{"start":"2026-10-27T12:00:01Z","parties":[0],"dialog":[0]},{"start":"2026-10-27T12:00:02Z","parties":[1],"dialog":[1]}],"dialog":[{"type":"text","start":"2026-10-27T12:00:01Z","parties":0,"mediatype":"text/plain","body":"hello from the caller","encoding":"none"},{"type":"text","start":"2026-10-27T12:00:02Z","parties":1,"mediatype":"text/plain","body":"hello from the agent","encoding":"none"}],"attachments":[],"analysis":[]}
-EOF
-curl -sS -o /dev/null -D erase.headers -w '%{http_code}\n' --cacert $CA "$URL/vcons" \
-  -H "Authorization: Bearer $WRITER" -H "Content-Type: application/vcon" --data-binary @erase-1.vcon
+UUID=01a2b7e8-ad01-8$(openssl rand -hex 2 | cut -c2-)-bb82-041452eb905f
+cat > erase-1.vcon <<END
+{
+  "vcon": "0.5.0",
+  "uuid": "$UUID",
+  "created_at": "2026-10-27T12:00:00Z",
+  "subject": "a call",
+  "parties": [
+    {"tel": "+15555550101", "name": "Caller Example"},
+    {"mailto": "agent@example.com", "name": "Agent Example"}
+  ],
+  "sessions": [
+    {"start": "2026-10-27T12:00:01Z", "parties": [0], "dialog": [0]},
+    {"start": "2026-10-27T12:00:02Z", "parties": [1], "dialog": [1]}
+  ],
+  "dialog": [
+    {"type": "text", "start": "2026-10-27T12:00:01Z", "parties": 0,
+     "mediatype": "text/plain", "body": "hello from the caller", "encoding": "none"},
+    {"type": "text", "start": "2026-10-27T12:00:02Z", "parties": 1,
+     "mediatype": "text/plain", "body": "hello from the agent", "encoding": "none"}
+  ]
+}
+END
+curl -sS -o /dev/null -D erase.headers -w '%{http_code}\n' "$URL/vcons" \
+  -H "Authorization: Bearer $WRITER" -H "Content-Type: application/vcon" \
+  --data-binary @erase-1.vcon
 TAG=$(sed -n 's/^etag: //p' erase.headers | tr -d '\r')
 ```
 
@@ -85,16 +98,22 @@ TAG=$(sed -n 's/^etag: //p' erase.headers | tr -d '\r')
 201
 ```
 
-The second version adds the call's recording, one channel for each party,
-in a session of both. The file stays on a media server; the vCon holds its
-`url`. A replace needs `If-Match` with the current version's tag:
+The second version adds a recording of both. The recording itself is on a media server, and the
+vCon holds its `url`. A new version needs the header `If-Match` with the tag of the version it
+replaces:
 
 ```sh
-jq -c '.dialog += [{"type":"recording","start":"2026-10-27T12:00:03Z","duration":30,"parties":[0,1],"mediatype":"audio/x-wav","url":"https://media.example.com/call.wav","content_hash":"sha512-GLy6IPaIUM1GqzZqfIPZlWjaDsNgNvZM0iCONNThnH0a75fhUM6cYzLZ5GynSbahNBmA_UbvbeNTb9IhDDJVrg"}] | .sessions += [{"start":"2026-10-27T12:00:03Z","parties":[0,1],"dialog":[2]}]' erase-1.vcon > erase-2.vcon
-curl -sS -o /dev/null -D erase.headers -w '%{http_code}\n' --cacert $CA -X PUT "$URL/vcons/$UUID" \
-  -H "Authorization: Bearer $WRITER" -H "Content-Type: application/vcon" -H "If-Match: $TAG" --data-binary @erase-2.vcon
+jq '.dialog += [{"type": "recording", "start": "2026-10-27T12:00:03Z", "duration": 30,
+      "parties": [0, 1], "mediatype": "audio/x-wav",
+      "url": "https://media.example.com/call.wav",
+      "content_hash": "sha512-GLy6IPaIUM1GqzZqfIPZlWjaDsNgNvZM0iCONNThnH0a75fhUM6cYzLZ5GynSbahNBmA_UbvbeNTb9IhDDJVrg"}]
+    | .sessions += [{"start": "2026-10-27T12:00:03Z", "parties": [0, 1], "dialog": [2]}]' \
+  erase-1.vcon > erase-2.vcon
+curl -sS -o /dev/null -D erase.headers -w '%{http_code}\n' -X PUT "$URL/vcons/$UUID" \
+  -H "Authorization: Bearer $WRITER" -H "Content-Type: application/vcon" -H "If-Match: $TAG" \
+  --data-binary @erase-2.vcon
 TAG=$(sed -n 's/^etag: //p' erase.headers | tr -d '\r')
-curl -sS --cacert $CA "$URL/legal/vcons/$UUID/versions" -H "Authorization: Bearer $LEGAL" | jq length
+curl -sS "$URL/legal/vcons/$UUID/versions" -H "Authorization: Bearer $LEGAL" | jq length
 ```
 
 ```text
@@ -104,9 +123,8 @@ curl -sS --cacert $CA "$URL/legal/vcons/$UUID/versions" -H "Authorization: Beare
 
 The server keeps both versions: the first is hidden, the second current.
 
-Take a backup now, before the erasure, to restore
-[below](#run-the-erasure-again-after-a-restore). `backup` runs beside the
-server:
+Make a backup now. It shows [below](#run-the-erasure-again-after-a-restore) what an old backup
+does to an erasure:
 
 ```sh
 sudo install -d -m 0700 -o vcon -g vcon /backup/vcon-server
@@ -121,14 +139,12 @@ vcon-server: warning: this backup is not sealed: <what that means, and where to 
 
 ## Erase party 1
 
-The request names the party by its index in `parties`, and `If-Match`
-names the version the index was read from. The agent shares the recording
-with the caller, so the server refuses with `409`
-[`party-shared`](@/problems/party-shared.md), and lists the shared parts
-in `shared`:
+The agent asks for the erasure. The request names the agent by the place in `parties`, counted
+from 0. `If-Match` holds the tag of the version you read, so you cannot hit another person by
+mistake. The first answer is a refusal, because the agent is in the recording with the caller:
 
 ```sh
-curl -sS --cacert $CA -X POST "$URL/vcons/$UUID/erase-party" \
+curl -sS -X POST "$URL/vcons/$UUID/erase-party" \
   -H "Authorization: Bearer $ERASER" -H "If-Match: $TAG" \
   -H "Content-Type: application/json" -d '{"party": 1}' | jq -c '{status, type, shared}'
 ```
@@ -137,21 +153,23 @@ curl -sS --cacert $CA -X POST "$URL/vcons/$UUID/erase-party" \
 {"status":409,"type":"https://vcon-server.com/problems/party-shared","shared":{"analysis":[],"attachments":[],"dialog":[2],"events":[],"sessions":[]}}
 ```
 
-Nothing changed. The server cannot take one party's voice out of a
-recording, so the choice is to keep the agent's data, or to erase the
-recording's content for both parties. `"shared": "erase"` erases it. The
-answer holds indices and counts only:
+Nothing has changed. `shared` lists the parts that belong to somebody else too, here dialog 2.
+The server cannot take one voice out of a recording. So you decide: keep it, or erase it for
+both. `"shared": "erase"` erases it for both:
 
 ```sh
-curl -sS -D erase.headers --cacert $CA -X POST "$URL/vcons/$UUID/erase-party" \
+curl -sS -D erase.headers -X POST "$URL/vcons/$UUID/erase-party" \
   -H "Authorization: Bearer $ERASER" -H "If-Match: $TAG" \
-  -H "Content-Type: application/json" -d '{"party": 1, "shared": "erase"}' | jq -c 'del(.version)'
+  -H "Content-Type: application/json" -d '{"party": 1, "shared": "erase"}' \
+  | jq -c 'del(.version)'
 ERASED=$(sed -n 's/^etag: //p' erase.headers | tr -d '\r')
 ```
 
 ```text
 {"erased":{"analysis":[],"attachments":[],"dialog":[1,2],"events":[],"sessions":[],"subject":false},"external":[2],"not_attributed":{"analysis":[],"attachments":[],"subject":true},"party":1,"versions_purged":2}
 ```
+
+The answer holds places and numbers, and no data:
 
 - `erased`: the agent's text (dialog 1) and the recording (dialog 2).
 - `external`: dialog 2 had a `url`. The new version drops the link, but the
@@ -180,19 +198,15 @@ version is gone.
 
 ## Read it back
 
-Party 1 is `{}`, in its place, so the indices of the other parts still
-name the right party. The caller and the caller's text are as they were,
-the agent's text and the recording have lost their content, and the new
-version carries a `redacted_from` member of `type` `party-erasure`, the
-member draft -05 has in place of -04's `redacted`. The vCon
-keeps one version, the erasure's:
+The agent is now `{}`. The caller and the caller's text are as before. The agent's text and the
+recording have no content, and `redacted_from` says why. Only this one version is left:
 
 ```sh
-curl -sS --cacert $CA "$URL/vcons/$UUID" -H "Authorization: Bearer $WRITER" -o erased.vcon
+curl -sS "$URL/vcons/$UUID" -H "Authorization: Bearer $WRITER" -o erased.vcon
 jq -c '.parties' erased.vcon
 jq -c '[.dialog[] | has("body") or has("url")]' erased.vcon
 jq -c '.redacted_from' erased.vcon
-curl -sS --cacert $CA "$URL/legal/vcons/$UUID/versions" -H "Authorization: Bearer $LEGAL" \
+curl -sS "$URL/legal/vcons/$UUID/versions" -H "Authorization: Bearer $LEGAL" \
   | jq -c --arg tag "$ERASED" 'length, (.[0].current and ("\"" + .[0].version + "\"") == $tag)'
 ```
 
@@ -206,13 +220,15 @@ true
 
 ## Read the audit records
 
-The tenant's log holds the refusal, one `purge` for each version destroyed,
-and then the erasure, whose `target` is the uuid, `/` and the party's
-index. `audit export` runs beside the server:
+This is your proof for the person who asked. The log shows the refusal, one `purge` for each
+version that was destroyed, and the erasure. Its target is the uuid and the place of the party:
 
 ```sh
 sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
-  | jq -c --arg uuid "$UUID" 'select(.target == $uuid or .target == ($uuid + "/1")) | select(.action == "purge" or .action == "erase_party") | {action, target: (.target | sub("^[^/]*"; "<uuid>")), status}'
+  | jq -c --arg uuid "$UUID" '
+      select(.target == $uuid or .target == ($uuid + "/1"))
+      | select(.action == "purge" or .action == "erase_party")
+      | {action, target: (.target | sub("^[^/]*"; "<uuid>")), status}'
 ```
 
 ```text
@@ -222,40 +238,28 @@ sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
 {"action":"erase_party","target":"<uuid>/1","status":200}
 ```
 
-No record holds the party's data: each names the key that asked, the vCon,
-the party's index and the version. The erasure's record also states a
-`fingerprint` of the party it erased: an HMAC under a key derived from the
-tenant key, which names no one without that key.
-
 ## Run the erasure again after a restore
 
-A restore from the backup taken before the erasure brings the agent's data
-back: it holds both versions and their keys, and none of the records made
-after it. `audit erasures-missing` finds the erasure in an export of the log
-taken before the restore, checks that the party at its index is the one the
-record's fingerprint names, and runs it again. Export the tenant's log
-first:
+An old backup still has the agent's data, and it has no record of the erasure. If you restore it,
+the data is back. `audit erasures-missing` finds such erasures in a copy of the log and does them
+again. So keep a copy of the log outside the server. Make one now:
 
 ```sh
 sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
   | sudo -u vcon tee /backup/vcon-server/erase-log.jsonl >/dev/null
 ```
 
-The restore and the command run with the server stopped. Stop it, under
-systemd:
+Stop the server for the restore. Under systemd:
 
 <!-- docs-test: only systemd -->
 ```sh
 sudo systemctl stop vcon-server
 ```
 
-Or, without systemd, with `vcon-server stop`, which came in 0.6.1. With
-0.6.0 or earlier, stop it with `sudo kill -TERM "$(pidof vcon-server)"`
-and wait until `pidof vcon-server` prints nothing.
+Or, without systemd:
 
 <!-- docs-test: only no-systemd -->
 ```sh
-# since 0.6.1
 sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
 ```
 
@@ -263,18 +267,15 @@ sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
 {"pid":<pid>,"stopped":true}
 ```
 
-Put the backup in place of the data directory, as
-[back up and restore](@/docs/backup-and-restore.md#restore-the-data-directory)
-does:
+Put the backup in the place of the data directory
+([back up and restore](@/docs/backup-and-restore.md#restore-the-data-directory) explains this):
 
 ```sh
 sudo mv /var/lib/vcon-server /var/lib/vcon-server.erased
 sudo cp -a "$BEFORE" /var/lib/vcon-server
 ```
 
-The report names the vCon, the party at the record's index, and whether
-the record's fingerprint matches that party. It changes nothing, and exits
-1 while the erasure is missing:
+Ask what is missing. This changes nothing. The agent is `present` again, and the exit code is 1:
 
 ```sh
 sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
@@ -288,9 +289,8 @@ exit 1
 {"index":1,"vcon":"live","party":"present","fingerprint":"matches","missing":true}
 ```
 
-`--apply` runs it again, with the refusals of the route. The record does
-not say that the erasure allowed the shared recording, so `--erase-shared`
-says it; without it the command reports the `party-shared` refusal:
+`--apply` does the erasure again. The log does not say that the recording may go too, so say it
+with `--erase-shared`:
 
 ```sh
 sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
@@ -302,12 +302,14 @@ sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
 {"index":1,"applied":true}
 ```
 
-The restored log now holds the erasure again, made by the actor `restore`,
-with the purge of each version it destroyed:
+The log shows the second erasure. Its actor is `restore`:
 
 ```sh
 sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
-  | jq -c --arg uuid "$UUID" 'select(.actor == "restore") | select(.target == $uuid or .target == ($uuid + "/1")) | {action, status, fingerprint: (.fingerprint != null)}'
+  | jq -c --arg uuid "$UUID" '
+      select(.actor == "restore")
+      | select(.target == $uuid or .target == ($uuid + "/1"))
+      | {action, status, fingerprint: (.fingerprint != null)}'
 sudo rm -rf /var/lib/vcon-server.erased
 ```
 
@@ -317,50 +319,47 @@ sudo rm -rf /var/lib/vcon-server.erased
 {"action":"erase_party","status":200,"fingerprint":true}
 ```
 
-A record written by 0.4.24 or 0.4.25 has no fingerprint. The command then
-runs it again only with `--trust-index`, once you have read the restored
-vCon and found the person meant at that index. A party whose fingerprint
-differs, as in a vCon replaced after the backup, is never erased by it.
+Each record holds a `fingerprint` of the erased person. It can be made only with the tenant's
+key, and names nobody. The command compares it before it erases, so it never erases another
+person who is now at that place. For a record without a fingerprint, read the vCon yourself, and
+then give `--trust-index`.
 
 ## Complete the purge with a key rotation
 
-The destroyed versions are gone from the live system, but a copy made
-before the erasure, such as a backup, still holds them, readable with the
-tenant key and the master key of that time. Rotating both keys, then
-destroying the old master key, makes such copies unreadable.
+A backup holds the data as it was, sealed with the keys of that time. To make all old backups
+unreadable, you replace both keys and destroy the old master key.
+
+**After this, no backup from before can be restored. Make a new backup at the end.**
 [Revoke and rotate keys](@/docs/rotate-keys.md#rotate-the-tenant-key-and-the-master-key)
 explains each step.
 
-The rotation commands run only with the server stopped, as it is since
-the restore above. `check` counts the erasure's two purges among those that wait for a
-rotation of the tenant key:
+The server is still stopped, as these commands need it. `check` says that two destroyed versions
+wait for a new tenant key:
 
 ```sh
-sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == "acme") | {name, purges_awaiting_rotation}'
+sudo -u vcon vcon-server check --config $CONFIG \
+  | jq -c 'select(.name == "acme") | {name, purges_awaiting_rotation}'
 ```
 
 ```text
 {"name":"acme","purges_awaiting_rotation":2}
 ```
 
-Rotate the tenant key. `rekey tenant` prints nothing, and the purges no
-longer wait:
+Replace the tenant key. The command prints nothing, and then no version waits:
 
 ```sh
 sudo -u vcon vcon-server rekey tenant "$TENANT" --config $CONFIG
-sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == "acme") | {name, purges_awaiting_rotation}'
+sudo -u vcon vcon-server check --config $CONFIG \
+  | jq -c 'select(.name == "acme") | {name, purges_awaiting_rotation}'
 ```
 
 ```text
 {"name":"acme","purges_awaiting_rotation":0}
 ```
 
-Rotate the master key in steps, as in
-[rotate keys](@/docs/rotate-keys.md#rotate-the-tenant-key-and-the-master-key).
-**Run one step at a time, and go on only when it printed what this page
-shows:** only the last step destroys a key, and it refuses unless every
-step before it succeeded. Make a new master key file and check that both
-key files are in place:
+Now the master key. **Do one step at a time. Go on only if it printed what this page shows.**
+Only the last step destroys a key, and it refuses if a step before it failed. Make a new key
+file:
 
 ```sh
 OLD_MASTER=$(sudo sed -n 's/^master_key = "\(.*\)"$/\1/p' $CONFIG)
@@ -374,7 +373,7 @@ sudo test -s "$OLD_MASTER" && sudo test -s "$NEW_MASTER" && echo "both key files
 both key files are in place
 ```
 
-Rotate the master key to it:
+Seal everything under the new key:
 
 ```sh
 sudo -u vcon vcon-server rekey master --new-master "$NEW_MASTER" --config $CONFIG
@@ -385,12 +384,12 @@ vcon-server: warning: no journal of sealed backups was read: <why, and what to l
 {"master_key_id":"<new master key id>","next":"point master_key in the configuration at the new key file, start the server, then destroy every copy of the old master key"}
 ```
 
-Point `master_key` at the new file, and check that everything opens under
-it:
+Name the new file in the configuration, and check that everything opens:
 
 ```sh
 sudo test -s "$NEW_MASTER" && sudo sed -i "s|^master_key = .*|master_key = \"$NEW_MASTER\"|" $CONFIG
-CHECKED=$(sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == null) | {problems}')
+CHECKED=$(sudo -u vcon vcon-server check --config $CONFIG \
+  | jq -c 'select(.name == null) | {problems}')
 echo "$CHECKED"
 ```
 
@@ -398,14 +397,13 @@ echo "$CHECKED"
 {"problems":0}
 ```
 
-While the server is still stopped, back up the new master key and the data
-directory (see [back up and restore](@/docs/backup-and-restore.md)). Then
-start the server, under systemd:
+Back up the new master key and the data directory now, while the server is stopped: see
+[back up and restore](@/docs/backup-and-restore.md). Then start the server. Under systemd:
 
 <!-- docs-test: only systemd -->
 ```sh
 sudo systemctl start vcon-server
-timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+timeout 30 sh -c 'until curl -s -o /dev/null https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
 ```
 
 ```text
@@ -424,13 +422,10 @@ sudo -u vcon vcon-server serve --config /etc/vcon-server/vcon-server.toml
 …
 ```
 
-The erased vCon reads back under the new keys. The erasure that `--apply`
-ran again after the restore wrote its own version, whose `updated_at` is
-the time it ran, as draft -05 asks; in every other member the vCon is the
-one read after the first erasure:
+Read the vCon again. Only `updated_at` differs, because the second erasure made a new version:
 
 ```bash
-curl -sS --cacert $CA "$URL/vcons/$UUID" -H "Authorization: Bearer $WRITER" -o rotated.vcon
+curl -sS "$URL/vcons/$UUID" -H "Authorization: Bearer $WRITER" -o rotated.vcon
 cmp <(jq -c 'del(.updated_at)' rotated.vcon) <(jq -c 'del(.updated_at)' erased.vcon) && echo "the same vCon"
 ```
 
@@ -438,9 +433,8 @@ cmp <(jq -c 'del(.updated_at)' rotated.vcon) <(jq -c 'del(.updated_at)' erased.v
 the same vCon
 ```
 
-Destroy the old master key, only if the configuration names the new key,
-`check` found everything open under it, and the vCon read back the same;
-otherwise nothing is destroyed:
+Destroy the old master key. The command does it only if the configuration names the new key,
+`check` found no problem, and the vCon is the same:
 
 ```bash
 IN_USE=$(sudo sed -n 's/^master_key = "\(.*\)"$/\1/p' $CONFIG)
@@ -457,17 +451,16 @@ fi
 the old master key is destroyed
 ```
 
-Then destroy every other copy of it, backups included.
+Then destroy every other copy of the old master key, those in backups too. From now on, no backup
+from before the erasure can be read.
 
-From this step on, no backup taken before the erasure can be read. Two
-copies are out of its reach: a Parquet export made at the metadata level
-`full` holds names, numbers and addresses in clear, so find the files by the
-`export` records of the tenant's log and remove them
-([exports](@/docs/export-parquet.md)); and with the root key in OpenBao or
-Vault, the backups open until
-[the service's key of their time is deleted](@/docs/openbao-transit.md#what-opens-an-old-backup).
-The test suite plays the erasure and this rotation end to end
-(`crates/vcon-server/tests/rotation.rs`).
+Two kinds of copies are left. Look for them:
+
+- **A Parquet export** with the metadata level `full` holds names and numbers in clear. Find such
+  exports by the `export` records of the tenant's log, and delete the files. See
+  [exports](@/docs/export-parquet.md).
+- **With the root key in OpenBao or Vault**, old backups open until you delete
+  [the key of their time there](@/docs/openbao-transit.md#what-opens-an-old-backup).
 
 ## When a step fails
 
@@ -479,7 +472,7 @@ The test suite plays the erasure and this rotation end to end
   the request had no `If-Match`. Send the current version's tag, which a
   `GET` of the vCon answers in `ETag`.
 - **`503` [`unavailable`](@/problems/unavailable.md) with `Retry-After`:** the
-  tenant's catalog was busy or, since 0.7.4, there was no room for the vCon.
+  tenant's [catalog](@/docs/glossary.md#catalog) was busy or, since 0.7.4, there was no room for the vCon.
   Since 0.7.5 it also says that 16 erasures of the tenant were running, or one
   for each CPU on a server with more. Nothing was erased: send the request again
   after that many seconds.
@@ -508,7 +501,7 @@ The test suite plays the erasure and this rotation end to end
   says why. A record with no fingerprint, or one made under a tenant key
   rotated since the backup, needs `--trust-index` once you have read the
   party at that index; a part shared with another party needs
-  `--erase-shared`; a hold, a signed vCon or a vCon replaced after the
+  `--erase-shared`; a hold, a [signed vCon](@/docs/glossary.md#signed-vcon) or a vCon replaced after the
   backup is not erased.
 - **`the master key is not the one server.sqlite was made under`:** after
   `rekey master`, the configuration still names the old key file. Point
@@ -516,14 +509,22 @@ The test suite plays the erasure and this rotation end to end
 
 ## Clean up
 
-Revoke the keys this page made:
+Revoke the keys, and delete the files:
 
 ```sh
-sudo -u vcon vcon-server key list --config $CONFIG | jq -r 'select(.label | startswith("erase-")) | select(.revoked_at == null) | .id' \
+sudo -u vcon vcon-server key list --config $CONFIG \
+  | jq -r 'select(.label | startswith("erase-")) | select(.revoked_at == null) | .id' \
   | while read -r id; do sudo -u vcon vcon-server key revoke "$id" --config $CONFIG; done
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA "$URL/vcons" -H "Authorization: Bearer $WRITER"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" -H "Authorization: Bearer $WRITER"
+rm erase-1.vcon erase-2.vcon erase.headers erased.vcon rotated.vcon missing.jsonl
+unset CURL_CA_BUNDLE
 ```
 
 ```text
 401
 ```
+
+## Next
+
+- [Delete old vCons on a schedule](@/docs/retention-and-holds.md), so that fewer people have to ask.
+- [Seal backups to a custodian](@/docs/sealed-backups.md).

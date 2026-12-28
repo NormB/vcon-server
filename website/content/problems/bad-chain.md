@@ -52,7 +52,7 @@ jq -c '.signatures[0].header.x5c |= [.]' signed.vcon > repaired.vcon
 
 ### 2. The text is not plain base64
 
-Everything else in a signed vCon is base64url. `x5c` is the exception: here it is plain base64,
+Everything else in a [signed vCon](@/docs/glossary.md#signed-vcon) is base64url. `x5c` is the exception: here it is plain base64,
 with `+`, `/` and `=`. This makes it from a file:
 
 ```sh

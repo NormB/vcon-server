@@ -39,7 +39,7 @@ There is no downgrade from 0.4.4.
 
 ### Security
 
-- **rusqlite 0.42.0.** For RUSTSEC-2026-0459.
+- **rusqlite 0.42.0.** This release contains security fixes.
 
 ### Added
 

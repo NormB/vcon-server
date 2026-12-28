@@ -672,8 +672,7 @@ mod on_a_server {
     fn a_rekey_refuses_to_promote_while_a_version_is_under_the_old_key() {
         let (_db, _database, _s3, space) = space();
         let keys = made(&space);
-        // The rotation's own handle, and that of a server which goes on
-        // after its lock connection was lost.
+        // The rotation's own handle, and a second one on the same catalog.
         let (rotation, server) = (open(&space, &keys), open(&space, &keys));
         let first = store_vcon(&rotation, 1);
         let next = Keys::of(keys.tenant);

@@ -23,7 +23,7 @@ sudo rm -r /etc/vcon-server/decryption
 
 ## What happened {#when}
 
-The operator gave the server a private key of your tenant, so that it can open encrypted vCons
+The operator gave the server a private key of your [tenant](@/docs/glossary.md#tenant), so that it can open [encrypted vCons](@/docs/glossary.md#encrypted-vcon)
 and check them. This one does not open with it. Nothing was stored.
 
 ```sh
@@ -46,7 +46,7 @@ The end of `detail` says which it is.
 ### 1. "no recipient is one this key opens"
 
 The vCon was encrypted for another key, or in a way that the server does not know. Compare the
-public key that the producer uses with the one that belongs to the key of the server. The
+public key that the [producer](@/docs/glossary.md#producer) uses with the one that belongs to the key of the server. The
 operator prints it with:
 
 ```sh

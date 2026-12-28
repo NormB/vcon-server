@@ -1,48 +1,77 @@
 +++
 title = "Audit logs"
-description = "What vcon-server records about each request, where, and what it never records."
+description = "What the server writes down about each request, where it keeps it, what it never writes down, and how you can prove that nobody changed it."
 weight = 53
 
 [extra]
 group = "concepts"
 +++
 
+Who read this vCon, and who deleted it? For each request the server writes a record of who asked for
+what, and how it was answered. Here is one, in an order that is easy to read. The log writes it as one line:
+
+```json
+{
+  "seq": 7,
+  "at": "2026-12-28T15:09:41.302211156Z",
+  "actor": "ab4c54345b8f2cd2",
+  "action": "create",
+  "target": "01a2b7e8-0801-8abc-bb82-041452eb905f",
+  "version": "ba9c621583b3be60c10bbe8d11a1179e",
+  "status": 201,
+  "count": 1,
+  "counted": false,
+  "closes": null,
+  "n": 6,
+  "leaf": "40b0baa026c8ae5b3b912773eb51d24431d0963fe2f2f37c27c0e392499919c7"
+}
+```
+
+| Member | Says |
+|---|---|
+| `seq`, `at` | the number of the record in its log, and when |
+| `actor` | who: here the id of an API key, never the key itself |
+| `action` | what: here a [vCon](@/docs/glossary.md#vcon) was stored |
+| `target`, `version` | on what: the uuid of the vCon, and the version that was made |
+| `status` | how the server answered. A refused request has a record too |
+| `count`, `counted`, `closes` | how many requests the record stands for: see [counted records](#counted-records) |
+| `n`, `leaf` | its place in the log's [hash tree](#the-hash-tree-and-signed-checkpoints), which shows a later change |
+
+To read a log, with the commands, go to [read the audit logs](@/docs/read-audit-logs.md). Every
+action and every member is on [audit log records](@/docs/audit-log-records.md). This page explains how the
+logs work.
+
 ## Two kinds of log
 
-- **Each tenant's log** lives in that tenant's catalog and records every
-  request made with that tenant's keys, refused ones included (but for
-  [the few that are not recorded](#what-is-not-recorded)), the purges of
-  its versions, and each [`export parquet`](@/docs/export-parquet.md) run
-  (action `export`, actor `cli`, status 200 or 500).
-- **The admin log** lives in `server.sqlite` and records administration:
-  tenants made, listed, changed and removed, keys made, listed and revoked,
-  backups, and requests that cannot be tied to a tenant.
+- **Each [tenant](@/docs/glossary.md#tenant) has its own log.** It records every request made with that tenant's
+  keys, also those that are refused, but for [the few that are not recorded](#what-is-not-recorded). It
+  records too what the server does by itself with the tenant's vCons, such as a [purge](@/docs/glossary.md#purge), and
+  each [`export parquet`](@/docs/export-parquet.md) run.
+- **The admin log** records what operators do: tenants made, listed, changed and removed, keys made, listed
+  and revoked, and backups. A request that belongs to no tenant is there too.
 
-A change that concerns a tenant, such as a key made for it, its retention
-changed or its metadata level set, is recorded in the admin log and copied to
-the tenant's own log.
-The admin log's record commits with the change, so a failure between the two
-can lose only the copy; the request then answers
+A change that concerns a tenant, such as a new key for it, is in both. The admin log's record is written
+together with the change. If the copy to the tenant's log then fails, the request answers
 [`audit-failed`](@/problems/audit-failed.md) (503), though the change stands.
 
-A request whose record cannot be written is not carried out: it answers
-[`audit-failed`](@/problems/audit-failed.md). Records are only ever added.
-No route changes them.
+**No record, no action:** a request whose record cannot be written is not carried out, and answers
+[`audit-failed`](@/problems/audit-failed.md). Records are only ever added. No route changes them.
+
+The logs are encrypted with the rest of the data: a tenant's log is in its
+[catalog](@/docs/glossary.md#catalog), and the admin log is in `server.sqlite`.
 
 ## A record
 
-A record is one JSON object with twelve members: its number in the log,
-when, who asked, what was asked, on what, which version, the status
-answered, how many requests it stands for, and four that place it in the
-log's [hash tree](#the-hash-tree-and-signed-checkpoints). A read that named
-a purpose has a thirteenth, `purpose`, and the store of a signed vCon has
-`signer`, which states the `kid`, the `alg` and whether a trusted key
-signed it; an erasure of a party has `fingerprint`, a keyed hash of the
-party erased that names no one without the tenant key; a record with none
-has the twelve. It holds no vCon content, no token, no signature and no
-client address.
-[Audit log records](@/docs/audit-log-records.md#a-record) describes each
-member.
+A record has the twelve members above. Three more appear only where they are needed:
+
+- `purpose`, on a read that named one;
+- `signer`, on the store of a [signed vCon](@/docs/glossary.md#signed-vcon): the `kid`, the `alg`, and whether a trusted
+  key signed it;
+- `fingerprint`, on the erasure of a party: a keyed hash of the party, which names no one without the
+  tenant key.
+
+A record holds no vCon content, no token, no signature and no client address.
+[Audit log records](@/docs/audit-log-records.md#a-record) describes each member.
 
 ### A uuid can hold the time of a call
 
@@ -66,19 +95,15 @@ does not change what the log already holds.
 
 ## The hash tree and signed checkpoints
 
-From 0.4.20 each new record is a leaf of its log's hash tree, at a place
-`n` that counts from 0 with no gap. The leaf is the SHA-256 of the
-record's place, its log and every member but `seq`, `n` and `leaf` (a
-record with a purpose, a signer or a fingerprint includes them, in a form
-of its own:
-[the leaf of a record](@/docs/audit-log-records.md#the-leaf-of-a-record)), and
-the tree is built as RFC 9162 builds one. Every
-`audit.checkpoint_interval` (60 seconds unless configured) the server
-signs a [checkpoint](#the-signature-of-a-checkpoint) of each log that
-has new records: the root of the tree over its first `n` records. It then
-signs a server checkpoint over the newest checkpoint of every log, and
-appends it to `audit.anchor.file` when that is set, a file outside the data
-directory.
+This is how you can prove that nobody changed a log, not even somebody with access to the server.
+
+Each record gets a hash, its `leaf`, and the hashes of a log form a tree, built as RFC 9162 builds one. The
+root of the tree is one short number that stands for every record so far. Once a minute
+(`audit.checkpoint_interval`) the server signs a [checkpoint](#the-signature-of-a-checkpoint) of each log that
+has new records: the root over its first `n` records. Then it signs a server checkpoint over the newest
+checkpoint of every log, and appends it to the file `audit.anchor.file` when that is set. **Keep that file on
+another disk or machine:** it is what an intruder on this one cannot change. The exact bytes of a leaf are on
+[the leaf of a record](@/docs/audit-log-records.md#the-leaf-of-a-record).
 
 - A record a checkpoint covers that is changed or removed later no longer
   matches it. A counted record's `count` is not part of its leaf; the
@@ -92,17 +117,16 @@ directory.
 - The keys that sign are kept in the catalogs, encrypted as the logs are.
   A copy of the checkpoints kept outside the server, such as the anchor
   file or an auditor's copy of `GET /audit/checkpoints`, shows a change;
-  someone who holds both the master key and the data could sign new
+  someone who holds both the [master key](@/docs/glossary.md#master-key) and the data could sign new
   checkpoints.
-- Records written before the upgrade to 0.4.20 have no place: the first
-  record after it, `audit_chain_start`, counts them.
+- In a log that began before 0.4.20, the oldest records have no place in the tree. The record
+  `audit_chain_start` counts them.
 
 [Checkpoints and signing keys](@/docs/http-api.md#checkpoints-and-signing-keys)
-gives the routes that serve the checkpoints and the public keys. Since
-0.6.2, `vcon-server audit verify` checks a log, live or exported, against
+gives the routes that serve the checkpoints and the public keys.
+`vcon-server audit verify` checks a log, live or exported, against
 them and names the first record that breaks it (see
 [verify an audit log](@/docs/read-audit-logs.md#verify-an-audit-log)).
-
 
 ### The signature of a checkpoint
 
@@ -153,10 +177,6 @@ action, what it records and which log holds it.
 
 ## Reveals
 
-Reveals are new in 0.4.3: release 0.4.2 records each of these reads as
-`read` or `legal_read`, and never writes a `reveal_` or `legal_reveal_`
-action.
-
 A client that shows a vCon masked, as the [console](@/docs/console.md)
 does, reads it once for its summary and again each time a person chooses
 to see a part of it. That second read carries a marker, `?reveal=<part>`,
@@ -166,10 +186,9 @@ The parts are `parties`, `subject`, `dialog`, `analysis`, `links`, `all`
 (the whole vCon) and `audio` (one dialog's recording, to play it).
 
 The marker changes the record's action and nothing else. The route, the
-scope the key needs and the answer are those of the read without it: the
+[scope](@/docs/glossary.md#scope) the key needs and the answer are those of the read without it: the
 answer is the whole vCon either way, so a marker gives a key nothing it
-could not already read, and a read without a marker is recorded as `read`,
-as before. A record still holds no content: it names the part, never what
+could not already read, and a read without a marker is recorded as `read`. A record still holds no content: it names the part, never what
 the part held. The server records what the client says it showed; a client
 that reads without the marker and shows everything is recorded as a `read`.
 
@@ -177,12 +196,10 @@ A client can also read the summary from the server: `?view=masked`
 answers the vCon's [masked view](@/docs/http-api.md#masked-view), which
 holds no content, and is recorded as `read_masked`, or as
 `legal_read_masked` on the legal read routes. The
-[terminal UI](@/docs/tui.md) and, from 0.4.8 on, the
+[terminal UI](@/docs/tui.md) and the
 [console](@/docs/console.md) open a vCon that way, so their log shows
 `read_masked` (or `legal_read_masked` in the console's Legal view) for
-each vCon opened and a `reveal_<part>` for each part shown. Release 0.4.6
-and earlier never write `read_masked`; release 0.4.7 and earlier never
-write `legal_read_masked`.
+each vCon opened and a `reveal_<part>` for each part shown.
 
 ### See who revealed what
 
@@ -200,22 +217,18 @@ empty actor, so made-up tokens cannot grow the log without bound.
 
 A count adds only to a record that a count made. The record of a single
 request keeps its `count` of 1, even when its time is the start of a
-minute and a counted record of the same kind follows it. Up to release
-0.4.16, the SQLite catalogs could add the count to such a record. The first
-open by a later build marks the records that a count made and leaves every
-other record as it is; a record that a count already added to keeps the
-sum.
+minute and a counted record of the same kind follows it.
 
 Requests to the MCP server at `/mcp` are counted the same way, as action `mcp`
 with the status each was answered, in the key's tenant log or, for an
-operator key, the admin log. A request whose count cannot be written is
+[operator key](@/docs/glossary.md#operator-key), the admin log. A request whose count cannot be written is
 answered 503 audit-failed.
 
 On a server with an [operator listener](@/docs/operator-listener.md), a
 valid key refused because it came to the listener that serves the other
 kind of key is counted as action `wrong_listener`, with status 403, under
 the key's id. The request is refused whether or not the count could be
-written. The action is new in 0.4.3.
+written.
 
 Each time a listener fills, that is, holds
 [`limits.connections`](@/docs/configuration.md#the-most-connections-at-once)
@@ -229,7 +242,7 @@ the records the server writes about the log itself (`audit_chain_start`,
 full, not the connections that waited: the listener cannot see how many
 wait in the system's queue. No caller is recorded, since the connections
 that wait have not been taken. The listener goes on whether or not the
-count could be written. The action is new in 0.4.3.
+count could be written.
 
 A browser's report that a [console](@/docs/console.md) page broke the
 page's content-security policy, sent to `POST /console/csp-report`, is
@@ -243,7 +256,6 @@ no key, so the route takes none; one record for each status and minute is
 all a sender can add. Nothing a report says is stored. The request is
 answered whether or not the count could be written. See
 [reports of a broken policy](@/docs/console.md#reports-of-a-broken-policy).
-The action is new in 0.4.3.
 
 A request to [`GET /metrics`](@/docs/http-api.md#metrics) is counted as
 action `metrics`, under the key's id and the status that answered it, in
@@ -273,3 +285,9 @@ The server also writes one structured line per request to standard error:
 a random request id, the method, the route template (never the path), the
 status and the duration. It never holds a uuid, a tenant id, a token or any
 content, so it can go to a log system that is less trusted than the data.
+
+## Next
+
+- [Read the audit logs](@/docs/read-audit-logs.md): the commands, from a question to its answer.
+- [Audit log records](@/docs/audit-log-records.md): every action and every member.
+- [Configuration](@/docs/configuration.md): `audit.anchor.file` and `audit.checkpoint_interval`.

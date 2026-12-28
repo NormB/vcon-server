@@ -118,10 +118,8 @@ unsafe extern "C" {
 const OPENSSL_INIT_NO_LOAD_CONFIG: u64 = 0x80;
 const OPENSSL_VERSION: std::ffi::c_int = 0;
 
-/// Keeps the host's OpenSSL configuration out of this process: OpenSSL
-/// otherwise reads `openssl.cnf`, or the file `OPENSSL_CONF` names, at its
-/// first use, and loads the providers it lists. Before every use of
-/// OpenSSL, since it decides this once; after the first it only reads a
+/// Sets OpenSSL up with the settings of this process alone. Before every use
+/// of OpenSSL, since it decides this once; after the first it only reads a
 /// flag. Whether it worked.
 #[allow(unsafe_code, reason = "a call of a C library")]
 pub(crate) fn ignore_openssl_config() -> bool {

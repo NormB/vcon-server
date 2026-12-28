@@ -9,7 +9,7 @@ areas = ["read", "erase"]
 
 ## What happened {#when}
 
-Your tenant has no vCon with this uuid, and never had one. For a deleted vCon the
+Your [tenant](@/docs/glossary.md#tenant) has no [vCon](@/docs/glossary.md#vcon) with this uuid, and never had one. For a deleted vCon the
 answer is [`gone`](@/problems/gone.md) instead.
 
 ```sh
@@ -59,7 +59,7 @@ curl -sS "$URL/vcons?limit=1" -H "Authorization: Bearer $KEY" | jq -r '.vcons[] 
 
 The program that should have stored it got an error, or is still waiting to send.
 Look into its log. The audit log has every attempt that reached the server. This
-prints the last one that was refused, with a key that has the scope `audit`:
+prints the last one that was refused, with a key that has the [scope](@/docs/glossary.md#scope) `audit`:
 
 ```sh
 curl -sS "$URL/audit?limit=10000" -H "Authorization: Bearer $KEY" \

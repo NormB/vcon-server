@@ -48,7 +48,7 @@ If you have the key itself and not its label, ask with it: `GET /key` prints its
 
 ### 2. It belongs to another tenant
 
-At `/tenant/keys/` you reach only the keys of your own tenant. The operator reaches all of them,
+At `/tenant/keys/` you reach only the keys of your own [tenant](@/docs/glossary.md#tenant). The operator reaches all of them,
 at `/admin/keys/{id}`.
 
 ## How to see that it is repaired

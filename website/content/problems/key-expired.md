@@ -28,7 +28,7 @@ curl -sS "$URL/key" -H "Authorization: Bearer $OLD_KEY" | jq .
 
 ## What to do {#what-to-do}
 
-A key cannot be made to live longer. Make a new one with the same scopes, give it
+A key cannot be made to live longer. Make a new one with the same [scopes](@/docs/glossary.md#scope), give it
 to the program that used the old one, and then revoke the old one.
 
 1. See which keys end first. This is on the server:

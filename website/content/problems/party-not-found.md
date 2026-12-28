@@ -13,7 +13,7 @@ small 67 | jq -c '.parties = [{"tel": "+15555550100"}, {"tel": "+15555550101"}]'
 
 ## What happened {#when}
 
-You wanted to erase what a vCon holds about one person. The request names the person by a number,
+You wanted to erase what a [vCon](@/docs/glossary.md#vcon) holds about one person. The request names the person by a number,
 the place in the list `parties`, and there is nobody at this place. Nothing was erased.
 
 ```sh

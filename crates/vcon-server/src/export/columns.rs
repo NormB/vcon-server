@@ -479,10 +479,7 @@ pub(crate) mod tests {
     /// No column of a file this writer makes has a Bloom filter, at any
     /// level and across row groups. Every Parquet file vcon-server writes
     /// (`export parquet`, the packer, the rewrite) comes from
-    /// [`File::new`]. parquet before 60.2.0 wrote Bloom filters in
-    /// plaintext inside a modular-encrypted file (RUSTSEC-2026-0595), and
-    /// 60.2.0 refuses that write with a runtime error; a file with no
-    /// Bloom filter meets neither case.
+    /// [`File::new`].
     #[test]
     fn no_column_of_a_written_file_has_a_bloom_filter() {
         let rows: Vec<Row> = (1..=5).map(row).collect();
@@ -512,9 +509,7 @@ pub(crate) mod tests {
 
     /// parquet is built without its `encryption` feature, and vcon-server
     /// is the one package of each lockfile that depends on it, so no
-    /// feature unification can turn modular encryption on. With the
-    /// feature off, no write can encrypt a file's columns, Bloom filter or
-    /// not (RUSTSEC-2026-0595).
+    /// feature unification can turn modular encryption on.
     #[test]
     fn parquet_is_built_without_modular_encryption() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

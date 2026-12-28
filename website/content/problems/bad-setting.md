@@ -9,7 +9,7 @@ areas = ["admin"]
 
 ## What happened {#when}
 
-The administrator of a tenant sent a change of its settings, and one name or one value is not
+The administrator of a [tenant](@/docs/glossary.md#tenant) sent a change of its settings, and one name or one value is not
 possible. Nothing was changed, also not the settings that were right.
 
 ```sh

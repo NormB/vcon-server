@@ -52,7 +52,7 @@ curl -sS "$URL/vcons" -H "Authorization: Bearer $KEY" -H "Content-Type: applicat
 3. Change the program, so that it writes each name once. `x5c` belongs in `header`, everything
    else in `protected`.
 
-In an encrypted vCon a name can be in one of `protected`, `unprotected` and the `header` of a
+In an [encrypted vCon](@/docs/glossary.md#encrypted-vcon) a name can be in one of `protected`, `unprotected` and the `header` of a
 recipient. Two recipients may each have the same name in their own `header`. Here you have to
 encrypt again.
 

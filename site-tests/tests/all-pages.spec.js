@@ -44,23 +44,24 @@ function headerCover() {
   return Math.max(0, h.getBoundingClientRect().bottom);
 }
 
-test("every page meets WCAG 2.2 AA in light and dark at 360 and 1440 px", async ({ page, request }) => {
-  test.setTimeout(15 * 60 * 1000);
-  const paths = await sitemapPaths(request);
-  const found = [];
-  for (const scheme of ["light", "dark"]) {
-    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
-    for (const width of [360, 1440]) {
+// A test for each scheme and width, for the same reason as the focus test's.
+for (const scheme of ["light", "dark"]) {
+  for (const width of [360, 1440]) {
+    test(`every page meets WCAG 2.2 AA in ${scheme} at ${width} px`, async ({ page, request }) => {
+      test.setTimeout(15 * 60 * 1000);
+      const paths = await sitemapPaths(request);
+      const found = [];
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
       await page.setViewportSize({ width, height: 900 });
       for (const p of paths) {
         await page.goto(p);
         const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze();
-        if (violations.length) found.push(`${p} (${scheme}, ${width} px)\n${describe(violations)}`);
+        if (violations.length) found.push(`${p}\n${describe(violations)}`);
       }
-    }
+      expect(found, found.join("\n\n")).toEqual([]);
+    });
   }
-  expect(found, found.join("\n\n")).toEqual([]);
-});
+}
 
 test("every page shows the strip on recording law first under the header, and links the page in the top navigation", async ({ page, request }) => {
   test.setTimeout(10 * 60 * 1000);
@@ -183,40 +184,55 @@ test("the header is pinned only where it is one row", async ({ page }) => {
   }
 });
 
-test("no keyboard focus is hidden under the header (WCAG 2.4.11)", async ({ page, request }) => {
-  test.setTimeout(20 * 60 * 1000);
-  const paths = await sitemapPaths(request);
-  const found = [];
-  for (const width of [360, 900, 1440]) {
+// A test for each width: with more than one worker they run side by side, and
+// each has a limit of its own.
+for (const width of [360, 900, 1440]) {
+  test(`no keyboard focus is hidden under the header at ${width} px (WCAG 2.4.11)`, async ({ page, request }) => {
+    test.setTimeout(15 * 60 * 1000);
+    const paths = await sitemapPaths(request);
+    const found = [];
     await page.setViewportSize({ width, height: 700 });
     for (const p of paths) {
       await page.goto(p);
-      const stops = await page.evaluate(
-        () => document.querySelectorAll('a[href], input:not([type="hidden"]), button, [tabindex="0"]').length,
-      );
       // Backward from the end of the page: the browser scrolls each stop to
-      // the top edge, where a pinned header would cover it.
-      await page.evaluate(() => [...document.querySelectorAll("footer a")].pop().focus());
-      for (let i = 0; i < stops; i++) {
-        await page.keyboard.press("Shift+Tab");
-        const hidden = await page.evaluate((cover) => {
+      // the top edge, where a pinned header would cover it. The page looks at
+      // each stop itself, as the next Tab arrives and before it moves the
+      // focus, so a stop costs one key press and no question to the page.
+      const stops = await page.evaluate((cover) => {
+        const headerCover = new Function(`return (${cover})()`);
+        const seen = (window.focusStops = { count: 0, end: false, hidden: [] });
+        seen.look = () => {
           const e = document.activeElement;
-          if (!e || e === document.body) return "end";
-          if (e.closest("header.top") || e.classList.contains("skip")) return null;
+          if (!e || e === document.body) seen.end = true;
+          if (seen.end) return;
+          seen.count++;
+          if (e.closest("header.top") || e.classList.contains("skip")) return;
           const r = e.getBoundingClientRect();
-          const top = new Function(`return (${cover})()`)();
+          const top = headerCover();
           if (r.bottom <= top + 1 || r.top >= innerHeight) {
-            return `${e.tagName.toLowerCase()} "${(e.textContent || "").trim().slice(0, 40)}" spans ${Math.round(r.top)} to ${Math.round(r.bottom)}, header covers 0 to ${Math.round(top)}`;
+            seen.hidden.push(`${e.tagName.toLowerCase()} "${(e.textContent || "").trim().slice(0, 40)}" spans ${Math.round(r.top)} to ${Math.round(r.bottom)}, header covers 0 to ${Math.round(top)}`);
           }
-          return null;
-        }, headerCover.toString());
-        if (hidden === "end") break;
-        if (hidden) found.push(`${p} at ${width} px: ${hidden}`);
+        };
+        addEventListener("keydown", (event) => event.key === "Tab" && seen.look(), true);
+        [...document.querySelectorAll("footer a")].pop().focus();
+        return document.querySelectorAll('a[href], input:not([type="hidden"]), button, [tabindex="0"]').length;
+      }, headerCover.toString());
+      await page.keyboard.down("Shift");
+      for (let i = 1; i <= stops; i++) {
+        await page.keyboard.press("Tab");
+        if (i % 16 === 0 && (await page.evaluate(() => window.focusStops.end))) break;
       }
+      await page.keyboard.up("Shift");
+      const { count, hidden } = await page.evaluate(() => {
+        window.focusStops.look();
+        return { count: window.focusStops.count, hidden: window.focusStops.hidden };
+      });
+      expect(count, `${p}: the focus went back from the footer through the page`).toBeGreaterThan(10);
+      for (const h of hidden) found.push(`${p}: ${h}`);
     }
-  }
-  expect(found, `${found.length} focus stops hidden:\n${found.slice(0, 40).join("\n")}`).toEqual([]);
-});
+    expect(found, `${found.length} focus stops hidden:\n${found.slice(0, 40).join("\n")}`).toEqual([]);
+  });
+}
 
 test("a link to a place on a page shows that place below the header", async ({ page, request }) => {
   test.setTimeout(10 * 60 * 1000);

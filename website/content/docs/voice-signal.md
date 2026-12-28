@@ -9,7 +9,7 @@ recording_law = true
 +++
 
 "When Voice Becomes Memory" (vCon Foundation, version 1.55) says two things
-about a voice recording that a vCon should keep. Section 5 says the
+about a voice recording that a [vCon](@/docs/glossary.md#vcon) should keep. Section 5 says the
 fidelity of the captured signal, which HD Voice (wideband audio capture)
 improves, directly shapes the quality of what is later remembered of it.
 So a recording kept at 8 kHz holds less than one kept at 16 kHz, whatever
@@ -20,7 +20,7 @@ ID": the number a call came from names a line, not the person talking on it.
 The vCon draft this server follows has no field for either. This page gives
 a convention, built from what the draft allows, for recording both, and
 says what the server checks of it: that a vCon of 0.5.0 using it lists it
-in `extensions`, as for any extension, and, only when a tenant turns on
+in `extensions`, as for any extension, and, only when a [tenant](@/docs/glossary.md#tenant) turns on
 `voice_metadata`, the codec and the sampling rate.
 
 ## What the draft gives, and what it does not
@@ -150,7 +150,7 @@ as for any member of an extension it does not list. A tenant that sets
 nothing stores audio recordings as before. A tenant administrator can set `voice_metadata` to `require` with
 `PUT /tenant/settings` (it is `off` while unset; see
 [the tenant's settings](@/docs/tenant-administration.md#read-the-tenant-s-settings)).
-Then a vCon sent to `POST /vcons`, `PUT /vcons/{uuid}` or the MCP tools
+Then a vCon sent to `POST /vcons`, `PUT /vcons/{uuid}` or the [MCP](@/docs/glossary.md#mcp) tools
 `vcon_store` and `vcon_replace` is refused with
 [`voice-unspecified`](@/problems/voice-unspecified.md) (422) if it has a
 dialog that:
@@ -163,7 +163,7 @@ dialog that:
   something other than spaces in it and a `sampling_rate_hz` that is a
   positive whole number.
 
-The refusal is recorded in the audit log, nothing is stored, and the problem
+The refusal is recorded in the [audit log](@/docs/glossary.md#audit-log), nothing is stored, and the problem
 names no dialog and repeats no part of the body. A vCon with no such dialog
 passes.
 
@@ -197,8 +197,8 @@ The limits, plainly:
 - The check is on storing only. A vCon already stored is not touched, and a
   change of the setting is in force at once on the server that took it and
   within about 10 seconds on another server that shares the registry.
-- A signed vCon is checked on the vCon inside its innermost signature, which
-  is read and not verified. An encrypted vCon is checked when the tenant has its key in
+- A [signed vCon](@/docs/glossary.md#signed-vcon) is checked on the vCon inside its innermost signature, which
+  is read and not verified. An [encrypted vCon](@/docs/glossary.md#encrypted-vcon) is checked when the tenant has its key in
   [`[decryption]`](@/docs/storing-vcons.md#encrypted-vcons). Without the key it
   cannot be read, so it cannot be checked: it is refused with
   [`encrypted-refused`](@/problems/encrypted-refused.md), unless the
@@ -209,7 +209,7 @@ The limits, plainly:
   [`analysis-unsourced`](@/problems/analysis-unsourced.md).
 - A tenant whose stored settings cannot be read is held to `require`, as it
   is for `analysis_sources`.
-- The masked view, the summary and the reveals are as they were: they show
+- The [masked view](@/docs/glossary.md#masked-view), the summary and the reveals are as they were: they show
   and hide what they did before.
 
 The `vcon` crate gives the check as `vcon::read::voice`.

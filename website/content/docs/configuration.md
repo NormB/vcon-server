@@ -43,8 +43,7 @@ vcon-server: the master key cannot be read: master_key /etc/vcon-server/master.k
 vcon-server: the TLS certificate or key cannot be used: tls.key /etc/vcon-server/key.pem: the file is owned by another user, not by the user this runs as (uid 998) or root; run `chown 998 /etc/vcon-server/key.pem` (or `chown root`)
 ```
 
-Releases up to 0.4.0 checked only the two `catalog.postgres` files, and
-allowed a group to write them. To check a host before an upgrade, see
+To check a host before an upgrade from 0.4.0, see
 [upgrade](@/docs/upgrading.md#from-0-4-0-to-0-4-1-the-secret-file-rule).
 
 ## Keys
@@ -200,11 +199,9 @@ Each limit applies to one part of a connection's life:
 A request whose head arrived in time may take as long as it needs: no
 connection limit runs while the server works on its answer, and the request's
 body is under `limits.timeouts.read`. Once an answer is made the client has to
-take it. Since 0.7.4 a connection with an answer that the client gives no room
-at all for `idle` seconds is closed, also over HTTP/2, where before 0.7.4 it
-could wait for ever. A client can still hold its own connection for longer than
-that. The default of 30 seconds for a head is the default header timeout of
-hyper, the HTTP library the server is built on.
+take it: a connection with an answer that the client gives no room at all for
+`idle` seconds is closed. The default of 30 seconds for a head is the default
+header timeout of hyper, the HTTP library the server is built on.
 
 A connection that reaches `idle` is closed in order. An HTTP/2 connection
 is sent a GOAWAY frame with the code `NO_ERROR`, a request that arrives at
@@ -224,14 +221,14 @@ server counts the bytes of all bodies it holds, new in 0.7.4:
   has ended, also when the client is gone by then. It counts twice: a body that
   is stored has its sealed copy beside it. A message to `POST /mcp` counts until
   its tool has ended;
-- each vCon that is read, from before it is read until its answer is sent. The
+- each [vCon](@/docs/glossary.md#vcon) that is read, from before it is read until its answer is sent. The
   MCP tools `vcon_get` and `legal_get` count it until their result is made;
 - each vCon that a party is erased from, twice, from before it is read until the
   new version is stored;
 - each file it fetches to check a vCon (`url_fetch`);
 - what the values of a message to `POST /mcp` take, twice, for as long as the
   message counts. They are the arguments of the tool: a vCon sent as text is one
-  value. A message that would take more than its tenant may ever hold gets 413
+  value. A message that would take more than its [tenant](@/docs/glossary.md#tenant) may ever hold gets 413
   [`too-large`](@/problems/too-large.md): send the vCon to `POST /vcons`, which
   does not count its values.
 
@@ -253,7 +250,7 @@ At `limits.body_memory` it takes no more: it answers 503
 [`unavailable`](@/problems/unavailable.md) with `Retry-After`, 10 to 15 seconds,
 at once and without waiting for room. A vCon that has no room is not read, and
 the audit log has the read with the status 503. One that does not exist, or that
-the consent record keeps from the caller, is answered as always. An MCP tool that
+the [consent record](@/docs/glossary.md#consent-record) keeps from the caller, is answered as always. An MCP tool that
 finds no room for a stored vCon or a fetched file gives this problem as its
 result, without `Retry-After`.
 
@@ -277,12 +274,12 @@ Raise `limits.body_memory` for a server that takes many large vCons at the same
 time, and [the lock limit](@/docs/operations.md#locked-memory) with it.
 
 An HTTP/2 connection carries at most 100 requests at a time, which has no key; a
-client with more waits. Before 0.7.4 it was 200.
+client with more waits.
 
 The server reads as many vCons at once as it has CPUs, since reading one takes
 a CPU the whole time. The others wait, and their bodies are counted meanwhile.
 An erasure is one of them while it works out the new version, and not while it
-waits for the catalog or the storage. A tenant alone can use every CPU. One that
+waits for the [catalog](@/docs/glossary.md#catalog) or the storage. A tenant alone can use every CPU. One that
 sends many requests does not keep the others waiting for all of them: only as
 many as there are CPUs wait beside those of other tenants, and the rest behind
 its own.
@@ -406,7 +403,7 @@ The `[storage]` table is in release 0.4.0 and later; release 0.3.0 refuses
 it as an unknown key. With `storage.objects = "s3"`, each version's sealed
 object goes to a bucket in an S3-compatible service (RustFS, MinIO or AWS
 S3) instead, at `<prefix>tenants/<tenant id>/objects/<version id>`; the
-catalogs, the registry, the lock files and the master key stay on the host.
+catalogs, the registry, the lock files and the [master key](@/docs/glossary.md#master-key) stay on the host.
 An object is the same sealed bytes the server writes to a file: the bucket's
 operator sees random names, sizes and times, and no vCon. The how-to [keep
 vCons in an S3 bucket](@/docs/s3-storage.md) sets one up step by step. A
@@ -481,8 +478,7 @@ an `http://` address:
   be `::1`, for S3 as for a transit engine. A name, `localhost` included,
   counts only if every address it resolves to is one of these; the server
   checks that at each connection, and connects to the address it checked.
-  Every other address is refused, private networks included. Up to 0.6.6 the
-  S3 tables take an `http://` endpoint on any host.
+  Every other address is refused, private networks included.
 - **With a warning.** Since 0.6.6 each start logs one for each such service,
   and since 0.7.0 `rekey master --to-backend` prints one before it sends the
   root key.
@@ -643,7 +639,7 @@ since 0.7.4 all of them together within
 lower both.
 
 The three `mcp` limits are sipnab's defaults for its own MCP server (sipnab
-0.5.286: `--mcp-rate-limit-per-peer` 100, `--mcp-max-concurrent` 100, and
+0.6.3: `--mcp-rate-limit-per-peer` 100, `--mcp-max-concurrent` 100, and
 answers of at most 1,048,576 bytes). A tool call
 past `mcp.calls_per_second` is refused with
 [`rate-limited`](@/problems/rate-limited.md), and one past `mcp.concurrent`
@@ -668,7 +664,7 @@ limit, and that for the memory of the values says that it is this limit.
   Archiving of Signed vCons) signs an archived vCon again, as the payload of
   a new JWS, before each signing certificate expires, for archives kept "as long as 10
   years or more" with certificates that last "a few years at best". A
-  signed vCon encrypted (a JWE) is not opened, so it adds no layer. `64`
+  [signed vCon](@/docs/glossary.md#signed-vcon) encrypted (a JWE) is not opened, so it adds no layer. `64`
   allows a new signature every year for 63 years. Of 51,642 vCons in the
   public datasets measured in October 2026, none was signed; the draft's own
   signed example has one layer.
@@ -699,7 +695,7 @@ other, so more at once would end no sooner.
 A vCon stored before 0.7.3 that is past the limits on signatures and recipients
 stays and is read as before. Replacing it is held to them. A vCon stored before
 0.7.4 that is past the limit on the memory of the values stays too, and is
-answered as it was stored. Its masked view shows it as not readable, a search
+answered as it was stored. Its [masked view](@/docs/glossary.md#masked-view) shows it as not readable, a search
 counts it as `too_large`, and a party cannot be erased from it.
 
 The other JSON that a route takes, such as settings, a consent record or an
@@ -732,7 +728,7 @@ A period is a whole number, with no leading zero, followed by `y`, `m` or `d`. I
 calendar units from the moment a version was stored, in UTC; a day past the
 end of a month clamps, so a version stored on 29 February with a period of
 `1y` falls due on 28 February. `0d` is allowed: a deleted vCon is then
-purged as soon as it is deleted, unless it is under a legal hold. See [retention and legal holds](@/docs/retention-and-holds.md).
+purged as soon as it is deleted, unless it is under a [legal hold](@/docs/glossary.md#legal-hold). See [retention and legal holds](@/docs/retention-and-holds.md).
 
 ## Extensions in `critical`
 

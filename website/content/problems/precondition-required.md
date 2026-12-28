@@ -9,7 +9,7 @@ areas = ["store", "erase"]
 
 ## What happened {#when}
 
-To replace a vCon, or to erase a party from it, you have to say which version you
+To replace a [vCon](@/docs/glossary.md#vcon), or to erase a party from it, you have to say which version you
 have read. The request did not. Without this rule two programs could overwrite each
 other and nobody would notice. Nothing was changed.
 

@@ -9,7 +9,7 @@ areas = ["read", "store", "erase"]
 
 ## What happened {#when}
 
-There was a vCon with this uuid, and it was deleted or has reached the end of its
+There was a [vCon](@/docs/glossary.md#vcon) with this uuid, and it was deleted or has reached the end of its
 time. The server keeps the uuid, so the same vCon cannot come back by accident: it
 is not read, not stored again and not replaced.
 
@@ -34,8 +34,8 @@ curl -sS "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY" | jq .
 **If it was meant,** there is nothing to do. A program that sends vCons should
 take this answer as final and not try again.
 
-**If it was a mistake,** a deleted vCon can be brought back until it is purged,
-which is when the server erases it for good. This needs a key with the scope
+**If it was a mistake,** a deleted vCon can be brought back until it is [purged](@/docs/glossary.md#purge),
+which is when the server erases it for good. This needs a key with the [scope](@/docs/glossary.md#scope)
 `legal`.
 
 1. Is it still there? The header `Vcon-State` says so:

@@ -9,7 +9,7 @@ areas = ["admin"]
 
 ## What happened {#when}
 
-The address names a tenant, a customer or a department with keys of its own, and there is none
+The address names a [tenant](@/docs/glossary.md#tenant), a customer or a department with keys of its own, and there is none
 with this id.
 
 ```sh

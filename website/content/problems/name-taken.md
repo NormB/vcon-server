@@ -9,7 +9,7 @@ areas = ["admin"]
 
 ## What happened {#when}
 
-A tenant is one customer or one department, with keys and vCons of its own. The operator wanted
+A [tenant](@/docs/glossary.md#tenant) is one customer or one department, with keys and [vCons](@/docs/glossary.md#vcon) of its own. The operator wanted
 to make one, and there is one with this name. Nothing was made.
 
 ```sh

@@ -10,7 +10,7 @@ areas = ["access"]
 ## What happened {#when}
 
 The key is good, and it was not made for this kind of request. A key has one or
-more scopes. A scope is a permission, such as `read` or `write`. Nothing was read
+more [scopes](@/docs/glossary.md#scope). A scope is a permission, such as `read` or `write`. Nothing was read
 or changed.
 
 Here a key that may only read tries to store:
@@ -67,7 +67,7 @@ WRITER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope write --
 
 `detail` then says that the key of a tenant or of an operator is needed. If `tenant` is
 `null` in the answer of `GET /key`, it is the key of an operator.
-It manages tenants and never reaches a vCon. The other way round, a key of a
+It manages [tenants](@/docs/glossary.md#tenant) and never reaches a [vCon](@/docs/glossary.md#vcon). The other way round, a key of a
 tenant never reaches `/admin/`:
 
 ```sh

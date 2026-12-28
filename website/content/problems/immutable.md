@@ -23,7 +23,7 @@ rm signer.key
 
 ## What happened {#when}
 
-The stored vCon is signed or encrypted. A signature is proof that nobody changed the
+The stored [vCon](@/docs/glossary.md#vcon) is signed or encrypted. A signature is proof that nobody changed the
 content, so the server does not put another content in its place, and does not erase
 a party from it. Nothing was changed.
 
