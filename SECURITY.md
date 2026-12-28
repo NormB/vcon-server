@@ -173,9 +173,10 @@ These parts stay classical under `hybrid`:
 ## Verifying a release
 
 From 0.3.0, each release attaches two files that prove where the release came
-from. The `attest` job in `.github/workflows/release.yml` makes both from
-its own short-lived OpenID Connect identity. No signing key is stored
-anywhere.
+from. `.github/workflows/release.yml` makes both from its own short-lived
+OpenID Connect identity: the job `attest` the provenance, in the run that
+builds the files, and the job `sign` the signature, in the tag's run. No
+signing key is stored anywhere.
 
 | File | What it is |
 |---|---|
@@ -202,9 +203,16 @@ gh attestation verify vcon-server-$VERSION-x86_64-unknown-linux-gnu.tar.gz \
   --bundle vcon-server-$VERSION.intoto.jsonl --repo NormB/vcon-server
 ```
 
-The `attest` job runs both checks before the release exists, so a release
+The provenance of a release after 0.7.4 names the branch `main` and the
+release's commit: its files are built and attested when that commit lands. Up
+to 0.7.4 it names the tag. The commands above are the same for both. The
+signature is the tag's in every release: a build of `main` that was never
+released has provenance, and no such signature.
+
+The `sign` job runs both checks before the release exists, and asks for an
+attestation of the tagged commit for every file, so a release
 whose files do not verify is never published. A run of the workflow started
-by hand runs the same job, signs and verifies the same way, and creates no
+by hand runs the same jobs, signs and verifies the same way, and creates no
 release.
 
 ## Disclosure

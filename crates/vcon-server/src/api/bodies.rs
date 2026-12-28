@@ -16,6 +16,9 @@
 //! others can hold all there is: the bytes held are at most
 //! `limits.body_memory` and, for each tenant that holds some, one of the
 //! largest requests.
+//!
+//! The erasures of a tenant are counted here too: it has a number of them at
+//! a time, beside the room that their vCons take.
 
 use std::collections::HashMap;
 use std::error::Error;
@@ -40,6 +43,11 @@ pub(crate) fn counted(length: usize) -> usize {
     length.saturating_mul(COPIES)
 }
 
+/// The most erasures of one tenant at a time, on a server with no more CPUs
+/// than this. They write one after the other, so more would end no sooner, and
+/// each can hold one of the `limits.blocking_threads`, 128 by default.
+const ERASURES: usize = 16;
+
 /// The room for bodies. The listeners of a server share one.
 #[derive(Debug)]
 pub struct Bodies {
@@ -51,6 +59,9 @@ pub struct Bodies {
     largest: usize,
     held: Mutex<Held>,
     reading: Arc<Semaphore>,
+    /// The most erasures of one tenant at a time: as many as there are turns,
+    /// and no fewer than [`ERASURES`].
+    pub(super) most_erasures: usize,
 }
 
 #[derive(Debug, Default)]
@@ -59,6 +70,8 @@ struct Held {
     /// By tenant, and under None for the operator's keys. A tenant with
     /// nothing held has no entry.
     each: HashMap<Option<TenantId>, usize>,
+    /// The erasures under way, by tenant. A tenant with none has no entry.
+    erasures: HashMap<TenantId, usize>,
 }
 
 impl Held {
@@ -90,6 +103,7 @@ impl Bodies {
             largest,
             held: Mutex::default(),
             reading: Arc::new(Semaphore::new(cores)),
+            most_erasures: cores.max(ERASURES),
         }
     }
 
@@ -128,6 +142,47 @@ impl Bodies {
             .acquire_owned()
             .await
             .expect("the turns are never closed")
+    }
+
+    /// Counts one more erasure of `tenant` until what this returns is dropped.
+    /// None when the tenant has as many as it may.
+    pub(crate) fn erasing(self: &Arc<Self>, tenant: TenantId) -> Option<Erasing> {
+        let mut held = self.held();
+        let now = held.erasures.entry(tenant).or_default();
+        if *now >= self.most_erasures {
+            return None;
+        }
+        *now += 1;
+        drop(held);
+        Some(Erasing {
+            bodies: Arc::clone(self),
+            tenant,
+        })
+    }
+
+    /// How many erasures of `tenant` are under way.
+    #[cfg(test)]
+    pub(super) fn erasures_of(&self, tenant: TenantId) -> usize {
+        self.held().erasures.get(&tenant).copied().unwrap_or(0)
+    }
+}
+
+/// One erasure under way, counted for its tenant until it is dropped.
+#[derive(Debug)]
+pub(crate) struct Erasing {
+    bodies: Arc<Bodies>,
+    tenant: TenantId,
+}
+
+impl Drop for Erasing {
+    fn drop(&mut self) {
+        let mut held = self.bodies.held();
+        if let Some(now) = held.erasures.get_mut(&self.tenant) {
+            *now -= 1;
+            if *now == 0 {
+                held.erasures.remove(&self.tenant);
+            }
+        }
     }
 }
 
@@ -456,6 +511,23 @@ mod tests {
         drop((filled, answers));
         assert_eq!(bodies.held().all, 0, "all of it is given back");
         assert!(bodies.held().each.is_empty(), "and no tenant is left");
+    }
+
+    #[test]
+    fn a_tenant_has_a_number_of_erasures_at_a_time_and_another_has_its_own() {
+        let bodies = bodies();
+        let (one, other) = (TenantId([1; 16]), TenantId([2; 16]));
+        let mut under_way = Vec::new();
+        while let Some(erasing) = bodies.erasing(one) {
+            under_way.push(erasing);
+            assert!(under_way.len() <= bodies.most_erasures, "one too many");
+        }
+        assert_eq!(under_way.len(), bodies.most_erasures, "as many as it may");
+        assert!(bodies.erasing(other).is_some(), "another tenant's");
+        under_way.pop();
+        assert!(bodies.erasing(one).is_some(), "one has ended");
+        drop(under_way);
+        assert!(bodies.held().erasures.is_empty(), "no tenant is left");
     }
 
     /// A read key that takes no answer holds what reads may hold, and the

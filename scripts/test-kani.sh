@@ -199,6 +199,19 @@ fresh
 plants vcon crates/vcon/src/form.rs 'let kept = 1;' 'let kept = 1;' 'proofs::one'
 plants vcon-server crates/vcon-server/src/access.rs 'check();' 'skip();' 'access::proofs::two access::proofs::three'
 if FAKE_MODE=failed fake bash "$here/kani.sh" plant > /dev/null 2> "$work/err"; then bad "plant refuses a fault that changes nothing"; else ok; fi
+# The same with a printf that waits after each line. A reader that ends at its
+# match, such as grep -q, is gone by the next line, and under pipefail the
+# plant was left out. Without the wait it is rare: 300 runs did not meet it.
+if (
+  printf() {
+    local format="$1" one
+    shift
+    [ "$format" = '%s\n' ] || { builtin printf "$format" "$@"; return; }
+    for one; do builtin printf '%s\n' "$one" || return; sleep 0.05; done
+  }
+  export -f printf
+  FAKE_MODE=failed fake bash "$here/kani.sh" plant > /dev/null 2>&1
+); then bad "plant leaves no fault out when a pipe's reader ends first"; else ok; fi
 
 # A run that was killed with a fault planted is put right by the next one.
 fresh
@@ -279,7 +292,7 @@ held="$(bash "$here/kani.sh" list | cut -d' ' -f1 | sort -u | paste -sd' ')"
 [ -n "$held" ] && [ "$matrix" = "$held" ] && ok || bad "kani.yml's matrix ($matrix) is the packages that hold proofs ($held)"
 
 # Nothing in this script fetches a release asset except fetch-pinned.sh.
-if grep -vE '^\s*#' "$here/kani.sh" | grep -qE '\b(curl|wget)\b'; then bad "kani.sh runs curl or wget itself"; else ok; fi
+if grep -qE '\b(curl|wget)\b' <<<"$(grep -vE '^\s*#' "$here/kani.sh")"; then bad "kani.sh runs curl or wget itself"; else ok; fi
 
 if bash "$here/kani.sh" frobnicate > /dev/null 2>&1; then bad "an unknown command is refused"; else ok; fi
 

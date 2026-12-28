@@ -80,10 +80,14 @@ fail a page whose commands are right:
 
 Usage:
   python3 -I scripts/docs_test.py list               the scenario names, as JSON
-  python3 -I scripts/docs_test.py list --pull-request
-                                                     those a pull request runs
-                                                     (PULL_REQUEST_SCENARIOS)
-  python3 -I scripts/docs_test.py list --rest        all the others
+  python3 -I scripts/docs_test.py jobs [--changed-since <rev>]
+                                                     CI's jobs, as JSON: each a
+                                                     line of scenario names.
+                                                     With a commit, those of a
+                                                     pull request: a scenario
+                                                     of NIGHT_SCENARIOS only
+                                                     when its own commands
+                                                     changed since
   python3 -I scripts/docs_test.py lint               the rules every tested page keeps
   python3 -I scripts/docs_test.py artifact <scenario>  the CI artifact holding the server it runs
   python3 -I scripts/docs_test.py run <scenario> [--binary <vcon-server>] [--keep <dir>]
@@ -2569,35 +2573,88 @@ def held_words(sha: str, commits) -> str:
 
 
 CI_WORKFLOW = ".github/workflows/ci.yml"
-# ci-full.yml calls ci.yml with every scenario, or on main with those the
-# pull request did not pass on the same tree, nightly and by hand; GitHub names a job of the call "<caller's job> / <job>".
+# ci-full.yml calls ci.yml with every scenario, nightly, by hand, and for a
+# push to main that no pull request proved; GitHub names a job of the call
+# "<caller's job> / <job>".
 CI_FULL_WORKFLOW = ".github/workflows/ci-full.yml"
 CI_WORKFLOWS = (CI_WORKFLOW, CI_FULL_WORKFLOW)
 # A run of these events checks out the commit itself. A pull_request run
 # checks out GitHub's merge of the commit into its base branch instead.
 EXACT_EVENTS = ("push", "workflow_dispatch", "schedule")
 
-# The scenarios a pull request runs (CI's tier 1): the three that caught a
-# defect in the CI tiers report's window (#435: tenant-limits.md printed
-# bad-version), each about a minute. The others take 6 to 10 min each and
-# never failed alone; a release pull request and ci-full.yml run them all.
-PULL_REQUEST_SCENARIOS = ("foreground", "foreground-fedora", "systemd")
+# The scenarios every pull request runs (CI's tier 1), one job a line, each
+# line about 7 min. In a job of its own a scenario of the second line ran
+# for a minute and waited longer than that for a runner.
+PULL_REQUEST_JOBS = (
+    ("foreground", "foreground-fedora", "systemd"),
+    ("upgrade", "s3", "s3-minio", "openbao", "postgres", "parquet", "sipnab", "container", "release-debian", "release-ubuntu", "release-fedora"),
+)
+# The scenarios of CI's tier 3 (scripts/ci_success.py has the rule), each a
+# job: 4 to 15 min. They failed alone only for their own page's commands, so
+# a pull request that changes those runs them (`own_commands`).
+NIGHT_SCENARIOS = ("lets-encrypt-http", "lets-encrypt-dns", "cargo-debian", "cargo-fedora", "source-debian", "source-fedora")
+
+
+def own_commands(scenario: Scenario, others, read) -> list[tuple]:
+    """What `scenario` runs and expects that none of `others` does.
+    `read(page)` is the text of a page. A release's number and a sha256 are
+    left out: each release changes them in install.md."""
+
+    def steps(s: Scenario):
+        return {b.at for p in s.pages if p in pages for b in select(pages[p], s)}
+
+    pages = {p: parse(read(p), p) for p in scenario.pages}
+    shared = set().union(*(steps(s) for s in others))
+    plain = lambda text: text and HEX64.sub("<sha256>", re.sub(r"(?<![\d.])\d+\.\d+\.\d+(?![\d.])", "<release>", text))
+    return [
+        (b.kind, b.path, plain(b.code), plain(b.expect), b.exit, b.background, b.terminal, b.keys, b.always)
+        for p in scenario.pages
+        for b in select(pages[p], scenario)
+        if b.at not in shared
+    ]
+
+
+def ci_jobs(since: str | None, git: "Git | None" = None) -> list[str]:
+    """The scenarios of each how-to job of CI: all of them, or with `since`
+    those of a pull request onto that commit. A page that cannot be read
+    there counts as changed."""
+    by_name = {s.name: s for s in SCENARIOS}
+    every = [by_name[n] for job in PULL_REQUEST_JOBS for n in job]
+
+    def now(page):
+        with open(os.path.join(DOCS, page), encoding="utf-8") as f:
+            return f.read()
+
+    def then(page):
+        return git.show(since, f"website/content/docs/{page}") or ""
+
+    night = [n for n in NIGHT_SCENARIOS if since is None or own_commands(by_name[n], every, now) != own_commands(by_name[n], every, then)]
+    return [" ".join(job) for job in PULL_REQUEST_JOBS] + night
 
 
 def ci_job_name(scenario: str) -> str:
-    """The name of CI's how-to job for `scenario` (ci.yml, job docs)."""
+    """The name of a how-to job of CI for `scenario` alone (ci.yml, job
+    docs)."""
     return f"how-to {scenario} against a live server"
+
+
+CI_JOB_NAME = re.compile(ci_job_name(r"(.+)"))
 
 
 def ci_jobs_by_name(pages) -> dict:
     """A run's jobs (pages of its jobs listing) by name, a job of a called
-    workflow also by its own name, without the caller's job before " / "."""
+    workflow also by its own name, without the caller's job before " / ",
+    and a how-to job by the name each of its scenarios would have alone."""
     jobs = {}
     for j in (j for p in pages for j in p.get("jobs", [])):
         name = j.get("name") or ""
         jobs.setdefault(name, j)
         if " / " in name:
-            jobs.setdefault(name.split(" / ", 1)[1], j)
+            name = name.split(" / ", 1)[1]
+            jobs.setdefault(name, j)
+        if of := CI_JOB_NAME.fullmatch(name):
+            for scenario in of.group(1).split():
+                jobs.setdefault(ci_job_name(scenario), j)
     return jobs
 
 
@@ -2926,9 +2983,11 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 0 if argv else 2
     command, rest = argv[0], argv[1:]
-    if command == "list" and rest in ([], ["--pull-request"], ["--rest"]):
-        few = rest == ["--pull-request"]
-        print(json.dumps([s.name for s in SCENARIOS if not rest or (s.name in PULL_REQUEST_SCENARIOS) == few]))
+    if command == "list" and not rest:
+        print(json.dumps([s.name for s in SCENARIOS]))
+        return 0
+    if command == "jobs" and (not rest or (len(rest) == 2 and rest[0] == "--changed-since")):
+        print(json.dumps(ci_jobs(rest[1] if rest else None, Git())))
         return 0
     if command == "push":
         if not rest:

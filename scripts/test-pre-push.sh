@@ -199,7 +199,7 @@ commit -S --author "Someone Else <someone@example.com>"
 why='author is not the configured identity' expect refuse "main to a mirror, with a local commit by another identity" mirror main
 # That refusal names the local commit and none of origin's main.
 n=$((n + 1))
-if grep 'pre-push: refused: ' "$work/out" | grep -vqF -- "$(git rev-parse HEAD)"; then
+if grep -vqF -- "$(git rev-parse HEAD)" < <(grep 'pre-push: refused: ' "$work/out"); then
   fail=$((fail + 1)); echo "FAIL (a refusal names a commit of origin's main): a mirror push with a local commit"
   sed 's/^/    /' "$work/out" | tail -15
 else

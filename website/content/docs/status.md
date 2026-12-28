@@ -255,12 +255,13 @@ directory under `clients/` needs a row.
   a fresh host to a running server under systemd, from a release, from
   crates.io or from source; [operations](@/docs/operations.md) covers
   backups, restores and key rotation. On each change CI runs the
-  [how-to guides](@/docs/how-to.md) that need no other service, in fresh
-  Debian 13 and Fedora 44 containers with the server in the foreground, and
-  on Debian 13 under systemd. On each push to main, every night and on
-  release pull requests it runs the others too: S3 and Parquet storage,
-  PostgreSQL, OpenBao, Let's Encrypt, containers and sipnab. The backup and restore how-to then runs also with the objects in a
-  MinIO bucket and in Parquet files in a RustFS bucket.
+  [how-to guides](@/docs/how-to.md): in fresh
+  Debian 13 and Fedora 44 containers with the server in the foreground, on
+  Debian 13 under systemd, and with S3 and Parquet storage,
+  PostgreSQL, OpenBao, containers and sipnab. The backup and restore how-to runs also with the objects in a
+  MinIO bucket and in Parquet files in a RustFS bucket. The Let's Encrypt
+  guide, and the install from crates.io and from source, run every night and
+  when a change is to them.
 - **Fuzzing.** Every parser of what a client or another server sends has a
   [fuzz target](@/docs/development.md#fuzzing), run in CI and by
   ClusterFuzzLite.

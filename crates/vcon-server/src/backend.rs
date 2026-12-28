@@ -29,7 +29,7 @@ use crate::store::{OpenError, Store, StoreError};
 use crate::tenants::{Removal, TenantError};
 
 #[cfg(test)]
-mod conformance;
+pub(crate) mod conformance;
 pub mod local;
 #[cfg(test)]
 mod registry_conformance;

@@ -387,27 +387,28 @@ class Derive(unittest.TestCase):
 
 class Compare(unittest.TestCase):
     def test_equal_numbers_pass(self):
-        failures, _ = pg.compare(baseline(), measured())
+        failures, _, _ = pg.compare(baseline(), measured())
         self.assertEqual(failures, [], "nothing changed")
 
     def test_a_rise_inside_the_tolerance_passes(self):
-        failures, _ = pg.compare(baseline(), measured(**{"read.instructions": 101.9}))
+        failures, _, _ = pg.compare(baseline(), measured(**{"read.instructions": 101.9}))
         self.assertEqual(failures, [], "1.9 % under a 2 % band")
 
     def test_a_rise_past_the_tolerance_fails_naming_the_metric(self):
-        failures, _ = pg.compare(baseline(), measured(**{"read.instructions": 102.1}))
+        failures, _, _ = pg.compare(baseline(), measured(**{"read.instructions": 102.1}))
         self.assertEqual(len(failures), 1, "one metric")
         self.assertIn("read.instructions", failures[0], "named")
         self.assertIn("worse", failures[0], "said to be worse")
 
-    def test_a_fall_past_the_tolerance_fails_with_the_new_value(self):
-        failures, _ = pg.compare(baseline(), measured(**{"create.allocations": 90.0}))
-        self.assertEqual(len(failures), 1, "the ratchet")
-        self.assertIn("better", failures[0], "said to be better")
-        self.assertIn("90.0", failures[0], "the value to write")
+    def test_a_fall_past_the_tolerance_is_no_failure_and_gives_the_new_value(self):
+        failures, better, _ = pg.compare(baseline(), measured(**{"create.allocations": 90.0}))
+        self.assertEqual(failures, [], "an improvement passes")
+        self.assertEqual(len(better), 1, "and is said")
+        self.assertIn("create.allocations: better", better[0], "named")
+        self.assertIn("90.0", better[0], "the value to write")
 
     def test_a_fall_inside_the_tolerance_passes(self):
-        failures, _ = pg.compare(baseline(), measured(**{"create.allocations": 98.5}))
+        failures, _, _ = pg.compare(baseline(), measured(**{"create.allocations": 98.5}))
         self.assertEqual(failures, [], "noise")
 
     def mprotect_band(self, value=0.045, slack=0.662):
@@ -416,7 +417,7 @@ class Compare(unittest.TestCase):
         return b
 
     def test_one_mprotect_more_per_read_fails(self):
-        failures, _ = pg.compare(self.mprotect_band(), measured(**{"read.mprotects": 1.045}))
+        failures, _, _ = pg.compare(self.mprotect_band(), measured(**{"read.mprotects": 1.045}))
         self.assertEqual(len(failures), 1, "a heap that grows once more per read")
         self.assertIn("read.mprotects", failures[0], "named")
         self.assertIn("worse", failures[0], "said to be worse")
@@ -424,7 +425,7 @@ class Compare(unittest.TestCase):
     def test_mprotects_that_moved_between_phases_pass_inside_the_slack(self):
         # 454daa5's and 674d2be's reads: 188 more and 48 fewer over 500.
         for value in (0.376, -0.096):
-            failures, _ = pg.compare(self.mprotect_band(), measured(**{"read.mprotects": value}))
+            failures, _, _ = pg.compare(self.mprotect_band(), measured(**{"read.mprotects": value}))
             self.assertEqual(failures, [], f"{value}: which arena grew, inside the slack")
 
     def test_an_mprotect_band_of_one_or_more_is_refused(self):
@@ -432,18 +433,18 @@ class Compare(unittest.TestCase):
             pg.compare(self.mprotect_band(slack=1.011), measured(**{"read.mprotects": 0.045}))
 
     def test_one_fsync_more_per_read_fails(self):
-        failures, _ = pg.compare(baseline(**{"read.fsyncs": 0.0}), measured(**{"read.fsyncs": 1.0}))
+        failures, _, _ = pg.compare(baseline(**{"read.fsyncs": 0.0}), measured(**{"read.fsyncs": 1.0}))
         self.assertEqual(len(failures), 1, "the mutation the gate exists for")
         self.assertIn("read.fsyncs", failures[0], "named")
 
     def test_fsyncs_with_no_band_are_held_exactly(self):
-        failures, _ = pg.compare(baseline(), measured(**{"create.fsyncs": 100.005}))
+        failures, _, _ = pg.compare(baseline(), measured(**{"create.fsyncs": 100.005}))
         self.assertEqual(len(failures), 1, "no band on an exact count")
 
     def test_one_more_sync_per_operation_fails_inside_any_allowed_band(self):
         b = baseline(**{"create.fsyncs": 4.036})
         b["metrics"]["create.fsyncs"]["tolerance"] = 0.2
-        failures, _ = pg.compare(b, measured(**{"create.fsyncs": 5.036}))
+        failures, _, _ = pg.compare(b, measured(**{"create.fsyncs": 5.036}))
         self.assertEqual(len(failures), 1, "4.036 with a 20% band holds 0.81 more, not 1")
 
     def with_slack(self, name, value, slack, tolerance=0.02):
@@ -453,24 +454,24 @@ class Compare(unittest.TestCase):
 
     def test_a_zero_baseline_with_slack_holds_one_stray_thread_a_run(self):
         # One thread more over a run of 500 reads is 0.002 a read.
-        failures, _ = pg.compare(self.with_slack("read.threads", 0.0, 3 / 500), measured(**{"read.threads": 0.002}))
+        failures, _, _ = pg.compare(self.with_slack("read.threads", 0.0, 3 / 500), measured(**{"read.threads": 0.002}))
         self.assertEqual(failures, [], "a stray thread a run is not a regression")
 
     def test_a_zero_baseline_with_slack_holds_a_stray_below_too(self):
-        failures, _ = pg.compare(self.with_slack("list.threads", 0.01, 3 / 100), measured(**{"list.threads": 0.0}))
+        failures, _, _ = pg.compare(self.with_slack("list.threads", 0.01, 3 / 100), measured(**{"list.threads": 0.0}))
         self.assertEqual(failures, [], "one thread fewer a run is no improvement to ratchet")
 
     def test_one_thread_more_per_operation_fails_at_every_workload_size(self):
         for ops in (10, 100, 500, 5000):
             for name in ("read.threads", "create.fsyncs"):
                 b = self.with_slack(name, 1.0, 3 / ops)
-                failures, _ = pg.compare(b, measured(**{name: 2.0}))
+                failures, _, _ = pg.compare(b, measured(**{name: 2.0}))
                 self.assertEqual(len(failures), 1, f"{name} with slack 3/{ops}: one more each fails")
 
     def test_slack_widens_the_band_by_its_value(self):
-        failures, _ = pg.compare(self.with_slack("read.syscalls", 100.0, 1.0), measured(**{"read.syscalls": 102.9}))
+        failures, _, _ = pg.compare(self.with_slack("read.syscalls", 100.0, 1.0), measured(**{"read.syscalls": 102.9}))
         self.assertEqual(failures, [], "2% and 1 more")
-        failures, _ = pg.compare(self.with_slack("read.syscalls", 100.0, 1.0), measured(**{"read.syscalls": 103.1}))
+        failures, _, _ = pg.compare(self.with_slack("read.syscalls", 100.0, 1.0), measured(**{"read.syscalls": 103.1}))
         self.assertEqual(len(failures), 1, "past both")
 
     def test_a_thread_band_that_holds_one_more_thread_is_refused_naming_it(self):
@@ -498,11 +499,11 @@ class Compare(unittest.TestCase):
             pg.compare(b, measured(**{"create.fsyncs": 4.0}))
 
     def test_a_rounding_difference_on_an_exact_count_passes(self):
-        failures, _ = pg.compare(baseline(), measured(**{"create.fsyncs": 100.0004}))
+        failures, _, _ = pg.compare(baseline(), measured(**{"create.fsyncs": 100.0004}))
         self.assertEqual(failures, [], "under half the last place")
 
     def test_a_count_from_zero_fails_whatever_the_band(self):
-        failures, _ = pg.compare(
+        failures, _, _ = pg.compare(
             baseline(tolerance=0.5, **{"list.allocations": 0.0}), measured(**{"list.allocations": 0.01})
         )
         self.assertEqual(len(failures), 1, "a share of zero is zero")
@@ -510,34 +511,34 @@ class Compare(unittest.TestCase):
     def test_a_metric_missing_from_the_measurement_fails(self):
         m = measured()
         del m["metrics"]["read.syscalls"]
-        failures, _ = pg.compare(baseline(), m)
+        failures, _, _ = pg.compare(baseline(), m)
         self.assertEqual(len(failures), 1, "missing")
         self.assertIn("read.syscalls", failures[0], "named")
 
     def test_a_metric_the_baseline_does_not_hold_fails(self):
         m = measured(**{"read.page_faults": 3.0})
-        failures, _ = pg.compare(baseline(), m)
+        failures, _, _ = pg.compare(baseline(), m)
         self.assertEqual(len(failures), 1, "an unheld metric")
         self.assertIn("read.page_faults", failures[0], "named")
 
     def test_other_inputs_fail(self):
         m = measured()
         m["inputs"]["count"] = 100
-        failures, _ = pg.compare(baseline(), m)
+        failures, _, _ = pg.compare(baseline(), m)
         self.assertEqual(len(failures), 1, "numbers of another workload")
         self.assertIn("count", failures[0], "the input named")
 
     def test_another_arch_fails_by_default(self):
         m = measured()
         m["arch"] = "aarch64"
-        failures, _ = pg.compare(baseline(), m)
+        failures, _, _ = pg.compare(baseline(), m)
         self.assertEqual(len(failures), 1, "a baseline of another arch holds nothing")
         self.assertIn("aarch64", failures[0], "the arch named")
 
     def test_another_arch_is_reported_only_when_asked(self):
         m = measured(**{"read.instructions": 500.0})
         m["arch"] = "aarch64"
-        failures, notes = pg.compare(baseline(), m, other_arch_report_only=True)
+        failures, _, notes = pg.compare(baseline(), m, other_arch_report_only=True)
         self.assertEqual(failures, [], "report only")
         self.assertTrue(any("aarch64" in n for n in notes), "and said why")
 
@@ -545,12 +546,12 @@ class Compare(unittest.TestCase):
         m = measured()
         b = baseline()
         b["valgrind"] = "valgrind-3.21.0"
-        failures, notes = pg.compare(b, m)
+        failures, _, notes = pg.compare(b, m)
         self.assertEqual(failures, [], "the counts are the program's, not the tool's")
         self.assertTrue(any("valgrind-3.21.0" in n for n in notes), "noted")
 
     def test_every_failure_is_listed_not_only_the_first(self):
-        failures, _ = pg.compare(
+        failures, _, _ = pg.compare(
             baseline(), measured(**{"read.instructions": 200.0, "list.syscalls": 300.0})
         )
         self.assertEqual(len(failures), 2, "both")
@@ -578,11 +579,11 @@ class Compare(unittest.TestCase):
             pg.compare(baseline(), m)
 
     def test_a_rise_exactly_at_the_tolerance_passes(self):
-        failures, _ = pg.compare(baseline(tolerance=0.25), measured(**{"read.instructions": 125.0}))
+        failures, _, _ = pg.compare(baseline(tolerance=0.25), measured(**{"read.instructions": 125.0}))
         self.assertEqual(failures, [], "the band is inclusive")
 
     def test_the_notes_give_each_metric_with_its_change(self):
-        _, notes = pg.compare(baseline(), measured(**{"read.instructions": 101.0}))
+        _, _, notes = pg.compare(baseline(), measured(**{"read.instructions": 101.0}))
         line = [n for n in notes if n.startswith("read.instructions")]
         self.assertEqual(len(line), 1, "one line for the metric")
         self.assertIn("+1.00%", line[0], "its change")
@@ -632,7 +633,7 @@ class Update(unittest.TestCase):
 
     def test_the_updated_baseline_passes_its_own_measurement(self):
         m = measured(**{"read.instructions": 333.0, "list.fsyncs": 2.0})
-        failures, _ = pg.compare(pg.updated_baseline(baseline(), m), m)
+        failures, _, _ = pg.compare(pg.updated_baseline(baseline(), m), m)
         self.assertEqual(failures, [], "an update ends the failure it was made for")
 
     def test_does_not_change_the_baseline_given(self):
@@ -838,7 +839,7 @@ class Measure(unittest.TestCase):
     def test_the_calls_are_no_metric_the_comparison_holds(self):
         m = measured()
         m["calls"] = {"base": {"write": 5}}
-        failures, _ = pg.compare(baseline(), m)
+        failures, _, _ = pg.compare(baseline(), m)
         self.assertEqual(failures, [], "report only")
 
 
@@ -867,6 +868,29 @@ class Cli(unittest.TestCase):
         self.assertEqual(code, 1, "a failed gate")
         self.assertIn("read.fsyncs", err, "named")
         self.assertIn('"value": 101.0', out, "the baseline an intended change would commit")
+
+    def test_compare_passes_an_improvement_with_a_notice_and_keeps_the_new_baseline(self):
+        b, m = self.files(baseline(), measured(**{"read.fsyncs": 90.0}))
+        new = pathlib.Path(b).parent / "new.json"
+        code, out, err = self.run_cli("compare", b, m, "--new-baseline", str(new))
+        self.assertEqual(code, 0, err)
+        self.assertRegex(err, r"(?m)^::notice title=[^:]*::read\.fsyncs: better", "seen on the run's page")
+        self.assertEqual(json.loads(new.read_text())["metrics"]["read.fsyncs"]["value"], 90.0, "to commit as it is")
+        self.assertEqual(new.read_text(), out)
+
+    def test_the_baseline_of_an_improvement_gives_no_other_count_more_room(self):
+        held = baseline()["metrics"]["read.instructions"]
+        risen = held["value"] * (1 + held["tolerance"] / 2)
+        files = self.files(baseline(), measured(**{"read.fsyncs": 90.0, "read.instructions": risen}))
+        code, out, err = self.run_cli("compare", *files)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["metrics"]["read.instructions"], held)
+
+    def test_compare_fails_on_one_worse_count_among_better_ones(self):
+        b, m = self.files(baseline(), measured(**{"read.fsyncs": 90.0, "create.fsyncs": 101.0}))
+        code, _, err = self.run_cli("compare", b, m)
+        self.assertEqual(code, 1, err)
+        self.assertIn("FAILED: create.fsyncs: worse", err)
 
     def test_compare_of_a_missing_file_exits_2(self):
         code, _, err = self.run_cli("compare", "/nonexistent/b.json", "/nonexistent/m.json")
@@ -1086,7 +1110,7 @@ class PinnedCpu(unittest.TestCase):
         m = measured()
         m["cpu"] = {"model": "other", "flags": [], "cpus": 1}
         m["pinned"] = dict(pg.PINNED_X86_64)
-        failures, _ = pg.compare(baseline(), m)
+        failures, _, _ = pg.compare(baseline(), m)
         self.assertEqual(failures, [], "the CPU record is a report, not a metric")
 
 
@@ -1257,7 +1281,7 @@ class FixedInputs(unittest.TestCase):
     def test_edge_the_answers_are_no_metric_the_comparison_holds(self):
         m = measured()
         m["answers"] = {"base": {"ingest": "0"}}
-        failures, _ = pg.compare(baseline(), m)
+        failures, _, _ = pg.compare(baseline(), m)
         self.assertEqual(failures, [], "report only")
 
 
@@ -1316,7 +1340,7 @@ class OneThread(unittest.TestCase):
         b["inputs"] = dict(INPUTS)
         m = measured()
         m["inputs"] = dict(INPUTS, workers=1, blocking_threads=1)
-        failures, _ = pg.compare(b, m)
+        failures, _, _ = pg.compare(b, m)
         self.assertTrue(any("input workers" in f for f in failures), failures)
         self.assertTrue(any("input blocking_threads" in f for f in failures), failures)
 

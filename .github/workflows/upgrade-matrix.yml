@@ -61,6 +61,8 @@ jobs:
       - name: Install the pinned toolchain
         run: scripts/retry.sh rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
       - name: Build this build's binary
         # As the release binaries are built (scripts/reproducible-build.sh):
         # with the postgres feature and the release profile, whose S3 client

@@ -55,8 +55,8 @@ import sys
 EXTERNAL = frozenset()
 ADVISORY = frozenset({"Contract", "CI extended success"})
 # A job whose condition names one of these runs on some pull requests only:
-# ci.yml's tier 3 with its verdict (a release pull request, and ci-full.yml's
-# call), the proof of a push to main, and a nightly run's issue.
+# ci.yml's tier 3 with its verdict (the pull request of a release X.Y.0, and
+# ci-full.yml's call), the proof of a push to main, and a nightly run's issue.
 SOME_PRS = ("inputs.full", "github.head_ref, 'release", "github.event_name == 'push'", "github.event_name == 'schedule'")
 CODE_SCANNING = "CodeQL"
 ANALYZE = "github/codeql-action/analyze@"

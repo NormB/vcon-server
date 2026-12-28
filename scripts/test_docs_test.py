@@ -528,7 +528,7 @@ class Features(unittest.TestCase):
             if s.features:
                 build = f"cargo build --locked -p vcon-server --features {','.join(s.features)}"
                 self.assertIn(build, workflow, f"ci.yml does not run: {build}")
-        self.assertIn('python3 -I scripts/docs_test.py artifact "$SCENARIO"', workflow,
+        self.assertIn('python3 -I scripts/docs_test.py artifact "$scenario"', workflow,
                       "ci.yml does not ask the runner which server a scenario gets")
 
 
@@ -3714,7 +3714,7 @@ class CiResults(unittest.TestCase):
     def test_the_job_name_is_cis(self):
         with open(os.path.join(dt.ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
             workflow = f.read()
-        self.assertIn("name: how-to ${{ matrix.scenario }} against a live server", workflow, "ci.yml's job name")
+        self.assertIn("name: how-to ${{ matrix.scenarios }} against a live server", workflow, "ci.yml's job name")
         self.assertEqual(dt.ci_job_name("s3"), "how-to s3 against a live server", "the same name")
         self.assertEqual(dt.CI_WORKFLOW, ".github/workflows/ci.yml", "the workflow read")
 
@@ -5718,30 +5718,56 @@ class PushRangeRule(unittest.TestCase):
         self.assertIn("--since fork/main", dt.suggested_push("L", "fork"))
 
 
-class PullRequestScenarios(unittest.TestCase):
-    """A pull request runs the scenarios of PULL_REQUEST_SCENARIOS (CI's
-    tier 1); a release pull request and ci-full.yml run every one."""
+class CiJobs(unittest.TestCase):
+    """CI's how-to jobs: a pull request leaves out a scenario of
+    NIGHT_SCENARIOS unless it changes that scenario's own commands."""
 
-    def listed(self, *args):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            self.assertEqual(dt.main(["list", *args]), 0)
-        return json.loads(out.getvalue())
+    def jobs(self, change=None, since="base"):
+        """The jobs of a pull request whose base has the pages of this tree,
+        each through `change(page, text)`; None there is no such page."""
 
-    def test_each_is_a_scenario(self):
-        names = [s.name for s in dt.SCENARIOS]
-        self.assertTrue(set(dt.PULL_REQUEST_SCENARIOS) <= set(names), dt.PULL_REQUEST_SCENARIOS)
+        class Base:
+            def show(self, rev, path):
+                assert rev == "base", rev
+                with open(os.path.join(dt.ROOT, path), encoding="utf-8") as f:
+                    text = f.read()
+                return change(os.path.basename(path), text) if change else text
 
-    def test_the_pull_request_list_is_those_in_the_scenarios_order(self):
-        self.assertEqual(self.listed("--pull-request"), [n for n in self.listed() if n in dt.PULL_REQUEST_SCENARIOS])
-        self.assertEqual(len(self.listed("--pull-request")), len(dt.PULL_REQUEST_SCENARIOS))
+        return dt.ci_jobs(since, Base())
 
-    def test_the_rest_is_every_scenario_the_pull_request_did_not_run(self):
-        self.assertEqual(self.listed("--rest"), [n for n in self.listed() if n not in dt.PULL_REQUEST_SCENARIOS])
+    def test_every_scenario_is_in_exactly_one_job(self):
+        ran = [n for job in self.jobs(since=None) for n in job.split()]
+        self.assertEqual(sorted(ran), sorted(s.name for s in dt.SCENARIOS))
+
+    def test_a_pull_request_that_changes_no_page_runs_none_of_the_night(self):
+        self.assertEqual(self.jobs(), [" ".join(job) for job in dt.PULL_REQUEST_JOBS])
+
+    def night(self, change):
+        return self.jobs(change)[len(dt.PULL_REQUEST_JOBS):]
+
+    def test_a_release_number_and_its_hash_are_no_change(self):
+        change = lambda page, text: re.sub(r"(?<![\d.])0\.\d+\.\d+(?![\d.])", "0.5.9", dt.HEX64.sub("a" * 64, text))
+        self.assertEqual(self.night(change), [])
+
+    def test_a_changed_command_runs_the_scenarios_it_is_of(self):
+        with open(os.path.join(dt.DOCS, "install.md"), encoding="utf-8") as f:
+            self.assertIn("cargo install", f.read(), "the page still has the command")
+        change = lambda page, text: text.replace("cargo install", "cargo  install") if page == "install.md" else text
+        self.assertEqual(self.night(change), ["cargo-debian", "cargo-fedora"])
+
+    def test_a_page_the_base_does_not_have_is_a_change(self):
+        change = lambda page, text: None if page == "lets-encrypt.md" else text
+        self.assertEqual(self.night(change), ["lets-encrypt-http", "lets-encrypt-dns"])
 
     def test_a_job_of_ci_fulls_call_is_found_by_its_own_name(self):
         jobs = dt.ci_jobs_by_name([{"jobs": [{"name": "ci / how-to systemd against a live server", "id": 1}]}])
         self.assertEqual(jobs[dt.ci_job_name("systemd")]["id"], 1)
+
+    def test_a_job_of_many_scenarios_is_the_job_of_each(self):
+        for caller in ("", "ci / "):
+            jobs = dt.ci_jobs_by_name([{"jobs": [{"name": f"{caller}how-to s3 openbao against a live server", "id": 1}]}])
+            self.assertEqual([jobs[dt.ci_job_name(n)]["id"] for n in ("s3", "openbao")], [1, 1])
+            self.assertNotIn(dt.ci_job_name("s3-minio"), jobs)
 
 
 if __name__ == "__main__":

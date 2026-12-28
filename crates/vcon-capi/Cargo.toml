@@ -6,7 +6,7 @@ description = "libvcon: a C library that checks a vCon by vcon-server's rules an
 # the ABI. In 0.y, y rises for a change that breaks the ABI, z for the rest:
 # any change of this crate or of vcon since the last release
 # (scripts/libvcon.sh version).
-version = "0.1.1"
+version = "0.1.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

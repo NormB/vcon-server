@@ -11,7 +11,7 @@ complete example, the results, who owns which memory, and what a program that
 forks must share. The interface is
 [`vcon.h`](https://github.com/NormB/vcon-server/blob/main/crates/vcon-capi/assets/vcon.h).
 
-**Status: version 0.1.1.** The library is new in release 0.7.0 of vcon-server.
+**Status: version 0.1.2.** The library is new in release 0.7.0 of vcon-server.
 The interface may change in any 0.y version; a changed one has a new soname.
 
 ```c

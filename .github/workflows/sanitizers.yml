@@ -158,11 +158,17 @@ jobs:
         run: scripts/libvcon.sh asan
 
   asan:
-    name: AddressSanitizer (vcon-server)
+    # Two jobs, each with half of the tests: the tests take 8 to 13 min of a
+    # job of 14 to 21, and the build the rest.
+    name: AddressSanitizer (vcon-server, part ${{ matrix.part }} of 2)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -181,6 +187,7 @@ jobs:
         uses: ./.github/actions/nextest
       - name: Run vcon-server's tests under AddressSanitizer
         env:
+          PART: ${{ matrix.part }}
           # -Zbuild-std rebuilds the standard library instrumented, so a bad
           # access inside it (a slice made too long, then copied) is seen.
           RUSTFLAGS: -Zsanitizer=address
@@ -251,7 +258,7 @@ jobs:
               exit 1
             fi
           done
-          scripts/nextest.sh run "${build[@]}" --no-fail-fast -- --skip mlock_ --skip glibc_malloc_ --skip resident_memory_
+          scripts/nextest.sh run "${build[@]}" --no-fail-fast --partition "hash:$PART/2" -- --skip mlock_ --skip glibc_malloc_ --skip resident_memory_
 
   night:
     name: report a failed nightly run

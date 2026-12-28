@@ -119,6 +119,9 @@ jobs:
         env:
           ARCHIVE: ${{ steps.asset.outputs.path }}
         run: MUTANTS_ARCHIVE_DIR="$(dirname "$ARCHIVE")" scripts/mutants.sh install
+      - name: Install the pinned cargo-nextest
+        # The unit tests of vcon-server run under it (scripts/mutants.sh).
+        uses: ./.github/actions/nextest
       - name: Test the mutants
         timeout-minutes: 330
         env:

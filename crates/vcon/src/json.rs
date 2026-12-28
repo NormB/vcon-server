@@ -46,6 +46,18 @@ const SPLIT: usize = 1384;
 /// A string or a member's name, beside its text: its block, rounded up.
 const STRING: usize = 32;
 
+/// No text takes more for each of its bytes, whatever it holds, so one that
+/// is short enough is known to fit and is not counted: every vCon with no
+/// media in it. An entry follows the byte that opened its array or object,
+/// or is a comma, so no byte is more than one entry. A second node comes
+/// once in five commas; the name or string beside an entry has two bytes, or
+/// it is the last one, and then the first byte of the text took nothing.
+const MOST_PER_BYTE: usize = NODE;
+const _: () = assert!(
+    ELEMENT + FIRST_ELEMENT <= NODE && SPLIT <= 5 * NODE && 2 * STRING <= NODE,
+    "MOST_PER_BYTE is the most a byte takes"
+);
+
 /// The memory, in bytes, that `text` takes as a tree of [`Value`]s beside the
 /// text of its strings: at least what a 64-bit build allocates for it. None
 /// when it is more than `most`. Nothing is allocated here, and a text that is
@@ -130,10 +142,24 @@ pub(crate) fn parse_object(body: &[u8]) -> Result<Map<String, Value>, Rejection>
 
 /// Parses `body` as exactly one JSON object in which no object, at any
 /// depth, repeats a member name, and no more than [`MAX_JSON_DEPTH`] arrays
-/// and objects are open at once. The memory of its values is taken off
-/// `left` before the first is made, and a body with more is refused.
+/// and objects are open at once. A body whose values take more memory than
+/// is `left` is refused before the first is made. What they take is taken off
+/// `left` when they may be a signed layer, whose payload is the next text: in
+/// a short body with no `payload` they are not counted ([`MOST_PER_BYTE`]).
 pub(crate) fn parse_within(body: &[u8], left: &mut usize) -> Result<Map<String, Value>, Rejection> {
-    *left -= memory(body, *left).ok_or(Rejection::TooManyValues)?;
+    let fits = body.len() <= *left / MOST_PER_BYTE;
+    if !fits {
+        *left -= memory(body, *left).ok_or(Rejection::TooManyValues)?;
+    }
+    let object = parse(body)?;
+    if fits && object.contains_key("payload") {
+        *left -= memory(body, *left).ok_or(Rejection::TooManyValues)?;
+    }
+    Ok(object)
+}
+
+/// [`parse_within`], whatever memory the values take.
+fn parse(body: &[u8]) -> Result<Map<String, Value>, Rejection> {
     let too_deep = Cell::new(false);
     let mut deserializer = serde_json::Deserializer::from_slice(body);
     let parsed = Strict {
@@ -445,7 +471,7 @@ mod tests {
         // `{"":0},` is seven bytes, and takes about a hundred times as much.
         let body = |objects: usize| {
             let all = vec![r#"{"":0}"#; objects].join(",");
-            format!(r#"{{"a":[{all}]}}"#)
+            format!(r#"{{"payload":[{all}]}}"#)
         };
         let most = MAX_JSON_MEMORY / (ELEMENT + NODE + STRING);
         assert_eq!(
@@ -470,6 +496,38 @@ mod tests {
             memory(body(1000).as_bytes(), usize::MAX).expect("counted"),
             "what is left for the next text of the body"
         );
+        let last = body(1000).replace("payload", "a");
+        let mut left = MAX_JSON_MEMORY;
+        assert!(parse_within(last.as_bytes(), &mut left).is_ok(), "a few");
+        assert_eq!(
+            left, MAX_JSON_MEMORY,
+            "no text follows, and none is counted"
+        );
+    }
+
+    /// What is not counted has to fit: every text of a few of the bytes that
+    /// mean something, and long runs of each.
+    #[test]
+    fn no_text_takes_more_than_the_most_for_each_byte() {
+        let bytes = b"{}[],\"\\0: ";
+        let held = |text: &[u8]| {
+            let said = memory(text, usize::MAX).expect("no bound was given");
+            assert!(
+                said <= text.len() * MOST_PER_BYTE,
+                "{} takes {said}",
+                String::from_utf8_lossy(text)
+            );
+        };
+        for length in 0..=5_u32 {
+            for n in 0..bytes.len().pow(length) {
+                let text: Vec<u8> = (0..length)
+                    .map(|at| bytes[n / bytes.len().pow(at) % bytes.len()])
+                    .collect();
+                held(&text);
+                // As the inside of an object, again and again.
+                held(&[b"{", text.repeat(12).as_slice()].concat());
+            }
+        }
     }
 
     #[test]

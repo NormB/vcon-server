@@ -138,7 +138,7 @@ fixtures() {
     -subj "O=vcon-server test/CN=vcon-server cnsa2 wolfCLU test CA" \
     -config "$conf" -extensions v3_ca -out ca.pem
   openssl x509 -in ca.pem -noout -ext basicConstraints,keyUsage >&3
-  openssl x509 -in ca.pem -noout -ext basicConstraints | grep -q "CA:TRUE" || {
+  grep -q "CA:TRUE" <<<"$(openssl x509 -in ca.pem -noout -ext basicConstraints)" || {
     echo "wolfssl.sh: wolfCLU's CA certificate is not CA:TRUE" | tee /dev/fd/3 >&2
     exit 1
   }

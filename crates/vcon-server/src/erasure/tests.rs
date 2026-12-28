@@ -8,7 +8,7 @@ use time::macros::datetime;
 use vcon::Form;
 use vcon::read::Limits;
 
-use super::{Erased, Refusal, Request, erase_party};
+use super::{Edit, Erased, Refusal, Request, apply, erase_party, unescape};
 
 /// The doc's example, before.
 const DOC_BEFORE: &str = r#"{
@@ -551,6 +551,51 @@ fn a_bad_escape_or_literal_is_refused() {
 }
 
 #[test]
+fn a_literal_or_a_number_with_an_exponent_is_read() {
+    for value in [
+        "true", "false", "null", "0", "-0.5", "1e5", "1E+5", "1e-5", "12.5e-07",
+    ] {
+        let body = format!(r#"{{"parties":[{{"name":"A"}}],"x":{value}}}"#);
+        assert_eq!(
+            run(&body, 0, true).map(|erased| text(&erased).to_owned()),
+            Ok(format!(
+                r#"{{"parties":[{{}}],"x":{value},"redacted":{{"type":"party-erasure"}}}}"#
+            )),
+            "a vCon that holds {value} can be erased, and keeps it"
+        );
+    }
+    for value in ["1e+-5", "1e--5", "fals"] {
+        let body = format!(r#"{{"parties":[{{"name":"A"}}],"x":{value}}}"#);
+        assert_eq!(
+            run(&body, 0, true),
+            Err(Refusal::NotAnObject),
+            "{value} is not JSON"
+        );
+    }
+}
+
+#[test]
+fn edits_that_overlap_or_run_backwards_are_refused() {
+    let body = b"abcdef";
+    let apart = &mut [Edit::delete(3, 5), Edit::delete(0, 1)];
+    assert_eq!(
+        apply(body, apart),
+        Ok(b"bcf".to_vec()),
+        "two edits apart, in any order"
+    );
+    for (what, mut edits) in [
+        ("overlapping", [Edit::delete(0, 4), Edit::delete(2, 5)]),
+        ("backwards", [Edit::delete(0, 1), Edit::delete(4, 3)]),
+    ] {
+        assert_eq!(
+            apply(body, &mut edits),
+            Err(Refusal::NotAnObject),
+            "{what}: refused, and nothing is written"
+        );
+    }
+}
+
+#[test]
 fn a_repeated_member_name_is_refused_where_it_matters() {
     let cases = [
         r#"{"parties":[{}],"parties":[{}]}"#,
@@ -999,6 +1044,29 @@ fn surrogate_pairs_and_other_escapes_in_names_scan() {
         text(&erased),
         with_dialog_erased(r#"{"parties":0}"#),
         "names with escapes are not on the allow-list"
+    );
+}
+
+#[test]
+fn an_escaped_surrogate_pair_is_the_character_it_spells() {
+    for (raw, spelled) in [
+        (r"\ud83d\ude00", "\u{1f600}"),
+        (r"\ud800\udc00", "\u{10000}"),
+        (r"\udbff\udfff", "\u{10ffff}"),
+        (r"a\ud83d\ude00b", "a\u{1f600}b"),
+        // Half a pair is no character, and what follows it is kept.
+        (r"\ud83dx", "\u{fffd}x"),
+        (r"\ud83d\n", "\u{fffd}\n"),
+        (r"\ud83d\u0041", "\u{fffd}A"),
+        (r"\ude00", "\u{fffd}"),
+    ] {
+        assert_eq!(unescape(raw), spelled, "{raw}");
+    }
+    let twice = r#"{"parties":[{}],"\ud83d\ude00":1,"😀":2}"#;
+    assert_eq!(
+        run(twice, 0, true),
+        Err(Refusal::NotAnObject),
+        "one name, once escaped and once not, is a repeat"
     );
 }
 
@@ -1564,6 +1632,55 @@ fn the_parts_of_a_session_are_shared_with_its_other_parties() {
 }
 
 #[test]
+fn an_attachment_of_0_5_0_is_the_party_s_by_party_dialog_or_session_alone() {
+    // Party 0 has dialog 0 and session 0, party 1 has dialog 1 and session 1.
+    let note = |more: Value| {
+        let mut note = json!({"purpose": "note", "body": "ZZ"});
+        if let (Value::Object(note), Value::Object(more)) = (&mut note, more) {
+            note.extend(more);
+        }
+        note
+    };
+    let body = vcon_0_5_0(json!({
+        "sessions": [{"parties": [0]}, {"parties": [1]}],
+        "dialog": [{"type": "text", "parties": 0}, {"type": "text", "parties": 1}],
+        "attachments": [
+            note(json!({"party": 0})),
+            note(json!({"dialog": 0})),
+            note(json!({"session": 0})),
+            note(json!({"dialog": [0, 1]})),
+            note(json!({"dialog": 0, "session": 1})),
+            note(json!({"party": 1})),
+            note(json!({"dialog": 1})),
+            note(json!({})),
+        ]
+    }))
+    .to_string();
+    let erased = done(&body, 0, true);
+    assert_eq!(
+        erased.attachments,
+        [0, 1, 2, 3, 4],
+        "one link to the party is enough, whichever it is"
+    );
+    assert_eq!(
+        erased.not_attributed_attachments,
+        [7],
+        "only the attachment with no link at all is listed as nobody's"
+    );
+    assert_eq!(
+        run(&body, 0, false),
+        Err(Refusal::Shared {
+            dialog: vec![],
+            sessions: vec![],
+            events: vec![],
+            analysis: vec![],
+            attachments: vec![3, 4],
+        }),
+        "shared are those that are of another's dialog or session too"
+    );
+}
+
+#[test]
 fn a_session_alone_with_the_party_is_erased_without_the_shared_choice() {
     let voicemail = r#"{"vcon":"0.5.0","uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
       "created_at":"2022-06-21T13:53:00-04:00",
@@ -1835,6 +1952,16 @@ fn a_vcon_of_0_4_0_is_given_no_updated_at() {
 }
 
 #[test]
+fn a_vcon_of_0_4_0_keeps_a_member_core_05_gave_a_meaning() {
+    let body = r#"{"vcon":"0.4.0","parties":[{"name":"__REDACTED_REF_1"}],"redacted_strings":[{"ref":1,"type":"X","orig":"Zed"}]}"#;
+    assert_eq!(
+        text(&done(body, 0, true)),
+        r#"{"vcon":"0.4.0","parties":[{}],"redacted_strings":[{"ref":1,"type":"X","orig":"Zed"}],"redacted":{"type":"party-erasure"}}"#,
+        "redacted strings are of 0.5.0: in a vCon of 0.4.0 the member is not touched"
+    );
+}
+
+#[test]
 fn an_erasure_that_changes_nothing_does_not_set_updated_at() {
     let once = done(RICH_0_5_0, 0, true);
     let later =
@@ -1919,6 +2046,20 @@ fn coarse_times_leave_the_day_and_whole_minutes_of_the_party_s_parts() {
     assert!(done.events.is_empty(), "no event was taken out");
     let again = with(text(&done), request).expect("erased");
     assert!(!again.changed, "coarse stays coarse");
+}
+
+#[test]
+fn coarse_times_cut_the_updated_at_of_a_vcon_of_0_4_0_too() {
+    let body = r#"{"vcon":"0.4.0","created_at":"2026-10-23T23:59:59.5-04:00","updated_at":"2026-10-24T01:02:03Z","parties":[{"name":"Alice"}]}"#;
+    let request = Request {
+        coarse_times: true,
+        ..ask(0, false)
+    };
+    assert_eq!(
+        text(&with(body, request).expect("erased")),
+        r#"{"vcon":"0.4.0","created_at":"2026-10-23T00:00:00-04:00","updated_at":"2026-10-24T00:00:00Z","parties":[{}],"redacted":{"type":"party-erasure"}}"#,
+        "both times the vCon says of itself keep only their day"
+    );
 }
 
 #[test]

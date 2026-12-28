@@ -239,6 +239,26 @@ mod tests {
     }
 
     #[test]
+    fn a_body_may_inflate_to_the_limit_and_no_further() {
+        let key = Key::new("k1");
+        let policy = policy(&key, true);
+        let body = body(&[key.signature(&key.header())]);
+        let limit = body.len() as u64;
+        assert_eq!(
+            policy.assess(&gzip(body.as_bytes()), true, limit),
+            Ok(signer("k1", Some(Check::Verified))),
+            "a body of exactly the limit is read"
+        );
+        // White space after it: what is cut off would still be JSON.
+        let longer = format!("{body}  ");
+        assert_eq!(
+            policy.assess(&gzip(longer.as_bytes()), true, limit),
+            Err(Failure::Malformed),
+            "a longer one is refused, not cut"
+        );
+    }
+
+    #[test]
     fn a_policy_that_checks_nothing_claims_the_first_signature_unchecked() {
         let key = Key::new("k1");
         let policy = Policy::default();

@@ -143,7 +143,7 @@ for entry in "${clients[@]}"; do
     cat "$work/$name.err" >&2
     fail "$name: exited non-zero"
   fi
-  first="$(printf '%s\n' "$out" | head -n 1)"
+  first="${out%%$'\n'*}"
   id="${first#stored }"
   id="${id%%,*}"
   [[ "$id" =~ ^$uuid$ ]] || fail "$name: the first line is not 'stored <version 8 uuid>, ...': $first"

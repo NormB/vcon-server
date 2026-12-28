@@ -687,6 +687,12 @@ limit, and that for the memory of the values says that it is this limit.
   a transcript of about 75,000 words, each an object with its times: eight hours
   of speech.
 
+Since 0.8.0 the number of erasures of a party that run at once is fixed too: 16
+for each tenant, or one for each CPU on a server with more than 16. One more is
+answered 503 [`unavailable`](@/problems/unavailable.md) with `Retry-After`,
+erases nothing and is recorded. The erasures of one tenant write one after the
+other, so more at once would end no sooner.
+
 A vCon stored before 0.7.3 that is past the limits on signatures and recipients
 stays and is read as before. Replacing it is held to them. A vCon stored before
 0.7.4 that is past the limit on the memory of the values stays too, and is

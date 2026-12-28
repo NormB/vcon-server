@@ -7,22 +7,25 @@ ci-full.yml.
 ci.yml's jobs are in three tiers (website/content/docs/development.md,
 "CI's three tiers"), told apart by their job-level condition alone:
 
-  tier 1  `if: TIER1`, or no condition: every pull request runs it. "CI
-          success", the one check of ci.yml the main branch's ruleset
-          names, needs each of them, so a job whose check name changes with
-          its matrix (the how-to scenarios) or that starts only after
-          another job still gates the merge.
+  tier 1  no condition: every pull request runs it. "CI success", the one
+          check of ci.yml the main branch's ruleset names, needs each of
+          them, so a job whose check name changes with its matrix (the
+          how-to scenarios) or that starts only after another job still
+          gates the merge.
   tier 2  `if: TIER2`: a pull request from a branch of this repository,
           never a fork's (two of them run on self-hosted runners). "CI
           extended success" needs each of them; it is not required.
-  tier 3  `if: TIER3`: a pull request from a release branch of this
-          repository, where "CI full success" needs each of them and the
-          two other verdicts, and ci-full.yml's call of ci.yml.
-
-ci-full.yml's call sets `tiers_proven` when the pull request proved tiers 1
-and 2 (scripts/proven_tree.py). Those jobs are then skipped with their
-verdicts; the tier-1 jobs with no condition run, since they make the how-to
-scenarios of tier 3 too.
+  tier 3  `if: TIER3`: THE RULE for what takes long and has found nothing
+          that another check did not find. It runs every night and by hand
+          (ci-full.yml's call of ci.yml with `full`), and on the pull
+          request of a release X.Y.0: a branch of this repository that
+          begins with `release/` or `release-` and ends in TIER3_ENDING,
+          where "CI full success" needs each of them and the two other
+          verdicts. The how-to scenarios of the night (the how-to runner's
+          NIGHT_SCENARIOS) follow the same rule, and run on another pull
+          request too when it changes their own commands. A tag of a patch
+          release needs tiers 1 and 2 on its tree and a green night of
+          tier 3 (scripts/ci_full_gate.py).
 
   verdict  reads toJSON(needs) from NEEDS and exits 1 naming each job that
            did not succeed. Only "success" passes. A skipped job fails too:
@@ -32,7 +35,8 @@ scenarios of tier 3 too.
   round    the verdict of ci-full.yml, from NEEDS, the EVENT and the job's
            own NAME. Its job `proof` must have passed. Its call
            `ci` must have succeeded, or must have been skipped when the
-           pull request proved every tier. The name must say which.
+           pull request proved tiers 1 and 2 or all three. The name must
+           say which.
   check    reads ci.yml and ci-full.yml and exits 1 naming each way a
            verdict would not gate its tier: a job of the tier missing from
            its needs or one of another tier in them, no if: always()
@@ -40,8 +44,8 @@ scenarios of tier 3 too.
            passes the ruleset), another name, no verdict step given the
            results, a job with a condition of no tier, a job that needs one
            of a later tier (a pull request would skip it), or a ci-full.yml
-           that does not call ci.yml with `full` unless every tier is
-           proven, or does not say so.
+           that does not call ci.yml with `full` when nothing is proven, or
+           does not say what was.
 
 Found on 2026-11-03: "how-to foreground" failed on main after #100 merged,
 because no ruleset named it.
@@ -68,32 +72,33 @@ CALL_JOB = "ci"
 VERDICT = "scripts/ci_success.py verdict"
 ROUND = "scripts/ci_success.py round"
 RESULTS = "${{ toJSON(needs) }}"
-# The conditions of the tiers, as the jobs write them. A pull request sets
-# no input, so `inputs.tiers_proven` is false there.
-NOT_PROVEN = "!inputs.tiers_proven"
+# The end of a version, and so of a release branch, whose release needs
+# tier 3 on its own tree: a new minor or major version.
+TIER3_ENDING = ".0"
+# The conditions of the tiers, as the jobs write them.
 SAME_REPOSITORY = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
 RELEASE_PR = (
-    "(startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'release-')) && github.event.pull_request.head.repo.full_name == github.repository"
+    "(startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'release-'))"
+    f" && endsWith(github.head_ref, '{TIER3_ENDING}') && github.event.pull_request.head.repo.full_name == github.repository"
 )
-TIER1 = f"${{{{ {NOT_PROVEN} }}}}"
-TIER2 = f"${{{{ {NOT_PROVEN} && ({SAME_REPOSITORY}) }}}}"
+TIER2 = SAME_REPOSITORY
 TIER3 = f"inputs.full || ({RELEASE_PR})"
-NAME_IF = f"${{{{ always() && {NOT_PROVEN} }}}}"
-EXTENDED_IF = f"${{{{ always() && {NOT_PROVEN} && ({SAME_REPOSITORY}) }}}}"
+NAME_IF = "always()"
+EXTENDED_IF = f"always() && ({SAME_REPOSITORY})"
 RELEASE_IF = f"always() && {RELEASE_PR}"
 # ci-full.yml's verdict names what ran and what a pull request proved.
-CALL_IF = "${{ !cancelled() && needs.proof.outputs.proven != 'full' }}"
-CALL_WITH = {"full": True, "tiers_proven": "${{ needs.proof.outputs.proven == 'tiers' }}"}
+CALL_IF = "${{ !cancelled() && needs.proof.outputs.proven == '' }}"
+CALL_WITH = {"full": True}
 FULL_DISPLAY = (
     "${{ needs.proof.outputs.proven == 'full' && format('CI full proven by {0}', needs.proof.outputs.by)"
-    " || needs.proof.outputs.proven == 'tiers' && format('CI full success, tiers 1 and 2 proven by {0}', needs.proof.outputs.by)"
+    " || needs.proof.outputs.proven == 'tiers' && format('CI tiers 1 and 2 proven by {0}, tier 3 left to the night', needs.proof.outputs.by)"
     " || 'CI full success' }}"
 )
 
 
 def full_name(proven, by):
     """What FULL_DISPLAY gives for the outputs of the job `proof`."""
-    return {"full": f"CI full proven by {by}", "tiers": f"{FULL_NAME}, tiers 1 and 2 proven by {by}"}.get(proven, FULL_NAME)
+    return {"full": f"CI full proven by {by}", "tiers": f"CI tiers 1 and 2 proven by {by}, tier 3 left to the night"}.get(proven, FULL_NAME)
 
 
 def failures(needs):
@@ -114,7 +119,7 @@ def round_failures(needs, event, name):
         problems.append(f"{PROOF_JOB}: {proof.get('result') or 'no result'}")
     if proven not in ("", "tiers", "full") or bool(proven) != bool(by) or (proven and event != "push"):
         problems.append(f"{PROOF_JOB} gives proven={proven!r} by={by!r} on {event}")
-    expected = "skipped" if proven == "full" else "success"
+    expected = "skipped" if proven else "success"
     if call.get("result") != expected:
         problems.append(f"{CALL_JOB}: {call.get('result') or 'no result'}, not {expected}")
     if name != full_name(proven, by):
@@ -133,7 +138,7 @@ def tier(job):
     condition of no tier."""
     if "if" not in (job or {}):
         return 1
-    return {TIER1: 1, TIER2: 2, TIER3: 3}.get(str(job["if"]).strip())
+    return {TIER2: 2, TIER3: 3}.get(str(job["if"]).strip())
 
 
 def verdict_job_problems(job_id, job, name, condition_ok, condition, members, every, where, untiered=frozenset(), command=VERDICT):
@@ -237,7 +242,7 @@ def main(argv):
 
         read = lambda name: yaml.safe_load(pathlib.Path(".github/workflows", name).read_text(encoding="utf-8"))
         problems = workflow_problems(read("ci.yml")) + full_problems(read("ci-full.yml"))
-        ok = f"each verdict needs every job of its tier, and ci-full.yml's all of ci.yml"
+        ok = "each verdict needs every job of its tier, and ci-full.yml's all of ci.yml"
     else:
         print("usage: ci_success.py verdict|round|check", file=sys.stderr)
         return 2
