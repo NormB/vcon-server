@@ -24,6 +24,11 @@ All notable changes to this project are recorded here. The format follows
     On a server with more than 16 CPUs the limit is one for each.
   - Do: If you send more at a time, send the refused ones again later.
   - Docs: [Fixed limits](https://vcon-server.com/docs/configuration/)
+- **`libvcon` is version 0.1.2.**
+  - Effect: Checking a small vCon takes less work. What is taken and what is
+    refused stays the same, and so does the soname `libvcon.so.0.1`.
+  - Do: Nothing. A program that uses it need not be compiled again.
+  - Docs: [libvcon for C](https://vcon-server.com/docs/libvcon/)
 
 ## [0.7.4] - 2026-12-27
 

@@ -18,15 +18,16 @@ clock. It does not send a vCon anywhere: that waits on a network, and is your
 program's to do ([HTTP API](@/docs/http-api.md), [producers](@/docs/producers.md)).
 
 The library is new in release 0.7.0. It has a version of its own, apart from the
-server's: 0.1.1 in release 0.7.4. Its interface may change in any 0.y version. A
-changed interface has a new soname, so a program never runs with the wrong one.
+server's: 0.1.1 in release 0.7.4, and 0.1.2 after it. Its interface may change in
+any 0.y version. A changed interface has a new soname, so a program never runs
+with the wrong one.
 
 **If you have version 0.1.0, replace it.** The releases 0.7.0 to 0.7.3 all
 carried that number, and `0.1.0-1` as Debian packages, though the code changed in
 each. Release 0.7.3 repaired a
 [security fault](https://github.com/NormB/vcon-server/security/advisories/GHSA-4whw-p35r-jhcp):
 a vCon with long lists could hold a program that checks it. The number 0.1.0
-does not say whether you have that repair. Version 0.1.1 has it. From 0.7.4 on,
+does not say whether you have that repair. From 0.1.1 on it is in. From 0.7.4 on,
 the version is a new one in each release that changes the code. Restart the
 programs that use the library after you replace it.
 
@@ -57,7 +58,7 @@ pkg-config --modversion vcon
 ```
 
 ```text
-0.1.1
+0.1.2
 ```
 
 If it says that `vcon` is not found, set
