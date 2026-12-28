@@ -162,12 +162,12 @@ pub(crate) struct ToErase {
 }
 
 /// An erasure worked out and not yet written ([`Store::rewrite`]), or why
-/// it is refused, with the status to record.
+/// it is refused or failed, with the status to record.
 pub(crate) struct Rewritten {
     wanted: Wanted,
     gzip: bool,
     stored_at: i64,
-    made: Result<Made, (u16, EraseError)>,
+    made: Result<Made, Box<(u16, EraseError)>>,
 }
 
 struct Made {
@@ -189,7 +189,8 @@ impl Store {
     /// version's store time, and every other version of the uuid is
     /// deleted with its wrapped data key in the same commit. The audit log
     /// gets one `purge` for each version destroyed, then one
-    /// `erase_party`; a refusal is recorded too. No storage quota refuses
+    /// `erase_party`; a refusal is recorded too, and so is an erasure that
+    /// the storage or a damaged vCon made fail. No storage quota refuses
     /// it: the one version left takes the place of every other, and a
     /// tenant that is full must be able to erase. `limit` bounds the
     /// inflated size of a gzipped body.
@@ -206,8 +207,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// An [`EraseError`] naming the refusal; the catalog is unchanged
-    /// unless the error comes from the cleaning after the commit.
+    /// An [`EraseError`] naming the refusal; the catalog is unchanged. A
+    /// failure of the catalog itself is answered and not recorded.
     pub fn erase_party(
         &self,
         who: &Caller,
@@ -354,12 +355,13 @@ impl Store {
         limit: u64,
     ) -> Result<Erasure, EraseError> {
         let read = self.to_erase(actor, uuid, if_match, request, ANY_ROOM)?;
-        self.write_erasure(self.rewrite(read, expect, limit)?)
+        self.write_erasure(self.rewrite(read, expect, limit))
     }
 
     /// The first step of an erasure: the version `if_match` of `uuid`, read
     /// if the state allows the erasure and there is `room` for its body. It
-    /// waits for the catalog and for the storage. A refusal is recorded.
+    /// waits for the catalog and for the storage. A refusal is recorded, and
+    /// so is a version that cannot be read.
     ///
     /// It holds no write lock. The version is current and versions never
     /// change, so what is read stays right as long as the last step finds it
@@ -378,52 +380,56 @@ impl Store {
             if_match,
             request,
         };
-        let read = self.read(|tx| {
-            if let Some(refused) = wanted.refusal(tx)? {
-                return Ok(Err(refused));
-            }
-            let row = version_row(tx, if_match)?;
-            let stored_at = tx.live_clock(uuid)?.ok_or(StoreError::Damaged)?.stored_at;
-            if !room(row.size) {
-                return Ok(Err((503, StoreError::NoRoom.into())));
-            }
-            Ok(Ok(ToErase {
-                wanted,
-                body: self.open_version(uuid, if_match, &row)?,
-                gzip: row.gzip,
-                stored_at,
-            }))
-        })?;
+        let read = self
+            .read(|tx| {
+                if let Some(refused) = wanted.refusal(tx)? {
+                    return Ok(Err(refused));
+                }
+                let row = version_row(tx, if_match)?;
+                let stored_at = tx.live_clock(uuid)?.ok_or(StoreError::Damaged)?.stored_at;
+                if !room(row.size) {
+                    return Ok(Err((503, StoreError::NoRoom.into())));
+                }
+                Ok(self
+                    .open_version(uuid, if_match, &row)
+                    .map(|body| ToErase {
+                        wanted,
+                        body,
+                        gzip: row.gzip,
+                        stored_at,
+                    })
+                    .map_err(failure))
+            })
+            .or_else(|error| match error {
+                StoreError::Damaged => Ok(Err(failure(error))),
+                error => Err(error),
+            })?;
         read.map_err(|(status, error)| self.refused(&wanted.entry(status, None), error))
     }
 
     /// The second step of an erasure: the new body, of a vCon that inflates
     /// to `limit` bytes at most. It is work for a CPU with several copies of
     /// the vCon in memory, and it waits for nothing. A refusal is left for
-    /// the last step to record.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Damaged`] for a body that does not inflate.
-    pub(crate) fn rewrite(
-        &self,
-        read: ToErase,
-        expect: Option<&str>,
-        limit: u64,
-    ) -> Result<Rewritten, StoreError> {
+    /// the last step to record and answer, and so is a body that does not
+    /// inflate.
+    pub(crate) fn rewrite(&self, read: ToErase, expect: Option<&str>, limit: u64) -> Rewritten {
         let ToErase {
             wanted,
             body,
             gzip,
             stored_at,
         } = read;
-        let plain = if gzip { inflate(&body, limit)? } else { body };
-        Ok(Rewritten {
+        let plain = if gzip {
+            inflate(&body, limit).map_err(|error| Box::new(failure(error)))
+        } else {
+            Ok(body)
+        };
+        Rewritten {
             wanted,
             gzip,
             stored_at,
-            made: self.made(&wanted, &plain, gzip, expect)?,
-        })
+            made: plain.and_then(|plain| self.made(&wanted, &plain, gzip, expect)),
+        }
     }
 
     fn made(
@@ -432,21 +438,22 @@ impl Store {
         plain: &[u8],
         gzip: bool,
         expect: Option<&str>,
-    ) -> Result<Result<Made, (u16, EraseError)>, StoreError> {
+    ) -> Result<Made, Box<(u16, EraseError)>> {
         let party = wanted.request.party;
         // The party the record names, before anything about the rest of
         // the vCon is said: a party that is not found is the erasure's
         // refusal below.
         if let Some(expected) = expect
             && let Ok(text) = erasure::party_text(plain, party)
-            && (erasure::is_placeholder(text) || self.fingerprint(text)? != expected)
+            && (erasure::is_placeholder(text)
+                || self.fingerprint(text).map_err(failure)? != expected)
         {
-            return Ok(Err((409, EraseError::NotTheParty)));
+            return Err(Box::new((409, EraseError::NotTheParty)));
         }
         let erased = match erasure::erase_party(plain, wanted.request, self.clock.now()) {
             Ok(erased) => erased,
             Err(refusal) => {
-                return Ok(Err(match refusal {
+                return Err(Box::new(match refusal {
                     Refusal::NotAnObject | Refusal::Amended => (422, EraseError::Unsupported),
                     Refusal::PartyNotFound => (404, EraseError::PartyNotFound),
                     Refusal::Shared {
@@ -475,13 +482,14 @@ impl Store {
                     .map_err(|_| StoreError::Damaged)
                     .and_then(|text| self.fingerprint(text))
             })
-            .transpose()?;
+            .transpose()
+            .map_err(failure)?;
         let body = match (erased.changed, gzip) {
             (false, _) => None,
-            (true, true) => Some(deflate(&erased.body)?),
+            (true, true) => Some(deflate(&erased.body).map_err(failure)?),
             (true, false) => Some(erased.body),
         };
-        Ok(Ok(Made {
+        Ok(Made {
             done: Erasure {
                 version: wanted.if_match,
                 party,
@@ -499,7 +507,7 @@ impl Store {
             },
             body,
             fingerprint,
-        }))
+        })
     }
 
     /// The last step of an erasure: the new version is stored and every
@@ -526,7 +534,10 @@ impl Store {
             done,
             body,
             fingerprint,
-        } = made.map_err(|(status, error)| self.refused(&wanted.entry(status, None), error))?;
+        } = made.map_err(|refused| {
+            let (status, error) = *refused;
+            self.refused(&wanted.entry(status, None), error)
+        })?;
         let detail = Detail {
             fingerprint: fingerprint.as_deref(),
             ..Detail::NONE
@@ -570,7 +581,10 @@ impl Store {
         }
         self.begun();
 
-        let wrapped = self.write_version(uuid, version, &body)?;
+        let wrapped = self.write_version(uuid, version, &body).map_err(|error| {
+            let (status, error) = failure(error);
+            self.refused(&wanted.entry(status, None), error)
+        })?;
         self.pause();
 
         let unknown = std::cell::Cell::new(false);
@@ -650,26 +664,41 @@ impl Store {
         self.drop_unless_kept(committed.is_err(), unknown.get(), version);
         let gone = committed?;
 
-        // After the commit no wrapped key of an old version is left: what
-        // follows removes ciphertext that no key opens, as a purge does.
-        for &(old, packed) in &gone {
+        // The erasure is done and recorded, whatever becomes of its cleaning:
+        // a failure answered here would have the client send it again.
+        if let Err(error) = self.clean_after(&gone) {
+            tracing::warn!(
+                ?error,
+                "an erasure is done, and the cleaning after it is not: the next purge or start ends it"
+            );
+        }
+        Ok(Erasure {
+            version,
+            versions_purged: gone.len() as u64,
+            ..done
+        })
+    }
+
+    /// The cleaning after an erasure's commit, which left no wrapped key of
+    /// the versions in `gone`, packed or not: it removes ciphertext that no
+    /// key opens, as a purge does. After an object that cannot be removed it
+    /// goes on with the others.
+    fn clean_after(&self, gone: &[(VersionId, bool)]) -> Result<(), StoreError> {
+        let mut removed = Ok(());
+        for &(old, packed) in gone {
             if packed {
                 continue;
             }
             match self.objects.remove(old) {
                 Ok(()) | Err(ObjectError::Missing) => {}
-                Err(e) => return Err(io(e).into()),
+                Err(e) => removed = Err(io(e)),
             }
         }
         holds::finishing(|| {
             self.finish_purges_until(&Between::new(&between::never))?;
             self.checkpoint_after_purge(&Between::new(&between::never))
         })?;
-        Ok(Erasure {
-            version,
-            versions_purged: gone.len() as u64,
-            ..done
-        })
+        removed
     }
 
     /// Records beside `done`, the record of an erasure, what else its
@@ -705,6 +734,16 @@ impl Store {
             Err(failure) => failure.into(),
         }
     }
+}
+
+/// A failure of the storage or of what is stored, with the status it is
+/// recorded and answered with.
+fn failure(error: StoreError) -> (u16, EraseError) {
+    let status = match error {
+        StoreError::DirectoryFull => 507,
+        _ => 500,
+    };
+    (status, error.into())
 }
 
 /// `sealed` inflated, at most `limit` bytes.

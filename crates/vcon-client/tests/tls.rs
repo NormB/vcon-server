@@ -135,26 +135,37 @@ fn a_server_without_a_post_quantum_key_exchange_can_be_refused() {
 #[test]
 fn a_certificate_of_another_authority_ends_the_run_at_once() {
     let server = Server::start();
-    let other = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).expect("made");
-    private(&server.path("other.pem"), other.cert.pem().as_bytes());
     std::fs::write(server.path("1.vcon"), vcon(1)).expect("written");
-    let started = std::time::Instant::now();
-    let ran = run(server
-        .program()
-        .arg("--ca")
-        .arg(server.path("other.pem"))
-        .arg("store")
-        .arg(server.path("1.vcon")));
-    assert_eq!(ran.code, 9, "no trusted connection: {}", ran.report);
-    let message = ran.report["message"].as_str().expect("a message");
-    assert!(
-        message.contains("TLS: ") && message.contains("certificate"),
-        "it says why: {message}"
-    );
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(30),
-        "a certificate does not get better, so nothing is repeated"
-    );
+    // An authority that has the name of the server's, as one made again has,
+    // and one of another name.
+    let renewed = rcgen::CertificateParams::new(vec!["localhost".to_owned()]).expect("params");
+    let mut stranger = renewed.clone();
+    stranger
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "another authority");
+    for (params, says) in [(renewed, "BadSignature"), (stranger, "UnknownIssuer")] {
+        let key = rcgen::KeyPair::generate().expect("a key");
+        let other = params.self_signed(&key).expect("made");
+        private(&server.path("other.pem"), other.pem().as_bytes());
+        let started = std::time::Instant::now();
+        let ran = run(server
+            .program()
+            .arg("--ca")
+            .arg(server.path("other.pem"))
+            .arg("store")
+            .arg(server.path("1.vcon")));
+        assert_eq!(ran.code, 9, "no trusted connection: {}", ran.report);
+        let message = ran.report["message"].as_str().expect("a message");
+        assert!(
+            message.contains(&format!("TLS: invalid peer certificate: {says}"))
+                && message.contains("--ca FILE"),
+            "it says why, and what to give: {message}"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(30),
+            "a certificate does not get better, so nothing is repeated"
+        );
+    }
     assert_eq!(
         server.client().list(Default::default()).count(),
         0,
@@ -168,7 +179,11 @@ fn a_name_that_the_certificate_does_not_have_is_refused() {
     let url = server.url().replace("localhost", "127.0.0.1");
     let client = Client::new(&url, &server.key(), &server.options()).expect("a client");
     assert!(
-        matches!(client.tenant(), Err(Error::Untrusted(..))),
+        matches!(
+            client.tenant(),
+            Err(Error::Untrusted(why)) if why.contains("certificate not valid for name")
+                && why.contains("a name that the certificate holds")
+        ),
         "the certificate is for localhost"
     );
 }

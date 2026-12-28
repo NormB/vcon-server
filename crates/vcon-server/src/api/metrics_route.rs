@@ -53,7 +53,7 @@ pub(super) async fn metrics(State(app): State<Arc<App>>, headers: HeaderMap) -> 
     .await;
     match (read, counted) {
         (_, false) => Problem::AuditFailed.into_response(),
-        (None, true) => Problem::Forbidden.into_response(),
+        (None, true) => Problem::Forbidden(Some(Scope::Metrics)).into_response(),
         (Some(Err(_)), true) => Problem::Unavailable.into_response(),
         (Some(Ok(text)), true) => (
             StatusCode::OK,

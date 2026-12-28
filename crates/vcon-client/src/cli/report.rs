@@ -7,6 +7,7 @@
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use serde_json::{Map, Value};
 
@@ -110,6 +111,17 @@ pub(crate) fn bytes(bytes: &[u8]) -> Result<(), Failure> {
     out.write_all(bytes)
         .and_then(|()| out.flush())
         .map_err(|error| Failure::output(&error))
+}
+
+/// Says on standard error that a request is being repeated, and why: what
+/// would otherwise be up to `--retry-for` seconds of silence. A line for
+/// people, before the report.
+pub(crate) fn repeating(error: &Error, limit: Duration) {
+    let line = ascii(&format!(
+        "vcon-client: {error}; trying again for up to {} s (--retry-for)",
+        limit.as_secs()
+    ));
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 /// Prints the report and gives the status to end with. `partly` is the

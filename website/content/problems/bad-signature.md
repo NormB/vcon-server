@@ -4,18 +4,115 @@ template = "problem.html"
 [extra]
 status = 422
 problem_title = "No signature is by a trusted key"
+areas = ["signed"]
+needs = "a server that takes only signatures of keys it knows, <code>signatures.require = true</code>, and a file <code>signed.vcon</code> by somebody else"
+before = '''
+signers
+vcon-server jwk signer-cert.pem | sudo tee /etc/vcon-server/trusted-keys.jwks >/dev/null
+sudo chmod 644 /etc/vcon-server/trusted-keys.jwks
+try_with '\n[signatures]\ntrusted_keys = "/etc/vcon-server/trusted-keys.jwks"\nrequire = true\n'
+sign_it "$(small 57)" '{"alg": "RS256", "uuid": "01a0c3f2-7b1e-8d4a-9c21-5e7f0a1b2c57"}' "$(jq -cn --arg c "$(x5c stranger)" '{x5c: [$c]}')" stranger > signed.vcon
+'''
+after = '''
+put_back
+sudo rm /etc/vcon-server/trusted-keys.jwks
+'''
 +++
 
-## When
+## What happened {#when}
 
-The server is set with `signatures.require = true`, and none of the signatures of the signed vCon verifies with a key in `signatures.trusted_keys`: the signature is not made by a trusted key, names an algorithm other than `RS256`, `ES256`, `ES384`, `EdDSA` and, since 0.7.0, `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, names one that `signatures.algorithms` leaves out, names a `kid` no trusted key has, has a `crit` parameter (since 0.7.1), or the signed body cannot be read as a JWS. A signature object cannot be read when it has no `header` or no `signature`, when its `protected` member decodes to an empty object, or when a name is in both of its headers.
+The operator of the server gave it a list of public keys, and it takes only signed vCons that
+one of these keys signed. None of the signatures of this vCon is one. Nothing was stored.
 
-A `crit` names extensions that a reader must know ([RFC 7515](https://www.rfc-editor.org/rfc/rfc7515#section-4.1.11)), and the server knows none. The `detail` tells one that names an extension from one that is malformed. One such signature, or one of an unknown algorithm, does not refuse a vCon that a trusted key signed too.
+```sh
+curl -sS "$URL/vcons" -H "Authorization: Bearer $KEY" -H "Content-Type: application/vcon" --data-binary @signed.vcon | jq .
+```
 
-From 0.7.0 the member `detail` says which of these it was. Since 0.7.4 it gives the number and the limit for more than 16 signatures in the outer layer and for a `crit` of more than 16 names.
+```text
+{
+  "detail": "The server requires a signature by a key it trusts: the signature is not by the trusted key it names.",
+  "status": 422,
+  "title": "No signature is by a trusted key",
+  "type": "https://vcon-server.com/problems/bad-signature"
+}
+```
 
-Since 0.7.4 it is also the answer when the signature names no `kid` and the server would have to try too many trusted keys. For such a signature the server tries the trusted key that its first `x5c` certificate holds, then the others of its algorithm, and at most 64 keys for one vCon beyond the first for each signature.
+## Check these, in this order {#what-to-do}
 
-## What to do
+`detail` says which it is.
 
-Sign the vCon with a key the operator trusts, without `crit`. Name its algorithm in the protected header, or else in `header`, and its `kid` in either; give each signature a `header` with `x5c` or `x5u`. To see which keys the server trusts, ask its operator; see [signed vCons](@/docs/configuration.md#signed-vcons).
+### 1. "the signature is not by the trusted key it names"
+
+Either the server does not know the signer, or the vCon was changed after it was signed. Compare
+the names of the keys. This is the one that signed, taken from the certificate in the file:
+
+```sh
+jq -r '.signatures[0].header.x5c[0]' signed.vcon | openssl base64 -d -A | openssl x509 -inform DER -out from-file.pem
+vcon-server jwk from-file.pem | jq -r '.keys[].kid'
+```
+
+```text
+<name of the key>
+```
+
+And these are the ones that the server knows:
+
+```sh
+jq -r '.keys[].kid' /etc/vcon-server/trusted-keys.jwks
+```
+
+```text
+<name of the key>
+```
+
+If the first is in the second list, the vCon was changed. Let the producer send it again as he
+signed it. If it is not, and you trust the signer, the operator adds his certificate and
+restarts the server. The file has to name all keys, the old ones too:
+
+```sh
+vcon-server jwk signer-cert.pem from-file.pem | sudo tee /etc/vcon-server/trusted-keys.jwks > /dev/null
+sudo systemctl restart vcon-server
+```
+
+The certificate in the file proves nothing by itself: anybody can make one with any name. Get it
+from the signer, or compare it with him by telephone.
+
+### 2. "no trusted key has the signature's kid and algorithm"
+
+The signature names its key with a `kid` that the server has under another name. The operator
+gives the key this name: `vcon-server jwk --kid <name> certificate.pem`, for one file at a time.
+
+### 3. "no signature names an algorithm that is checked"
+
+The server checks `RS256`, `ES256`, `ES384`, `EdDSA`, `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87`,
+or fewer if the operator set `signatures.algorithms`. Sign with one of them.
+
+### 4. "the signature's crit names an extension that is not known here"
+
+`crit` in a header says "whoever does not know this must refuse me". The server knows no such
+extension. Leave `crit` out, and sign again.
+
+### 5. Another text
+
+The signed vCon is not complete, has more than 16 signatures, or names no key while the server
+knows very many. Look at [what a signed vCon has](@/problems/bad-jws.md#look-inside), and let the
+producer write the `kid` of the key into the signature.
+
+## How to see that it is repaired
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' --retry 10 --retry-delay 1 --retry-connrefused "$URL/vcons" -H "Authorization: Bearer $KEY" -H "Content-Type: application/vcon" --data-binary @signed.vcon 2>/dev/null
+```
+
+```text
+201
+```
+
+## Can I send the request again?
+
+Yes, after one of these. With the same file and the same keys the answer stays the same.
+
+## Related
+
+- [`unsigned`](@/problems/unsigned.md): there is no signature.
+- [Signed vCons](@/docs/configuration.md#signed-vcons)

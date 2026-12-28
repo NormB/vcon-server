@@ -31,6 +31,60 @@ PostgreSQL 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 
+## From 0.7.4 to 0.7.5
+
+The upgrade is the binary alone: the catalogs stay at schema version 18, a
+PostgreSQL database at schema version 23, and no format version changes.
+Copy the data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.7.5 and start it. Your certificate and your configuration stay.
+
+A downgrade is possible: install 0.7.4 again and start it on the same
+data directory. `vcon-server mcp` of 0.7.4 needs a `url` that ends in `/mcp`:
+put that back if you took it out of a client file.
+
+Look at this before you upgrade:
+
+- **A tenant that erases many parties at once** can get 503
+  [`unavailable`](@/problems/unavailable.md) with `Retry-After`: it waits that
+  long and sends again. At most 16 of its erasures run at one time, or one for
+  each CPU when that is more
+  ([fixed limits](@/docs/configuration.md#fixed-limits)).
+- **A client that takes no unknown member** in a refusal must learn one:
+  [`forbidden`](@/problems/forbidden.md) and
+  [`invalid-arguments`](@/problems/invalid-arguments.md) now have a `detail`. Its
+  words can change. Decide by `type` and `status`.
+- **A count of `erase_party` in the audit log** can grow. An erasure that failed
+  because a vCon could not be read or written is recorded now, with its status
+  ([audit log records](@/docs/audit-log-records.md)).
+- **A script that reads what `vcon-server mcp` or `vcon-client` prints** when the
+  server is not reached needs a look. `mcp` no longer prints
+  `error sending request for url`, and `vcon-client` prints a line to standard
+  error when it begins to repeat a request.
+- **A check of a release's provenance that asks for the tag** must ask for the
+  branch `main`. The commands in
+  [SECURITY.md](https://github.com/NormB/vcon-server/blob/main/SECURITY.md#verifying-a-release)
+  stay the same.
+
+What is different in 0.7.5:
+
+- **A tenant with many requests no longer holds up the vCons of others.** Each
+  tenant waits in a line of its own, and the lines take turns.
+- **An erasure whose cleaning fails is answered 200,** since the party is erased.
+  The server logs a warning, and the next purge or start removes the old files.
+- **A client that does not reach the server says why:** the certificate, the name
+  or the port. See [the command line](@/docs/command-line.md).
+- **One client file serves `vcon-server mcp`, `vcon-server tui` and
+  `vcon-client`.** `mcp` adds `/mcp` to an address without a path.
+- **A refusal says what to change:** the scope that a request needs, or the
+  argument that an MCP tool misses. An MCP client is also told which tools that
+  write it can call.
+- **Each [problem page](@/problems/_index.md) has one form:** the answer, its
+  causes in the order to check, the repair, and whether to send the request
+  again.
+- **`libvcon` is 0.1.2.** Checking a small vCon takes less work. A program that
+  uses the library need not be compiled again.
+
 ## From 0.7.3 to 0.7.4
 
 The upgrade is the binary alone: the catalogs stay at schema version 18, a
@@ -1862,7 +1916,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.7.4
+NEW_VERSION=0.7.5
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

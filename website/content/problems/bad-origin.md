@@ -4,15 +4,70 @@ template = "problem.html"
 [extra]
 status = 403
 problem_title = "The request does not come from this listener's own pages"
+areas = ["access"]
 +++
 
-## When
+## What happened {#when}
 
-A request by session did not show that a page of this listener made it. `POST /session/logout` needs one `Origin` header equal to the listener's public origin, the value of `public_origin` or `operator.public_origin` in the configuration. `GET /session` needs one `Sec-Fetch-Site: same-origin` header, which a browser sets on a request a page makes to its own origin, and an `Origin` header, when it has one, equal to the public origin. A listener with no public origin configured answers this to every request by session. The check is made before the session is looked up, so the request learns nothing about its cookie, and the session is not counted as seen. Each refusal is counted in the admin audit log as `auth_failed` with status 403 and no actor.
+A request with the cookie of a browser session must come from a web page of the
+server itself. This one did not show that it does, or the server was never told
+its own web address. This protects a signed-in user from the pages of others.
 
-## What to do
+```sh
+COOKIE=__Host-vcs_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+curl -sS "$URL/session" -H "Cookie: $COOKIE" -H 'Sec-Fetch-Site: same-origin' | jq .
+```
 
-- **The listener has no public origin:** set `public_origin` (and `operator.public_origin` for the operator listener) and restart; see [sessions](@/docs/session-origin.md).
-- **The public origin is not what the browser's address bar shows:** the scheme, host and port must be equal, in lower case, with no path and no `/` at the end. Port 443 is left out.
-- **A reverse proxy is in front of the server:** it must pass the `Origin` and `Sec-Fetch-Site` headers of the browser's request without change.
-- **The request comes from a script:** a script uses a key, not a session.
+```text
+{
+  "status": 403,
+  "title": "The request does not come from this listener's own pages",
+  "type": "https://vcon-server.com/problems/bad-origin"
+}
+```
+
+## Check these, in this order {#what-to-do}
+
+### 1. The request comes from a script
+
+A script uses a key, not a session. Send `Authorization: Bearer ...` and no cookie.
+
+### 2. The server does not know its own web address
+
+```sh
+sudo grep public_origin $CONFIG || echo "not set"
+```
+
+```text
+not set
+```
+
+Then every request with a session is refused. Set `public_origin` to what the
+address bar of the browser shows, and restart the server.
+[Set a listener's public origin](@/docs/session-origin.md#steps) shows each step.
+
+### 3. The address is set and is not the same
+
+Scheme, host and port must be equal, in lower case, without a path and without a
+`/` at the end. Leave out port 443. `https://vcon.example.com` and
+`https://vcon.example.com:8443` are two different addresses.
+
+### 4. A proxy changes the headers
+
+A proxy in front of the server has to pass on `Origin` and `Sec-Fetch-Site` as the
+browser sent them.
+
+## How to see that it is repaired
+
+The same request gets another answer:
+[`no-session`](@/problems/no-session.md), because this cookie belongs to no
+session.
+
+## Can I send the request again?
+
+Yes. The server did not look at the session, and nothing was changed.
+
+## Related
+
+- [Sessions](@/docs/session-origin.md)
+- [`bad-csrf`](@/problems/bad-csrf.md)

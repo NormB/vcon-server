@@ -1383,6 +1383,23 @@ An HTML comment on the line before a block changes how it runs:
 | `<!-- docs-test: terminal <word> -->` | a full-screen command: it runs in a terminal of 80 columns by 24 lines (util-linux `script`), in a bash of its own that sees the exported variables only; when it writes `<word>`, `q` is typed; the text block after it is the screen it had when it ended |
 | `<!-- docs-test: terminal <word>; keys Enter q -->` | the same, with these keys typed in place of `q`, one after the other: each is one character, or `Enter` |
 
+The [problem pages](@/problems/_index.md) are run too, all in one scenario,
+`problems`. Each shows the answer it is about, printed by a step that runs, or
+says why no command brings it. Four members of the `[extra]` table of its front
+matter serve that:
+
+| Member | Effect |
+|---|---|
+| `needs` | what the example needs that the server of getting started does not have; the page shows it above the example |
+| `before` | the commands that make that state, run before the page's steps and not shown |
+| `after` | the commands that take it back |
+| `no_example` | why the page has no answer that a step prints; the page shows it at its end |
+
+`lint` refuses a problem page with neither an example nor `no_example`, and a
+`before` or `after` without `needs`. A new page also names in `areas` what its
+reader was doing, one or more of the list in `problems/_index.md`, which builds
+the tables on that page.
+
 A step that works only from some release on, such as checking a signature
 that older releases do not have, is marked `since`, not `skip`. Until that
 release is published and pinned, the runner uses the newest pinned one, so the step
@@ -2408,7 +2425,7 @@ publish job gives its output to `gh release create --notes-file`. Before
 a tag, see the text a release will have:
 
 ```sh
-python3 -I scripts/release_notes.py 0.7.4 --repo NormB/vcon-server
+python3 -I scripts/release_notes.py 0.7.5 --repo NormB/vcon-server
 ```
 
 `scripts/test_release_notes.py` tests the script, and that the workflow

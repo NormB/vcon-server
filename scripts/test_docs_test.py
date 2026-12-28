@@ -480,6 +480,69 @@ class EveryGuideRuns(unittest.TestCase):
             self.assertTrue(any("new-guide.md" in p for p in dt.lint()))
 
 
+class ProblemPages(unittest.TestCase):
+    """A problem page shows its own answer, or says why it cannot."""
+
+    ANSWER = '{\n  "type": "https://vcon-server.com/problems/gone"\n}'
+
+    def page(self, extra="", steps=None):
+        shown = f"```sh\ncurl $URL\n```\n\n```text\n{self.ANSWER}\n```\n" if steps is None else steps
+        return f'+++\ntitle = "gone"\n[extra]\nstatus = 410\n{extra}+++\n\n{shown}'
+
+    def problems(self, text):
+        return dt.problem_page_problems("gone", text)
+
+    def test_an_answer_a_step_prints_is_an_example(self):
+        self.assertEqual(self.problems(self.page()), [])
+
+    def test_a_page_with_no_answer_of_its_own_type_is_refused(self):
+        other = self.page().replace("problems/gone", "problems/not-found")
+        never_run = self.page(steps=f"<!-- docs-test: skip slow -->\n```sh\ncurl\n```\n\n```json\n{self.ANSWER}\n```\n")
+        for text in (self.page(steps="Words.\n"), other, never_run):
+            self.assertEqual(len(self.problems(text)), 1, text)
+
+    def test_a_reason_stands_in_for_an_example_and_not_beside_one(self):
+        self.assertEqual(self.problems(self.page('no_example = "It takes a year."\n', "Words.\n")), [])
+        self.assertEqual(len(self.problems(self.page('no_example = " "\n', "Words.\n"))), 1, "an empty reason is none")
+        self.assertIn("take `no_example` out", self.problems(self.page('no_example = "It takes a year."\n'))[0])
+
+    def test_a_state_made_out_of_sight_is_told(self):
+        self.assertIn("`needs`", self.problems(self.page("before = 'x'\n"))[0])
+        self.assertIn("`needs`", self.problems(self.page("after = 'x'\nneeds = ' '\n"))[0])
+        self.assertEqual(self.problems(self.page("before = 'x'\nneeds = 'a full disk'\n")), [])
+
+    def test_the_pages_keep_the_rule(self):
+        self.assertEqual([p for name, text in dt.problem_texts().items() for p in dt.problem_page_problems(name, text)], [])
+
+    def test_the_hidden_steps_run_around_those_of_the_page(self):
+        text = self.page("before = '''\nmake it\n'''\nafter = 'undo it'\n")
+        steps = dt.around(text, dt.parse(text, "problems/gone.md"), "problems/gone.md")
+        self.assertEqual([(s.at.split(":")[1], s.code.strip()) for s in steps],
+                         [("before", "make it"), ("11", "curl $URL"), ("after", "undo it")])
+
+    def test_the_scenario_sets_the_variables_before_it_runs_each_page(self):
+        pages = next(s.pages for s in dt.SCENARIOS if s.name == "problems")
+        self.assertEqual(pages[:2], ("getting-started.md", dt.PROBLEM_INDEX))
+        shown = {f"problems/{n}.md" for n, text in dt.problem_texts().items() if "no_example" not in dt.problem_extra(text)}
+        self.assertLessEqual(shown, set(pages))
+
+    def test_each_page_is_in_the_tables_of_the_index(self):
+        index = dt.problem_extra(dt.page_text(dt.PROBLEM_INDEX))
+        areas, statuses = {a[0] for a in index["areas"]}, {s[0] for s in index["statuses"]}
+        used = set()
+        for name, text in dt.problem_texts().items():
+            extra = dt.problem_extra(text)
+            self.assertTrue(extra.get("areas"), f"{name} names no area")
+            self.assertLessEqual(set(extra["areas"]), areas, name)
+            self.assertIn(extra["status"], statuses, name)
+            used |= set(extra["areas"]) | {extra["status"]}
+        self.assertEqual(used, areas | statuses, "no row of the index is empty")
+
+    def test_a_push_of_a_problem_page_runs_its_scenario(self):
+        run, _ = dt.needed(["website/content/problems/gone.md"], dt.SCENARIOS, token=False)
+        self.assertEqual(run, [("problems", "the push changes problems/gone.md, which it runs")])
+
+
 class Features(unittest.TestCase):
     """A scenario whose pages need a cargo feature the default build lacks
     names it, and CI gives that scenario a server built with it."""

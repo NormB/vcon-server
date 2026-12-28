@@ -28,9 +28,9 @@ use crate::config::ConfigError;
 /// The client file `vcon-server mcp` and `vcon-server tui` read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientConfig {
-    /// The server's address: for `vcon-server mcp` its MCP address,
-    /// `https://host:port/mcp`; for `vcon-server tui` the server itself,
-    /// `https://host:port`, with no path.
+    /// The server's address, `https://host:port`, with no path.
+    /// `vcon-server mcp` adds `/mcp` to it, and takes its MCP address,
+    /// `https://host:port/mcp`, as well.
     pub url: String,
     /// A file holding one API token and nothing else.
     pub key_file: PathBuf,
@@ -200,31 +200,112 @@ pub(crate) fn https_client_builder(
     Ok(builder)
 }
 
+/// What is wrong with a certificate the client refused, and what to do,
+/// for the refusals an operator can act on; `None` for any other, whose
+/// own text is shown.
+pub(crate) fn certificate_advice(error: &rustls::CertificateError) -> Option<&'static str> {
+    use rustls::CertificateError as Refused;
+    match error {
+        // rustls carries webpki's `CaUsedAsEndEntity` only as an opaque
+        // error, so its name in the debug form is all there is to match.
+        // The test against a server with such a certificate fails if a
+        // rustls release changes it.
+        Refused::Other(other) if format!("{other:?}").contains("CaUsedAsEndEntity") => Some(
+            "it is marked as a certificate authority (CA:TRUE), and a server's own certificate may not be one; make the server's certificate with basicConstraints=CA:FALSE, as getting started shows",
+        ),
+        // A trusted certificate of the issuer's name that did not sign it
+        // is a bad signature: the server's certificate was replaced and
+        // the client file's `ca` still holds the old one.
+        Refused::UnknownIssuer | Refused::BadSignature => Some(
+            "no certificate this client trusts signed it; set ca in the client file to the server's current certificate authority",
+        ),
+        Refused::NotValidForName | Refused::NotValidForNameContext { .. } => Some(
+            "it is not for the name in url; use a name the certificate holds, or give the server a certificate for this one",
+        ),
+        Refused::Expired | Refused::ExpiredContext { .. } => {
+            Some("it has expired; renew the server's certificate, or correct this machine's clock")
+        }
+        Refused::NotValidYet | Refused::NotValidYetContext { .. } => Some(
+            "it is not valid yet; correct this machine's clock, or wait for the certificate's start",
+        ),
+        _ => None,
+    }
+}
+
+/// Why a request to the server got no answer.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NoAnswer {
+    /// The client refuses the server's certificate: what is wrong with it,
+    /// and what to do.
+    Untrusted(&'static str),
+    /// Anything else: the causes reqwest keeps below its own sentence (the
+    /// refused connection, the name that is not known, the handshake that
+    /// failed), with the TLS profile's requirement that the server failed
+    /// when they show one.
+    Unreachable(String),
+}
+
+impl NoAnswer {
+    pub(crate) fn of(error: &reqwest::Error) -> NoAnswer {
+        let tls = crate::tls::rustls_cause(error);
+        if let Some(rustls::Error::InvalidCertificate(refused)) = tls
+            && let Some(advice) = certificate_advice(refused)
+        {
+            return NoAnswer::Untrusted(advice);
+        }
+        let mut why = error.to_string();
+        let mut cause = std::error::Error::source(error);
+        while let Some(inner) = cause {
+            why.push_str(": ");
+            why.push_str(&inner.to_string());
+            cause = inner.source();
+        }
+        if let Some(needs) = crate::tls::installed()
+            .zip(tls)
+            .and_then(|(profile, tls)| profile.requirement(tls))
+        {
+            why.push_str(": ");
+            why.push_str(needs);
+        }
+        NoAnswer::Unreachable(why)
+    }
+}
+
 /// Why the handshake with the server failed: the 401 when the server
-/// refused the key, else the error's text, with the TLS profile's
-/// requirement the server failed when it shows one.
+/// refused the key, why no answer came, or the error's own text.
 fn refusal(error: &ClientInitializeError) -> StdioError {
-    // rmcp's transport errors do not give reqwest's error as their source,
-    // so the rustls error behind a refused handshake is reached by hand.
+    // rmcp's transport errors do not give the HTTP client's error as their
+    // source, so it is reached by hand. The sentence around it names types
+    // of this program and nothing a user can act on.
     let http = match error {
         ClientInitializeError::TransportError { error, .. } => error
             .error
             .downcast_ref::<StreamableHttpError<reqwest::Error>>(),
         _ => None,
     };
-    if let Some(StreamableHttpError::AuthRequired(_)) = http {
-        return StdioError::Refused(401);
-    }
-    let cause: &(dyn std::error::Error + 'static) = match http {
-        Some(StreamableHttpError::Client(client)) => client,
-        _ => error,
-    };
-    match crate::tls::installed()
-        .zip(crate::tls::rustls_cause(cause))
-        .and_then(|(profile, tls)| profile.requirement(tls))
-    {
-        Some(needs) => StdioError::Server(format!("{error}: {needs}")),
+    match http {
+        Some(StreamableHttpError::AuthRequired(_)) => StdioError::Refused(401),
+        Some(StreamableHttpError::Client(client)) => {
+            StdioError::Server(match NoAnswer::of(client) {
+                NoAnswer::Untrusted(advice) => format!("its certificate was refused: {advice}"),
+                NoAnswer::Unreachable(why) => why,
+            })
+        }
+        Some(other) => StdioError::Server(other.to_string()),
         None => StdioError::Server(error.to_string()),
+    }
+}
+
+/// The MCP address of the server at `url`: `/mcp` on it when `url` has no
+/// path, so the client file of `vcon-server tui` and `vcon-client` serves
+/// here too.
+fn mcp_address(url: &str) -> String {
+    match reqwest::Url::parse(url) {
+        Ok(mut address) if address.path() == "/" => {
+            address.set_path("/mcp");
+            address.into()
+        }
+        _ => url.to_owned(),
     }
 }
 
@@ -252,7 +333,7 @@ pub async fn stdio(config: &ClientConfig) -> Result<(), StdioError> {
     let client = https_client(config.ca.as_deref(), config.tls_profile)?;
     let transport = StreamableHttpClientTransport::with_client(
         client,
-        StreamableHttpClientTransportConfig::with_uri(config.url.as_str())
+        StreamableHttpClientTransportConfig::with_uri(mcp_address(&config.url))
             .auth_header(token.as_str()),
     );
     let upstream: RunningService<RoleClient, rmcp::model::ClientConfig> =
@@ -399,8 +480,37 @@ mod tests {
             .collect();
         assert_eq!(examples.len(), 1);
         let read = parse_client(examples[0]).expect("reads");
-        assert_eq!(read.url, "https://vcon.example.com:8443/mcp");
+        assert_eq!(read.url, "https://vcon.example.com:8443");
         assert!(read.ca.is_some());
+    }
+
+    #[test]
+    fn an_address_without_a_path_leads_to_mcp_and_any_other_stays_as_it_is() {
+        for (url, address) in [
+            (
+                "https://vcon.example.com:8443",
+                "https://vcon.example.com:8443/mcp",
+            ),
+            (
+                "https://vcon.example.com:8443/",
+                "https://vcon.example.com:8443/mcp",
+            ),
+            ("https://[2001:db8::1]", "https://[2001:db8::1]/mcp"),
+            (
+                "https://vcon.example.com:8443/mcp",
+                "https://vcon.example.com:8443/mcp",
+            ),
+            (
+                "https://vcon.example.com/behind/mcp",
+                "https://vcon.example.com/behind/mcp",
+            ),
+            (
+                "https://vcon.example.com/mcp/",
+                "https://vcon.example.com/mcp/",
+            ),
+        ] {
+            assert_eq!(mcp_address(url), address, "{url}");
+        }
     }
 
     #[test]
@@ -579,19 +689,7 @@ mod tests {
         let (server, sent) = endless_json_server(&cert, CAP);
         let port = server.address().port();
         let dir = tempfile::tempdir().expect("temp dir");
-        let ca = dir.path().join("ca.pem");
-        std::fs::write(&ca, cert.cert.pem()).expect("write the CA");
-        let key_file = dir.path().join("agent.token");
-        std::fs::write(&key_file, "vcs_0011223344556677_secret\n").expect("write the key file");
-        std::fs::set_permissions(
-            &key_file,
-            <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600),
-        )
-        .expect("chmod 0600");
-        let config = parse_client(&format!(
-            "url = \"https://localhost:{port}/mcp\"\nkey_file = {key_file:?}\nca = {ca:?}\n"
-        ))
-        .expect("a client configuration");
+        let config = trusting(dir.path(), port, &cert);
         let outcome = tokio::time::timeout(std::time::Duration::from_secs(120), stdio(&config))
             .await
             .expect("the bridge gives up within two minutes");
@@ -609,6 +707,45 @@ mod tests {
             std::sync::Arc::strong_count(&sent),
             1,
             "every thread of the server has ended and dropped its counter"
+        );
+    }
+
+    /// The client file for a server on `port` with the certificate `cert`,
+    /// which the file trusts, in `dir`.
+    fn trusting(dir: &Path, port: u16, cert: &rcgen::CertifiedKey<rcgen::KeyPair>) -> ClientConfig {
+        let ca = dir.join("ca.pem");
+        std::fs::write(&ca, cert.cert.pem()).expect("write the CA");
+        let key_file = dir.join("agent.token");
+        std::fs::write(&key_file, "vcs_0011223344556677_secret\n").expect("write the key file");
+        key_mode(&key_file, 0o600);
+        parse_client(&format!(
+            "url = \"https://localhost:{port}\"\nkey_file = {key_file:?}\nca = {ca:?}\n"
+        ))
+        .expect("a client configuration")
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_certificate_that_has_expired_is_told_with_what_to_do() {
+        let mut params =
+            rcgen::CertificateParams::new(vec!["localhost".to_owned()]).expect("parameters");
+        params.not_before = rcgen::date_time_ymd(2020, 1, 1);
+        params.not_after = rcgen::date_time_ymd(2021, 1, 1);
+        let signing_key = rcgen::KeyPair::generate().expect("a key");
+        let cert = rcgen::CertifiedKey {
+            cert: params.self_signed(&signing_key).expect("a certificate"),
+            signing_key,
+        };
+        let (server, _sent) = endless_json_server(&cert, 0);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let config = trusting(dir.path(), server.address().port(), &cert);
+
+        let refused = stdio(&config).await.expect_err("it has expired");
+
+        assert_eq!(
+            refused.to_string(),
+            "the server: its certificate was refused: it has expired; renew the server's \
+             certificate, or correct this machine's clock",
+            "what is wrong and what to do, and no type of this program"
         );
     }
 

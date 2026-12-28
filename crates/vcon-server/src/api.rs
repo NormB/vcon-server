@@ -448,15 +448,17 @@ fn warned<H: axum::response::IntoResponseParts>(
 /// is [`vcon::Form::Signed`], and the policy refuses it when it requires
 /// a signature no trusted key made). An unsigned vCon is refused when the
 /// policy says so; an encrypted one is judged by [`check_stored`]. The HTTP
-/// routes and the MCP tools read every vCon through this. Records nothing.
+/// routes and the MCP tools read every vCon through this, in a turn of
+/// `tenant`. Records nothing.
 pub(crate) async fn read_vcon(
     app: &Arc<App>,
+    tenant: Option<TenantId>,
     body: Bytes,
     content_type: Option<String>,
     allow: vcon::rules::Allow,
 ) -> Result<(Inspection, Option<crate::audit::chain::Signer>), Problem> {
     let worker = app.clone();
-    let turn = app.bodies.turn().await;
+    let turn = app.bodies.turn(tenant).await;
     blocking(move || {
         let _turn = turn;
         let limits = vcon::read::Limits::new(worker.limits.inflated);
@@ -529,7 +531,7 @@ pub(crate) async fn check_stored(
         && let Some(key) = app.decryption.of(tenant)
     {
         let (worker, uuid) = (app.clone(), found.uuid);
-        let turn = app.bodies.turn().await;
+        let turn = app.bodies.turn(Some(tenant)).await;
         let (mut warnings, references) = blocking(move || {
             let _turn = turn;
             let limits = vcon::read::Limits::new(worker.limits.inflated);
@@ -573,7 +575,7 @@ pub(crate) async fn check_stored(
     }
     let inflated = app.limits.inflated;
     let version = found.version;
-    let turn = app.bodies.turn().await;
+    let turn = app.bodies.turn(Some(tenant)).await;
     let references = blocking(move || {
         let _turn = turn;
         readable.check(&body, &vcon::read::Limits::new(inflated), version)
@@ -785,6 +787,7 @@ async fn inspect(
     let found = if content_type.as_deref().is_none_or(is_vcon_media_type) {
         read_vcon(
             app,
+            Some(admitted.tenant),
             admitted.body.clone(),
             content_type,
             admitted.limits.allow,
@@ -1174,7 +1177,7 @@ async fn masked_answer(
         );
     }
     let (version, limit) = (stored.version, app.limits.inflated);
-    let turn = app.bodies.turn().await;
+    let turn = app.bodies.turn(Some(tenant)).await;
     let made = blocking(move || {
         let _turn = turn;
         let summary = masked::summary(&masked::text_of(&inflated(&stored, limit)?));
@@ -1644,7 +1647,7 @@ async fn admin_admit(
     let caller = authenticated(app, headers).await?;
     let entry = |refused| refusal(caller.key, action, refused);
     if access::require(&caller, Scope::Admin).is_err() {
-        let refused = Problem::Forbidden;
+        let refused = Problem::Forbidden(Some(Scope::Admin));
         return Err(app.refuse(caller.tenant, entry(refused), refused).await);
     }
     match app.read_body(body, headers, caller.tenant).await {
@@ -2259,7 +2262,7 @@ async fn admit(
     let (caller, limits) = authenticated_with_limits(app, headers).await?;
     let entry = |refused| refusal(caller.key, action, refused);
     let Ok(tenant) = access::tenant_for(&caller, scope) else {
-        let refused = Problem::Forbidden;
+        let refused = Problem::Forbidden(Some(scope));
         return Err(app.refuse(caller.tenant, entry(refused), refused).await);
     };
     let tenants = app.tenants.clone();
@@ -2637,7 +2640,9 @@ pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Problem {
     Unauthorized,
-    Forbidden,
+    /// The key does not hold the scope the request needs; `None` for an MCP
+    /// tool that no scope allows.
+    Forbidden(Option<Scope>),
     /// The key is valid, and this listener serves the other kind of key.
     WrongListener,
     TooLarge,
@@ -2891,7 +2896,7 @@ impl Problem {
     pub(crate) fn status(self) -> StatusCode {
         match self {
             Problem::Unauthorized => StatusCode::UNAUTHORIZED,
-            Problem::Forbidden | Problem::WrongListener => StatusCode::FORBIDDEN,
+            Problem::Forbidden(_) | Problem::WrongListener => StatusCode::FORBIDDEN,
             Problem::UnknownKey => StatusCode::NOT_FOUND,
             Problem::TooLarge | Problem::TooManyValues | Problem::PastTheRoom => {
                 StatusCode::PAYLOAD_TOO_LARGE
@@ -2970,7 +2975,7 @@ impl Problem {
     pub(crate) fn name(self) -> (&'static str, &'static str) {
         match self {
             Problem::Unauthorized => ("unauthorized", "A valid bearer key is needed"),
-            Problem::Forbidden => ("forbidden", "The key does not allow this"),
+            Problem::Forbidden(_) => ("forbidden", "The key does not allow this"),
             Problem::WrongListener => (
                 "wrong-listener",
                 "This listener does not serve this kind of key",
@@ -3190,6 +3195,17 @@ impl Problem {
             "title": title,
             "status": self.status().as_u16(),
         });
+        if let Problem::Forbidden(Some(scope)) = self {
+            // Both facts, since a key of the other kind may not hold the
+            // scope at all. Which scope a route needs is public.
+            let whose = if scope.of_operator() {
+                "an operator's"
+            } else {
+                "a tenant's"
+            };
+            document["detail"] =
+                format!("This needs {whose} key with the scope {}.", scope.name()).into();
+        }
         if let Problem::Rated(refused) = self {
             document["limit"] = refused.limit.as_str().into();
             document["retry_after_ms"] = crate::limits::retry_after_ms(refused.wait).into();
@@ -4119,6 +4135,101 @@ pub(crate) mod tests {
                 .collect();
             assert_eq!(admin.len(), 1, "an operator's refusal is in the admin log");
             assert_eq!(admin[0]["status"], 403);
+        }
+
+        /// The scope that each request needs, and the kind of key that can
+        /// hold it, whichever of the two the key lacks.
+        #[tokio::test]
+        async fn a_forbidden_request_is_told_the_scope_and_the_kind_of_key() {
+            use reqwest::Method;
+            use serde_json::json;
+            let s = server().await;
+            let auditor = s.key(&[Scope::Audit]);
+            let reader = s.key(&[Scope::Read]);
+            let operator = s
+                .tenants
+                .create_key(Actor::Cli, None, Scopes::of(&[Scope::Admin]), "op")
+                .expect("made")
+                .token;
+            let uuid = "/vcons/01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
+            let legal = format!("/legal{uuid}/versions");
+            for (key, method, path, needs) in [
+                (
+                    &reader,
+                    Method::POST,
+                    "/vcons",
+                    "a tenant's key with the scope write",
+                ),
+                (
+                    &auditor,
+                    Method::GET,
+                    "/vcons",
+                    "a tenant's key with the scope read",
+                ),
+                (
+                    &operator,
+                    Method::GET,
+                    "/vcons",
+                    "a tenant's key with the scope read",
+                ),
+                (
+                    &reader,
+                    Method::DELETE,
+                    uuid,
+                    "a tenant's key with the scope delete",
+                ),
+                (
+                    &reader,
+                    Method::GET,
+                    legal.as_str(),
+                    "a tenant's key with the scope legal",
+                ),
+                (
+                    &reader,
+                    Method::GET,
+                    "/audit",
+                    "a tenant's key with the scope audit",
+                ),
+                (
+                    &reader,
+                    Method::GET,
+                    "/tenant/settings",
+                    "a tenant's key with the scope tenant_admin",
+                ),
+                (
+                    &reader,
+                    Method::GET,
+                    "/admin/tenants",
+                    "an operator's key with the scope admin",
+                ),
+                (
+                    &operator,
+                    Method::GET,
+                    "/metrics",
+                    "an operator's key with the scope metrics",
+                ),
+            ] {
+                let answer = s
+                    .client()
+                    .request(method.clone(), s.url(path))
+                    .bearer_auth(key)
+                    .send()
+                    .await
+                    .expect("an answer");
+                assert_eq!(answer.status(), 403, "{method} {path}");
+                let body: Value =
+                    serde_json::from_str(&answer.text().await.expect("text")).expect("JSON");
+                assert_eq!(
+                    body,
+                    json!({
+                        "type": "https://vcon-server.com/problems/forbidden",
+                        "title": "The key does not allow this",
+                        "status": 403,
+                        "detail": format!("This needs {needs}."),
+                    }),
+                    "{method} {path}"
+                );
+            }
         }
 
         #[tokio::test]
@@ -8432,7 +8543,7 @@ mod site_pages {
     pub(super) fn every_problem() -> Vec<Problem> {
         let mut all = vec![
             Problem::Unauthorized,
-            Problem::Forbidden,
+            Problem::Forbidden(Some(Scope::Read)),
             Problem::WrongListener,
             Problem::TooLarge,
             Problem::TooManyValues,
@@ -8479,7 +8590,7 @@ mod site_pages {
         for problem in &all {
             match problem {
                 Problem::Unauthorized
-                | Problem::Forbidden
+                | Problem::Forbidden(_)
                 | Problem::WrongListener
                 | Problem::TooLarge
                 | Problem::TooManyValues

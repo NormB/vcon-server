@@ -142,6 +142,13 @@ impl Client {
         Client::new(&file.url, &key, &Options::from_file(file)?)
     }
 
+    /// Has `tell` called once for each request that is repeated, before the
+    /// first wait.
+    #[cfg(feature = "cli")]
+    pub(crate) fn on_repeat(&mut self, tell: fn(&Error, std::time::Duration)) {
+        self.http.on_repeat = Some(tell);
+    }
+
     /// The server's address.
     #[must_use]
     pub fn url(&self) -> &str {

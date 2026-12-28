@@ -246,13 +246,12 @@ async fn erased(
     })
     .await;
     let read = read?;
-    let turn = app.bodies.turn().await;
+    let turn = app.bodies.turn(Some(tenant)).await;
     let (rewritten, store, place) = blocking(move || {
         let _turn = turn;
         (store.rewrite(read, None, limit), store, place)
     })
     .await;
-    let rewritten = rewritten?;
     blocking(move || {
         let _place = place;
         store.write_erasure(rewritten)
@@ -277,6 +276,7 @@ mod tests {
     use tokio::task::JoinHandle;
 
     use super::super::UriPath;
+    use super::super::bodies::Turn;
     use super::super::reveal_routes::{call, get, recorded, stored_as};
     use super::super::tests::pipeline::{LIMIT, Server, problem, server};
     use crate::access::{Scope, Scopes};
@@ -364,6 +364,17 @@ mod tests {
             headers,
             Body::from(json!({"party": 0}).to_string()),
         ))
+    }
+
+    /// Every turn to read a vCon, for the operator: no erasure is worked out
+    /// until they are dropped.
+    async fn every_turn(s: &Server) -> Vec<Turn> {
+        let turns = std::thread::available_parallelism().map_or(1, usize::from);
+        let mut taken = Vec::new();
+        for _ in 0..turns {
+            taken.push(s.app.bodies.turn(None).await);
+        }
+        taken
     }
 
     /// Stops each write of `store` between its object and its last
@@ -463,11 +474,7 @@ mod tests {
         const PATIENCE: Duration = Duration::from_secs(20);
         let s = server().await;
         let tag = stored(&s, false).await;
-        let turns = std::thread::available_parallelism().map_or(1, usize::from);
-        let mut taken = Vec::new();
-        for _ in 0..turns {
-            taken.push(s.app.bodies.turn().await);
-        }
+        let taken = every_turn(&s).await;
         let request = alone(&s, ERASE, &s.key(&[Scope::Delete]), &tag);
         // The vCon takes room, more than the request does, once the erasure
         // has found it. Then it waits for a turn.
@@ -521,6 +528,57 @@ mod tests {
         );
     }
 
+    /// The route holds one Store from its first step to its last, and a
+    /// rotation of the tenant's key waits for it. With a Store fetched anew
+    /// for a step, the erasure would be refused, or end after the rotation.
+    #[tokio::test]
+    async fn a_rotation_waits_for_an_erasure_on_its_way_through_the_route() {
+        const PATIENCE: Duration = Duration::from_secs(20);
+        let s = server().await;
+        let tag = stored(&s, false).await;
+        let taken = every_turn(&s).await;
+        let erasure = alone(&s, ERASE, &s.key(&[Scope::Delete]), &tag);
+        let deadline = std::time::Instant::now() + PATIENCE;
+        while s.app.bodies.erasures_of(s.tenant) == 0 {
+            assert!(std::time::Instant::now() < deadline, "the erasure begins");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let (tenants, tenant) = (s.tenants.clone(), s.tenant);
+        let rotation =
+            tokio::task::spawn_blocking(move || tenants.rekey_tenant(Actor::Cli, tenant));
+        while s.tenants.store(s.tenant).is_ok() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the rotation closes the tenant"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        drop(taken);
+
+        let answer = tokio::time::timeout(PATIENCE, erasure)
+            .await
+            .expect("the erasure ends")
+            .expect("joins");
+        assert_eq!(answer.status(), 200, "it is done, though the tenant closes");
+        tokio::time::timeout(PATIENCE, rotation)
+            .await
+            .expect("the rotation ends once the erasure has")
+            .expect("joins")
+            .expect("rotated");
+        let log: Vec<String> = recorded(&s).into_iter().map(|(what, ..)| what).collect();
+        assert_eq!(
+            log[log.len() - 2..],
+            ["erase_party", "rekey_tenant"],
+            "the rotation came after it"
+        );
+        let now = current(&s, &s.key(&[Scope::Read])).await;
+        assert_eq!(now["parties"][0], json!({}), "the party is erased");
+        assert_eq!(
+            now["parties"][1]["name"], "Bob",
+            "and the vCon opens under the new key"
+        );
+    }
+
     /// A tenant has a number of erasures under way, with a client or without,
     /// and one more is refused until one has ended.
     #[tokio::test]
@@ -534,11 +592,7 @@ mod tests {
             let tag = stored_as(&s, "application/vcon", body).await;
             vcons.push((uuid, tag));
         }
-        let turns = std::thread::available_parallelism().map_or(1, usize::from);
-        let mut taken = Vec::new();
-        for _ in 0..turns {
-            taken.push(s.app.bodies.turn().await);
-        }
+        let taken = every_turn(&s).await;
         let deadline = std::time::Instant::now() + PATIENCE;
         let under_way = async |wanted: usize| {
             while s.app.bodies.erasures_of(s.tenant) != wanted {
@@ -592,11 +646,7 @@ mod tests {
     #[tokio::test]
     async fn an_erasure_asks_the_catalog_before_it_takes_a_turn() {
         let s = server().await;
-        let turns = std::thread::available_parallelism().map_or(1, usize::from);
-        let mut taken = Vec::new();
-        for _ in 0..turns {
-            taken.push(s.app.bodies.turn().await);
-        }
+        let taken = every_turn(&s).await;
         let deleter = s.key(&[Scope::Delete]);
         let tag = "\"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\"";
         let asked = json!({"party": 0});
@@ -604,6 +654,7 @@ mod tests {
         let answer = tokio::time::timeout(Duration::from_secs(20), erasure)
             .await
             .expect("it waits for no turn");
+        drop(taken);
         assert_eq!(answer.status(), 404, "no such vCon");
     }
 

@@ -4,12 +4,65 @@ template = "problem.html"
 [extra]
 status = 503
 problem_title = "Too many searches are running"
+areas = ["read", "mcp"]
+needs = "a server with search turned on, and a large vCon to search in"
+before = '''
+try_with '\n[search]\nenabled = true\nper_key_per_minute = 600\nper_tenant_per_minute = 6000\n'
+jq -n '{vcon: "0.5.0", uuid: "01a0c3f2-7b1e-8d4a-9c21-5e7f0a1b2c61", created_at: "2026-12-27T12:00:00Z", parties: [], subject: ("word " * 2000000)}' > large.vcon
+curl -sS -f -o /dev/null "$URL/vcons" -H "Authorization: Bearer $KEY" -H "Content-Type: application/vcon" --data-binary @large.vcon
+'''
+after = '''
+put_back
+rm large.vcon answer-*
+'''
 +++
 
-## When
+## What happened {#when}
 
-A search (`POST /vcons/search` or the MCP tool `vcon_search`) came while another search of the same tenant was running, or while `search.concurrent` searches were running on the server (2 unless configured, or the host's number of cores if that is fewer). A tenant runs one search at a time. The search did not run, and the refusal is counted in the tenant's audit log, one record a minute.
+To search, the server opens and reads each vCon, and that is much work. So a tenant runs one
+search at a time, and the whole server two, unless the operator set another number. One was
+running when this one came. It did not run.
 
-## What to do
+This starts 8 searches together and prints the first refusal:
 
-Search again when the running search has answered. A search runs for at most `search.max_seconds` seconds (5 unless configured).
+```sh
+SEARCH=$(jq -n --arg since "$(date -u -d yesterday +%Y-%m-%dT%H:%M:%SZ)" '{text: "order 4417", since: $since}')
+curl -sS --parallel --parallel-immediate -o 'answer-#1' "$URL/vcons/search?[1-8]" -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" -d "$SEARCH"
+cat answer-* | jq -s 'map(select(.status == 503)) | .[0]'
+```
+
+```text
+{
+  "status": 503,
+  "title": "Too many searches are running",
+  "type": "https://vcon-server.com/problems/search-busy"
+}
+```
+
+## What to do {#what-to-do}
+
+1. Wait until the other search has answered, and send yours again. A search takes at most 5
+   seconds, unless the operator set `search.max_seconds`.
+2. Let your program send one search after the other.
+3. If the searches come from another tenant, the operator can raise `search.concurrent`. More
+   than one at a time for one tenant is not possible.
+
+## How to see that it is repaired
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons/search" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d "$SEARCH"
+```
+
+```text
+200
+```
+
+## Can I send the request again?
+
+Yes, after a few seconds.
+
+## Related
+
+- [`search-limited`](@/problems/search-limited.md): too many searches in a minute.
+- [Search text](@/docs/search-text.md)

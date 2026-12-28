@@ -331,6 +331,9 @@ pre:focus-visible, table:focus-visible { outline-offset: 0; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.8rem 1rem; }
 .facts dt { font-weight: 600; }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
+.example-note { color: var(--muted); font-size: 0.92rem; }
+// Many types in one cell: each stays whole, and the row grows.
+table.problems td a { display: inline-block; margin-right: 0.6rem; }
 
 @media (prefers-reduced-motion: reduce) {
   .feature, .cards a { transition: none; }

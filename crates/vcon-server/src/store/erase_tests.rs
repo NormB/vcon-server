@@ -4,6 +4,8 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering::Relaxed;
 
 use serde_json::{Value, json};
 use time::Duration;
@@ -15,7 +17,7 @@ use super::tests::{Fixture, fixture};
 use super::{Created, StoreError, VersionId};
 use crate::clock::{Clock, nanos};
 use crate::erasure::Request;
-use crate::fs::Fs;
+use crate::fs::{Fs, Op};
 use crate::retention::Retention;
 
 const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
@@ -636,6 +638,106 @@ fn an_erasure_cut_off_at_its_file_step_is_finished_by_recovery() {
         }
         assert_eq!(f.store.check(), Ok(vec![]), "step {step}");
     }
+}
+
+/// The statuses of the erasures in the log, in order.
+fn erasures(f: &Fixture) -> Vec<Value> {
+    records(f, "erase_party")
+        .into_iter()
+        .map(|r| r["status"].clone())
+        .collect()
+}
+
+#[test]
+fn an_erasure_whose_new_version_cannot_be_written_is_recorded_and_can_be_sent_again() {
+    let f = fixture();
+    let (uuid, first) = stored(&f, "first", false);
+    f.fs.take_names(Some(0), true);
+    assert_eq!(
+        erase(&f, uuid, first, 0, false),
+        Err(StoreError::DirectoryFull.into()),
+        "the directory takes no more names"
+    );
+    f.fs.take_names(Some(0), false);
+    assert_eq!(
+        erase(&f, uuid, first, 0, false),
+        Err(StoreError::Io.into()),
+        "the disk is full"
+    );
+    f.fs.take_names(None, true);
+    assert_eq!(erasures(&f), [507, 500], "each is recorded as answered");
+    assert_eq!(
+        current_body(&f, uuid)["parties"][0]["name"],
+        "Alice",
+        "nothing is erased"
+    );
+
+    erase(&f, uuid, first, 0, false).expect("the storage is back");
+    assert_eq!(erasures(&f), [507, 500, 200], "and so is the one done");
+    assert_eq!(current_body(&f, uuid)["parties"][0], json!({}), "erased");
+}
+
+#[test]
+fn an_erasure_of_a_body_that_does_not_inflate_within_the_limit_is_recorded() {
+    let f = fixture();
+    let (_, plain) = vcon_of("first", false);
+    let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut z, &plain).expect("writes");
+    let body = z.finish().expect("finishes");
+    let found = inspect(&body, None, &Limits::new(LIMIT), &BTreeSet::new()).expect("a vCon");
+    let Ok(Created::New(version)) = f.store.create(&f.caller, &found, &body) else {
+        panic!("a new vCon")
+    };
+    let less = plain.len() as u64 - 1;
+    assert_eq!(
+        f.store
+            .erase_party(&f.caller, found.uuid, version, asked(0, false), less),
+        Err(StoreError::Damaged.into()),
+        "one byte too many"
+    );
+    assert_eq!(erasures(&f), [500], "it is recorded");
+}
+
+/// Once the commit has destroyed the keys, the erasure is done. The storage
+/// that then removes nothing has the client told so all the same: sent
+/// again, the erasure would be refused as another version's.
+#[test]
+fn an_erasure_whose_cleaning_fails_is_answered_as_done() {
+    let whole = fixture();
+    let (uuid, tag) = stored(&whole, "first", false);
+    let written = Arc::new(AtomicUsize::new(0));
+    let (seen, fs) = (Arc::clone(&written), Arc::clone(&whole.fs));
+    whole
+        .store
+        .on_between(Box::new(move || seen.store(fs.log().len(), Relaxed)));
+    erase(&whole, uuid, tag, 0, false).expect("erased");
+    // The changes between the new version's object and the first removal.
+    let commit = whole.fs.log()[written.load(Relaxed)..]
+        .iter()
+        .position(|op| matches!(op, Op::Remove(_)))
+        .expect("the old object is removed");
+
+    let mut f = fixture();
+    let (uuid, first) = stored(&f, "first", false);
+    let second = replaced(&f, first, "second", false);
+    let fs = Arc::clone(&f.fs);
+    f.store
+        .on_between(Box::new(move || fs.fail_from(fs.log().len() + commit)));
+
+    let done = erase(&f, uuid, second, 0, false).expect("the erasure is done");
+
+    assert_eq!(done.versions_purged, 2, "both older versions are gone");
+    assert!(
+        object_exists(&f, first) && object_exists(&f, second),
+        "the storage removed nothing"
+    );
+    super::tests::restart(&mut f);
+    assert_eq!(erasures(&f), [200], "one record, and it says done");
+    assert!(
+        !object_exists(&f, first) && !object_exists(&f, second),
+        "the next start ends the cleaning"
+    );
+    assert_eq!(current_body(&f, uuid)["parties"][0], json!({}), "erased");
 }
 
 #[test]

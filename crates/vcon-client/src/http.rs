@@ -41,6 +41,9 @@ pub(crate) struct Http {
     /// `Authorization`, marked as sensitive, so its `Debug` hides it.
     bearer: HeaderValue,
     retry_for: Duration,
+    /// Called once for a request that will be repeated, with why and with
+    /// how long it is repeated at most.
+    pub(crate) on_repeat: Option<fn(&Error, Duration)>,
     max_answer: u64,
     allow_classical_tls: bool,
 }
@@ -142,6 +145,7 @@ impl Http {
             base,
             bearer,
             retry_for: options.retry_for,
+            on_repeat: None,
             max_answer: options.max_answer,
             allow_classical_tls: options.allow_classical_tls,
         })
@@ -172,6 +176,7 @@ impl Http {
                 Err(Failure::Final(error)) => return Err(error),
                 Err(Failure::Lost(why)) => (Error::NoAnswer(why), None),
             };
+            let first = failed.is_none();
             // How long it has failed, which no setting can overflow.
             let since = failed.get_or_insert_with(Instant::now).elapsed();
             let left = self.retry_for.saturating_sub(since);
@@ -180,6 +185,9 @@ impl Http {
             let wait = asked.map_or(pause.min(left), |asked| asked.max(FIRST_PAUSE));
             if left.is_zero() || wait > left {
                 return Err(error);
+            }
+            if first && let Some(tell) = self.on_repeat {
+                tell(&error, self.retry_for);
             }
             std::thread::sleep(wait);
             pause = (pause * 2).min(LONGEST_PAUSE);

@@ -4,12 +4,55 @@ template = "problem.html"
 [extra]
 status = 507
 problem_title = "The tenant's directory takes no more files"
+areas = ["store", "server"]
+no_example = "This page has no example. The answer needs a file system whose directory can hold no more names, which takes many millions of files."
 +++
 
-## When
+## What happened {#when}
 
-Since 0.6.3. A store (`POST /vcons`), a replace (`PUT /vcons/{uuid}`) or an erasure (`POST /vcons/{uuid}/erase-party`) had to write a file, and the file system refused another name in the tenant's `objects/` directory although it has free space. An ext4 file system made without the `large_dir` feature does so once the directory's index is full (see [the directory limit of ext4](@/docs/scale.md#the-directory-limit-of-ext4)). Nothing was kept: no version, no file, and nothing added to the tenant's usage. A disk that is full is answered [`internal`](@/problems/internal.md) instead.
+The server could not make another file for this tenant, although the disk has free
+space. Some file systems can hold only so many names in one directory; `ext4` is one,
+unless it was made with the option `large_dir`. Nothing was stored. What is there
+already can still be read and deleted.
 
-## What to do
+## What to do {#what-to-do}
 
-Sending the request again does not help until the operator has acted. What is stored can still be read, listed and deleted. The operator can purge versions that are due, move the objects to [an S3 bucket](@/docs/s3-storage.md), or move the data directory to a file system with `large_dir`: see [directory-full](@/docs/troubleshooting.md#directory-full).
+This is for the operator of the server.
+
+1. Make sure that it is not a full disk. The first number is the free space, and the
+   second is how many more files the disk can hold. Neither may be near 0:
+
+   ```sh
+   df -h --output=avail /var/lib/vcon-server | tail -n 1
+   df --output=iavail /var/lib/vcon-server | tail -n 1
+   ```
+
+   ```text
+   <free space>
+   <free files>
+   ```
+
+2. See whether the kernel says so. With this fault it prints a line with
+   `index full`:
+
+   ```sh
+   sudo journalctl -k | grep 'index full' || echo "no such line"
+   ```
+
+   ```text
+   no such line
+   ```
+
+3. Move the objects to [an S3 bucket](@/docs/s3-storage.md#move-objects-stored-in-the-data-directory),
+   or copy the data directory to an `ext4` that was made with `large_dir`.
+   [Directory full](@/docs/troubleshooting.md#directory-full) has the steps.
+
+## Can I send the request again?
+
+Yes, and you must, after the operator has repaired it: what was refused is not kept
+anywhere. Before that the answer stays the same.
+
+## Related
+
+- [`internal`](@/problems/internal.md): the answer when the disk itself is full.
+- [The directory limit of ext4](@/docs/scale.md#the-directory-limit-of-ext4)

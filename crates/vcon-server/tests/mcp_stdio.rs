@@ -172,7 +172,8 @@ fn bound(line: &str) -> Option<SocketAddr> {
 }
 
 impl Setup {
-    /// A client file for `vcon-server mcp` holding `token` in its key file.
+    /// A client file holding `token` in its key file, as `vcon-server tui`
+    /// and `vcon-client` take it: the address has no path.
     fn client_file(&self, name: &str, token: &str) -> PathBuf {
         let key_file = self.dir.path().join(format!("{name}.token"));
         std::fs::write(&key_file, format!("{token}\n")).expect("write the key file");
@@ -185,7 +186,7 @@ impl Setup {
         std::fs::write(
             &file,
             format!(
-                "url = \"https://localhost:{}/mcp\"\nkey_file = \"{}\"\nca = \"{}\"\n",
+                "url = \"https://localhost:{}\"\nkey_file = \"{}\"\nca = \"{}\"\n",
                 self.addr.port(),
                 key_file.display(),
                 self.cert.display(),
@@ -412,6 +413,10 @@ fn a_ca_file_without_a_certificate_or_a_server_not_there_stops_the_command() {
     let held =
         std::net::TcpStream::connect(listener.local_addr().expect("addr")).expect("a connection");
     let nothing = held.local_addr().expect("its client end");
+    let other_ca = s.dir.path().join("other-ca.pem");
+    let other =
+        rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).expect("a certificate");
+    std::fs::write(&other_ca, other.cert.pem()).expect("write");
     for (name, url, ca, named) in [
         (
             "empty ca",
@@ -429,7 +434,26 @@ fn a_ca_file_without_a_certificate_or_a_server_not_there_stops_the_command() {
             "no server",
             format!("https://localhost:{}/mcp", nothing.port()),
             Some(s.cert.clone()),
-            "the server: ",
+            "Connection refused",
+        ),
+        (
+            "no such name",
+            format!("https://no-such-host.invalid:{}/mcp", s.addr.port()),
+            Some(s.cert.clone()),
+            "failed to lookup address information",
+        ),
+        (
+            "other authority",
+            format!("https://localhost:{}/mcp", s.addr.port()),
+            Some(other_ca.clone()),
+            "the server: its certificate was refused: no certificate this client trusts signed it; \
+             set ca in the client file",
+        ),
+        (
+            "other name",
+            format!("https://127.0.0.1:{}/mcp", s.addr.port()),
+            Some(s.cert.clone()),
+            "the server: its certificate was refused: it is not for the name in url",
         ),
         (
             // Without a CA the system's roots are trusted, and they do not

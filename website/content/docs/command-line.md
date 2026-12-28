@@ -691,12 +691,15 @@ and no master key, so it can run on another machine. It stops with exit code
 0 when standard input ends.
 
 ```toml
-url = "https://vcon.example.com:8443/mcp"
+url = "https://vcon.example.com:8443"
 key_file = "/home/agent/.config/vcon-server/agent.token"
 ca = "/home/agent/.config/vcon-server/ca.pem"
 ```
 
-- `url`: the server's MCP address. It must start with `https://`.
+- `url`: the server's address. It must start with `https://`. `mcp` adds `/mcp`
+  to an address without a path, so one client file serves `mcp`, `tui` and
+  `vcon-client`. Up to release 0.7.4 write `/mcp` yourself, in a file for
+  `mcp` alone. That is still taken.
 - `key_file`: a file holding one API token and nothing else. The token is
   never on the command line or in the environment.
 - `ca`: optional. PEM certificates to trust for the server, such as a private
@@ -715,6 +718,16 @@ client file or the key file cannot be read, when the server cannot be reached,
 or when the server refuses the key: `vcon-server: the server refused the key
 (401)`. Like the other commands it locks its memory, so the account that runs
 it needs the same memory-lock allowance.
+
+When it does not reach the server, the message says why:
+
+- `no certificate this client trusts signed it`: set `ca` to the file of the
+  server's certificate authority, such as the `ca.pem` of getting started.
+- `it is not for the name in url`: use a name that the certificate holds.
+- `it has expired`: renew the server's certificate, or correct the clock of this
+  machine.
+- `failed to lookup address information`: correct the name in `url`.
+- `Connection refused`: correct the port in `url`, or start the server.
 
 ## The terminal UI
 

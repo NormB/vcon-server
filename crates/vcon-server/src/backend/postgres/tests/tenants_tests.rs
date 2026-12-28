@@ -571,7 +571,7 @@ mod on_a_server {
                 .to_erase(Actor::Key(who.key), found.uuid, first, request, &|_| true)
                 .expect("reads");
             kept.push((found.uuid, first, body));
-            store.rewrite(read, None, 1 << 20).expect("rewrites")
+            store.rewrite(read, None, 1 << 20)
         });
 
         // The key is rotated when the first erasure has stored its object.

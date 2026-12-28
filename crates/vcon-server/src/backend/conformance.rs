@@ -107,7 +107,7 @@ type Check = (&'static str, fn(&dyn Harness));
 
 /// Every check, in order; each panics with its name on failure.
 pub(crate) fn run(harness: &dyn Harness) {
-    let checks: [Check; 44] = [
+    let checks: [Check; 45] = [
         ("create_then_get", create_then_get),
         (
             "reads_at_once_are_each_answered_and_recorded",
@@ -128,6 +128,10 @@ pub(crate) fn run(harness: &dyn Harness) {
         (
             "an_erasure_overtaken_between_its_steps_changes_nothing",
             an_erasure_overtaken_between_its_steps_changes_nothing,
+        ),
+        (
+            "an_erasure_that_cannot_read_the_vcon_is_recorded",
+            an_erasure_that_cannot_read_the_vcon_is_recorded,
         ),
         ("purge_timing_and_hold", purge_timing_and_hold),
         ("legal_reads_and_restore", legal_reads_and_restore),
@@ -1679,10 +1683,7 @@ fn an_erasure_overtaken_between_its_steps_changes_nothing(h: &dyn Harness) {
             .store
             .to_erase(Actor::Key(who.key), id, first, asked(0), &|_| true)
             .unwrap_or_else(|e| panic!("{what}: reads: {e:?}"));
-        let rewritten = f
-            .store
-            .rewrite(read, None, 1 << 20)
-            .unwrap_or_else(|e| panic!("{what}: rewrites: {e:?}"));
+        let rewritten = f.store.rewrite(read, None, 1 << 20);
         event(id, first);
         // What a reader gets, which versions are kept, and their bytes.
         let state = || {
@@ -1719,6 +1720,68 @@ fn an_erasure_overtaken_between_its_steps_changes_nothing(h: &dyn Harness) {
         assert_eq!(recorded[0]["status"], status, "{what}: {recorded:?}");
     }
     assert_eq!(f.store.check(), Ok(vec![]), "no damage");
+}
+
+/// An erasure of a vCon whose bytes are lost or changed, or that the storage
+/// does not give, is answered as a read is, and recorded once with its
+/// status. It adds no version and destroys none.
+fn an_erasure_that_cannot_read_the_vcon_is_recorded(h: &dyn Harness) {
+    let f = h.fresh(TestClock::at(START));
+    let who = caller();
+    let [lost, altered, unread] = [1, 2, 3].map(|n| {
+        let (found, body) = parties_vcon(&uuid(n), "first");
+        let Ok(Created::New(version)) = f.store.create(&who, &found, &body) else {
+            panic!("vCon {n} is new")
+        };
+        (found.uuid, version)
+    });
+    let erase = |store: &Store, (id, version): (Uuid, VersionId)| {
+        let request = crate::erasure::Request::default();
+        store.erase_party(&who, id, version, request, 1 << 20)
+    };
+    (f.lose)(lost.1);
+    (f.alter)(altered.1);
+    for (what, vcon) in [("lost", lost), ("altered", altered)] {
+        assert_eq!(
+            erase(&f.store, vcon),
+            Err(EraseError::Store(StoreError::Damaged)),
+            "its bytes are {what}"
+        );
+    }
+    drop(f.store);
+    let store = (f.unreadable)();
+    assert_eq!(
+        erase(&store, unread),
+        Err(EraseError::Store(StoreError::Io)),
+        "the storage does not give its bytes"
+    );
+    drop(store);
+
+    let store = (f.reopen)();
+    let mut log = Vec::new();
+    store.export(None, &mut log).expect("exports");
+    let log = String::from_utf8(log).expect("UTF-8");
+    for (what, (id, version)) in [("lost", lost), ("altered", altered), ("unread", unread)] {
+        let recorded: Vec<serde_json::Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("JSON"))
+            .filter(|r: &serde_json::Value| {
+                r["action"] == "erase_party" && r["target"] == format!("{id}/0")
+            })
+            .collect();
+        assert_eq!(recorded.len(), 1, "{what}: one record: {recorded:?}");
+        assert_eq!(recorded[0]["status"], 500, "{what}: {recorded:?}");
+        assert_eq!(
+            store
+                .legal_versions(&who, id)
+                .expect("lists")
+                .iter()
+                .map(|v| v.version)
+                .collect::<Vec<_>>(),
+            [version],
+            "{what}: the version is as it was"
+        );
+    }
 }
 
 fn purge_timing_and_hold(h: &dyn Harness) {

@@ -22,8 +22,9 @@ use crate::{
 };
 
 const AFTER_HELP: &str = "\
-The server and the key come from a client file, the one `vcon-server tui` reads
-(--client), or from --url and --key-file or --key-fd. No option takes the key itself.
+The server and the key come from a client file, the one `vcon-server tui` and
+`vcon-server mcp` read (--client), or from --url and --key-file or --key-fd. No option
+takes the key itself.
 
 Results go to standard output, one JSON object a line; `get` writes the vCon. The last
 line of standard error is the report, one JSON object. After an error, the report of
@@ -338,7 +339,9 @@ impl Connection {
             (None, Some(path)) => Key::from_file(path)?,
             (None, None) => return Err(missing("--key-file or --key-fd")),
         };
-        Ok(Client::new(url, &key, &options)?)
+        let mut client = Client::new(url, &key, &options)?;
+        client.on_repeat(report::repeating);
+        Ok(client)
     }
 
     fn max_size(&self) -> u64 {

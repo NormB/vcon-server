@@ -18,7 +18,8 @@
 //! largest requests.
 //!
 //! The erasures of a tenant are counted here too: it has a number of them at
-//! a time, beside the room that their vCons take.
+//! a time, beside the room that their vCons take. So are those of its requests
+//! that wait for a turn to read a vCon ([`Bodies::turn`]).
 
 use std::collections::HashMap;
 use std::error::Error;
@@ -58,7 +59,10 @@ pub struct Bodies {
     /// The most that one request holds: each tenant's floor.
     largest: usize,
     held: Mutex<Held>,
+    /// The turns to read a vCon, which all tenants share.
     reading: Arc<Semaphore>,
+    /// How many turns there are.
+    turns: usize,
     /// The most erasures of one tenant at a time: as many as there are turns,
     /// and no fewer than [`ERASURES`].
     pub(super) most_erasures: usize,
@@ -72,6 +76,19 @@ struct Held {
     each: HashMap<Option<TenantId>, usize>,
     /// The erasures under way, by tenant. A tenant with none has no entry.
     erasures: HashMap<TenantId, usize>,
+    /// The lines for a turn to read a vCon, by tenant, and under None the
+    /// operator's. A tenant with nobody in its line has no entry.
+    lines: HashMap<Option<TenantId>, Line>,
+}
+
+/// A tenant's own line for the turns.
+#[derive(Debug)]
+struct Line {
+    /// As many as there are turns: whoever holds one of these has a turn, or
+    /// is among those of all tenants that get the next ones.
+    open: Arc<Semaphore>,
+    /// How many wait in it or have a turn.
+    length: usize,
 }
 
 impl Held {
@@ -103,6 +120,7 @@ impl Bodies {
             largest,
             held: Mutex::default(),
             reading: Arc::new(Semaphore::new(cores)),
+            turns: cores,
             most_erasures: cores.max(ERASURES),
         }
     }
@@ -133,15 +151,47 @@ impl Bodies {
         }
     }
 
-    /// A turn to read a vCon: to inflate it and hold its JSON, which takes
-    /// several times the memory of its body. The work needs a core all the
-    /// time, so there are as many turns as cores, and more would end no
-    /// sooner.
-    pub(crate) async fn turn(&self) -> OwnedSemaphorePermit {
-        Arc::clone(&self.reading)
-            .acquire_owned()
-            .await
-            .expect("the turns are never closed")
+    /// A turn to read a vCon for `tenant`, or for the operator: to inflate it
+    /// and hold its JSON, which takes several times the memory of its body.
+    /// The work needs a core all the time, so there are as many turns as
+    /// cores, and more would end no sooner.
+    ///
+    /// The turns go to all tenants in the order they are asked for, but only
+    /// so many of a tenant's requests ask at a time as there are turns. Its
+    /// others wait in a line of its own. So a tenant alone has every turn, and
+    /// one that sends many requests has none of them before another's.
+    pub(crate) async fn turn(self: &Arc<Self>, tenant: Option<TenantId>) -> Turn {
+        let (in_line, open) = self.join(tenant);
+        let own = permit(open).await;
+        let shared = permit(Arc::clone(&self.reading)).await;
+        Turn {
+            _shared: shared,
+            _own: own,
+            _in_line: in_line,
+        }
+    }
+
+    /// Joins the line of `tenant`, and gives what opens it.
+    fn join(self: &Arc<Self>, tenant: Option<TenantId>) -> (InLine, Arc<Semaphore>) {
+        let mut held = self.held();
+        let line = held.lines.entry(tenant).or_insert_with(|| Line {
+            open: Arc::new(Semaphore::new(self.turns)),
+            length: 0,
+        });
+        line.length += 1;
+        let open = Arc::clone(&line.open);
+        drop(held);
+        let in_line = InLine {
+            bodies: Arc::clone(self),
+            tenant,
+        };
+        (in_line, open)
+    }
+
+    /// How many requests of `tenant` have a turn or wait for one.
+    #[cfg(test)]
+    pub(super) fn in_line(&self, tenant: Option<TenantId>) -> usize {
+        self.held().lines.get(&tenant).map_or(0, |line| line.length)
     }
 
     /// Counts one more erasure of `tenant` until what this returns is dropped.
@@ -164,6 +214,40 @@ impl Bodies {
     #[cfg(test)]
     pub(super) fn erasures_of(&self, tenant: TenantId) -> usize {
         self.held().erasures.get(&tenant).copied().unwrap_or(0)
+    }
+}
+
+/// One of what `open` lets through at a time.
+async fn permit(open: Arc<Semaphore>) -> OwnedSemaphorePermit {
+    open.acquire_owned()
+        .await
+        .expect("the turns are never closed")
+}
+
+/// A turn to read a vCon, given back when it is dropped.
+#[derive(Debug)]
+pub(crate) struct Turn {
+    _shared: OwnedSemaphorePermit,
+    _own: OwnedSemaphorePermit,
+    _in_line: InLine,
+}
+
+/// A request in its tenant's line, until it is dropped.
+#[derive(Debug)]
+struct InLine {
+    bodies: Arc<Bodies>,
+    tenant: Option<TenantId>,
+}
+
+impl Drop for InLine {
+    fn drop(&mut self) {
+        let mut held = self.bodies.held();
+        if let Some(line) = held.lines.get_mut(&self.tenant) {
+            line.length -= 1;
+            if line.length == 0 {
+                held.lines.remove(&self.tenant);
+            }
+        }
     }
 }
 
@@ -528,6 +612,124 @@ mod tests {
         assert!(bodies.erasing(one).is_some(), "one has ended");
         drop(under_way);
         assert!(bodies.held().erasures.is_empty(), "no tenant is left");
+    }
+
+    /// A tenant alone has every turn. With a hundred requests more in its
+    /// line, the next turn that ends is another tenant's all the same.
+    #[tokio::test(start_paused = true)]
+    async fn a_tenant_with_many_requests_leaves_the_next_turn_to_another() {
+        let bodies = bodies();
+        let (busy, other) = (tenant(1), tenant(2));
+        let ask = |of| {
+            let bodies = Arc::clone(&bodies);
+            tokio::spawn(async move { bodies.turn(of).await })
+        };
+        let mut turns = Vec::new();
+        for _ in 0..bodies.turns {
+            let turn = tokio::time::timeout(PATIENCE, bodies.turn(busy)).await;
+            turns.push(turn.expect("alone it has every turn"));
+        }
+        let waiting: Vec<_> = (0..100).map(|_| ask(busy)).collect();
+        while bodies.in_line(busy) < bodies.turns + 100 {
+            tokio::task::yield_now().await;
+        }
+        let next = ask(other);
+        while bodies.in_line(other) == 0 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!next.is_finished(), "every turn is taken");
+
+        turns.pop();
+        let turn = tokio::time::timeout(PATIENCE, next)
+            .await
+            .expect("the turn that ended is the other tenant's")
+            .expect("joins");
+        assert!(
+            waiting.iter().all(|one| !one.is_finished()),
+            "and none of the busy one's came before it"
+        );
+        drop(turn);
+        while waiting.iter().all(|one| !one.is_finished()) {
+            tokio::task::yield_now().await;
+        }
+
+        // Some have a turn now and some wait. All of them are given up.
+        for one in waiting {
+            one.abort();
+            drop(one.await);
+        }
+        drop(turns);
+        assert!(bodies.held().lines.is_empty(), "nobody is in a line");
+        assert_eq!(
+            bodies.reading.available_permits(),
+            bodies.turns,
+            "every turn was given back"
+        );
+    }
+
+    /// The routes that read a vCon ask for a turn of their own tenant.
+    #[tokio::test]
+    async fn each_read_of_a_vcon_waits_in_its_tenant_s_line() {
+        use crate::access::Scope;
+        use crate::api::tests::pipeline::server;
+
+        let s = server().await;
+        let token = s.key(&[Scope::Write, Scope::Read, Scope::Delete]);
+        let uuid = |n: u8| format!("01a07da8-c2bb-83e5-b9a2-0000000000{n:02}");
+        let store = |n: u8| {
+            s.client()
+                .post(s.url("/vcons"))
+                .bearer_auth(&token)
+                .header("content-type", "application/vcon")
+                .body(
+                    serde_json::json!({
+                        "vcon": "0.4.0", "uuid": uuid(n),
+                        "created_at": "2026-10-23T12:00:00Z",
+                        "parties": [{"name": "Alice"}],
+                    })
+                    .to_string(),
+                )
+        };
+        let stored = store(1).send().await.expect("an answer");
+        let tag = stored.headers()["etag"].to_str().expect("text").to_owned();
+        let one = s.url(&format!("/vcons/{}", uuid(1)));
+        let mut turns = Vec::new();
+        for _ in 0..s.app.bodies.turns {
+            turns.push(s.app.bodies.turn(None).await);
+        }
+
+        let deadline = std::time::Instant::now() + PATIENCE;
+        let mut asked = Vec::new();
+        for (what, request, status) in [
+            ("a store", store(2), 201),
+            (
+                "a masked view",
+                s.client()
+                    .get(format!("{one}?view=masked"))
+                    .bearer_auth(&token),
+                200,
+            ),
+            (
+                "an erasure",
+                s.client()
+                    .post(format!("{one}/erase-party"))
+                    .bearer_auth(&token)
+                    .header("if-match", tag)
+                    .json(&serde_json::json!({"party": 0})),
+                200,
+            ),
+        ] {
+            asked.push((what, tokio::spawn(request.send()), status));
+            while s.app.bodies.in_line(Some(s.tenant)) < asked.len() {
+                assert!(std::time::Instant::now() < deadline, "{what} waits");
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+        drop(turns);
+        for (what, answer, status) in asked {
+            let answer = answer.await.expect("joins").expect("an answer");
+            assert_eq!(answer.status(), status, "{what} is done after it");
+        }
     }
 
     /// A read key that takes no answer holds what reads may hold, and the

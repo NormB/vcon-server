@@ -282,7 +282,10 @@ client with more waits. Before 0.7.4 it was 200.
 The server reads as many vCons at once as it has CPUs, since reading one takes
 a CPU the whole time. The others wait, and their bodies are counted meanwhile.
 An erasure is one of them while it works out the new version, and not while it
-waits for the catalog or the storage.
+waits for the catalog or the storage. A tenant alone can use every CPU. One that
+sends many requests does not keep the others waiting for all of them: only as
+many as there are CPUs wait beside those of other tenants, and the rest behind
+its own.
 
 ### The most connections at once
 
@@ -687,7 +690,7 @@ limit, and that for the memory of the values says that it is this limit.
   a transcript of about 75,000 words, each an object with its times: eight hours
   of speech.
 
-Since 0.8.0 the number of erasures of a party that run at once is fixed too: 16
+Since 0.7.5 the number of erasures of a party that run at once is fixed too: 16
 for each tenant, or one for each CPU on a server with more than 16. One more is
 answered 503 [`unavailable`](@/problems/unavailable.md) with `Retry-After`,
 erases nothing and is recorded. The erasures of one tenant write one after the

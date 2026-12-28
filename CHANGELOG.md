@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-28
+
 ### Changed
 
 - **A release's archives are built when its commit lands, not at its tag.**
@@ -24,11 +26,57 @@ All notable changes to this project are recorded here. The format follows
     On a server with more than 16 CPUs the limit is one for each.
   - Do: If you send more at a time, send the refused ones again later.
   - Docs: [Fixed limits](https://vcon-server.com/docs/configuration/)
+- **A tenant with many requests no longer holds up the vCons of others.**
+  - Was: The server reads as many vCons at once as it has CPUs. The rest waited
+    in one line, whoever sent them.
+  - Effect: Each tenant has a line of its own, and the lines take turns. A
+    tenant alone still uses every CPU.
+  - Do: Nothing.
+  - Docs: [Configuration](https://vcon-server.com/docs/configuration/)
+- **An erasure of a party that fails is in the audit log.**
+  - Was: A vCon that could not be read, or a new version that could not be
+    written, was answered 500 or 507 and not recorded.
+  - Effect: It has an `erase_party` record with that status.
+  - Docs: [Audit log records](https://vcon-server.com/docs/audit-log-records/)
+- **An erasure whose cleaning fails is answered 200.**
+  - Was: The answer was 500, though the party was erased and the record said so.
+  - Effect: The server logs a warning. The next purge or start removes the old
+    files, which no key opens.
+- **A client that does not reach the server says why, and what to do.**
+  - Was: `vcon-server mcp` printed `error sending request for url`, whatever was
+    wrong. `vcon-client` was silent for 60 seconds.
+  - Effect: Both name the certificate, the name or the port that is wrong.
+    `vcon-client` says when it begins to repeat a request.
+  - Docs: [Command line](https://vcon-server.com/docs/command-line/)
+- **One client file serves `vcon-server mcp`, `vcon-server tui` and
+  `vcon-client`.**
+  - Was: The `url` for `mcp` had to end in `/mcp`, and the others refuse that.
+  - Effect: `mcp` adds `/mcp` to an address without a path.
+  - Do: Nothing. An address that ends in `/mcp` works as before.
+  - Docs: [Command line](https://vcon-server.com/docs/command-line/)
+- **A `forbidden` refusal says which scope the request needs.**
+  - Effect: Its new member `detail` names the scope, and whether a tenant's or
+    an operator's key can hold it. HTTP, MCP and `vcon-client` have it.
+  - Do: Nothing. The other members stay as they are.
+  - Docs: [forbidden](https://vcon-server.com/problems/forbidden/)
+- **An MCP tool says which argument is wrong.**
+  - Was: `invalid-arguments` said only that the arguments do not fit the tool.
+  - Effect: Its new member `detail` names the argument that is missing or
+    malformed, and those the tool takes. It repeats nothing that was sent.
+  - Docs: [MCP](https://vcon-server.com/docs/mcp/)
+- **An MCP client is told which tools that write it can call.**
+  - Effect: The server's `instructions` name them, and say that the operator
+    can name others in `mcp.write_tools`.
+  - Docs: [MCP](https://vcon-server.com/docs/mcp/)
 - **`libvcon` is version 0.1.2.**
   - Effect: Checking a small vCon takes less work. What is taken and what is
     refused stays the same, and so does the soname `libvcon.so.0.1`.
   - Do: Nothing. A program that uses it need not be compiled again.
   - Docs: [libvcon for C](https://vcon-server.com/docs/libvcon/)
+- **The help pages of all 101 errors say what to check first, with commands.**
+  - Effect: Each shows the error, its causes in order, the repair, and whether
+    to send again. The list finds errors by status, text or task.
+  - Docs: [Problem types](https://vcon-server.com/problems/)
 
 ## [0.7.4] - 2026-12-27
 
@@ -3437,7 +3485,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.4...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.5...HEAD
+[0.7.5]: https://github.com/NormB/vcon-server/releases/tag/v0.7.5
 [0.7.4]: https://github.com/NormB/vcon-server/releases/tag/v0.7.4
 [0.7.3]: https://github.com/NormB/vcon-server/releases/tag/v0.7.3
 [0.7.2]: https://github.com/NormB/vcon-server/releases/tag/v0.7.2

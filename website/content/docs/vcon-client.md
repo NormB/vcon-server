@@ -64,7 +64,9 @@ chmod 600 ~/.config/vcon-client/client.token
 ```
 
 Then write the client file. It is the file that
-[`vcon-server tui`](@/docs/tui.md) reads, so one file serves both:
+[`vcon-server tui`](@/docs/tui.md) and
+[`vcon-server mcp`](@/docs/command-line.md#mcp-for-an-ai-agent) read, so one file
+serves all three:
 
 ```sh
 cat > ~/.config/vcon-client/client.toml <<EOF
@@ -175,7 +177,9 @@ a time can use it.
 While the server is busy or does not answer, each request is repeated for up
 to 60 seconds after its first failure (`--retry-for`), and `Retry-After` is
 kept to. If the server asks to wait past that bound, the run ends at once and
-says for how long. One try takes up to 60 seconds itself (`--timeout`).
+says for how long. One try takes up to 60 seconds itself (`--timeout`). When it
+begins to repeat, the client says so in one line on standard error, with the
+reason. If the address is wrong, stop it with Ctrl-C.
 
 ## List and read
 
@@ -261,8 +265,11 @@ own [refusal](@/problems/_index.md).
 |---|---|
 | `other users may read or change the file` | Run the `chmod` that the message names, and think about who may have read the key. |
 | `is plain HTTP, which is refused on this machine too` | Give the `https://` address that the message names. |
-| `TLS: invalid peer certificate: UnknownIssuer` | Give the server's certificate authority as `ca`. |
+| `TLS: invalid peer certificate: UnknownIssuer`, or `BadSignature` | Give the server's certificate authority of now with `--ca`, or as `ca` in the client file. |
 | `TLS: invalid peer certificate: certificate not valid for name` | Use the name in the certificate as the `url`. |
+| `TLS: invalid peer certificate: certificate expired` | Renew the server's certificate, or correct the clock of this machine. |
+| `failed to lookup address information` | Correct the name in `url`. |
+| `Connection refused` | Correct the port in `url`, or start the server. |
 | `this is not the answer of a vcon-server` | Check the address. A proxy answered, or it is another server, such as the Conserver. |
 | `it is of another server or tenant` | Give each server and each tenant a journal of its own. |
 

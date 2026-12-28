@@ -4,16 +4,71 @@ template = "problem.html"
 [extra]
 status = 422
 problem_title = "A redacted string is not well formed"
+areas = ["content"]
 +++
 
-## When
+## What happened {#when}
 
-A vCon that says `"vcon": "0.5.0"` has a `redacted_strings` that is not as sections 4.1.16 and 4.8 of the draft have it: it is not an array of objects, an entry has no `ref` or one that is not a whole number from 1 to 99999, two entries have the same `ref`, or a `type` or an `orig` is not a string.
+Single words can be taken out of a vCon, for example the number of a bank account. In the
+text there is then `__REDACTED_REF_1`, and the list `redacted_strings` says what kind of
+data number 1 was. An entry in this list is not right. Nothing was stored.
 
-A reference in the vCon's text, `__REDACTED_REF_` and digits, is never refused. One with no entry is text of the conversation, as the draft says.
+Here two entries have the same number:
 
-The answer names the rule that is broken in `rule`, the draft that states it in `draft`, the place in the vCon as a JSON Pointer in `pointer`, and what the rule requires in `detail`. What is checked, by draft, is on [storing vCons](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft).
+```sh
+cat > call.vcon <<'EOF'
+{
+  "vcon": "0.5.0",
+  "uuid": "01a0c3f2-7b1e-8d4a-9c21-5e7f0a1b2c3d",
+  "created_at": "2026-12-27T12:00:00Z",
+  "subject": "Account __REDACTED_REF_1 of __REDACTED_REF_2",
+  "redacted_strings": [{"ref": 1, "type": "FIN_ID_NUM"}, {"ref": 1}],
+  "parties": [{}]
+}
+EOF
+curl -sS "$URL/vcons" -H "Authorization: Bearer $KEY" -H "Content-Type: application/vcon" --data-binary @call.vcon | jq .
+```
 
-## What to do
+```text
+{
+  "detail": "No two redacted strings have the same ref, so a vCon has 99999 of them at most. Stricter reading: a ref \"uniquely identifies\" its substring.",
+  "draft": "draft-ietf-vcon-vcon-core-05",
+  "pointer": "/redacted_strings/1/ref",
+  "rule": "4.8.1-unique",
+  "status": 422,
+  "title": "A redacted string is not well formed",
+  "type": "https://vcon-server.com/problems/bad-redacted-string"
+}
+```
 
-Give each redacted substring one entry, with a `ref` of its own from 1 to 99999.
+## What to do {#what-to-do}
+
+| Not taken | Right |
+|---|---|
+| two entries with the same `ref` | a number of its own for each place in the text |
+| no `ref`, `"ref": "1"`, `"ref": 0` | `"ref": 1`: a whole number from 1 to 99999 |
+| `"type": 4` | text, such as `"FIN_ID_NUM"` |
+| `"redacted_strings": {…}` | a list: `[{…}]` |
+
+An entry can have `orig`, the original text. Do not send it if the point is that nobody
+reads it.
+
+## How to see that it is repaired
+
+```sh
+jq '.redacted_strings[1].ref = 2' call.vcon | curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/vcon" --data-binary @-
+```
+
+```text
+201
+```
+
+## Can I send the request again?
+
+Yes, when the list is right.
+
+## Related
+
+- [`bad-prior-version`](@/problems/bad-prior-version.md): the link to the vCon with the
+  whole text.

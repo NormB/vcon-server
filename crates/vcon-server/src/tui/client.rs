@@ -7,7 +7,6 @@
 //! a request makes (its path, and its answer to a value) are functions of
 //! their own.
 
-use std::error::Error;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -551,75 +550,12 @@ impl Api for HttpApi {
     }
 }
 
-/// What is wrong with a certificate the client refused, and what to do,
-/// for the refusals an operator can act on; `None` for any other, whose
-/// own text is shown.
-pub(crate) fn certificate_advice(error: &rustls::CertificateError) -> Option<&'static str> {
-    use rustls::CertificateError as Refused;
-    match error {
-        // rustls carries webpki's `CaUsedAsEndEntity` only as an opaque
-        // error, so its name in the debug form is all there is to match.
-        // The test against a server with such a certificate fails if a
-        // rustls release changes it.
-        Refused::Other(other) if format!("{other:?}").contains("CaUsedAsEndEntity") => Some(
-            "it is marked as a certificate authority (CA:TRUE), and a server's own certificate may not be one; make the server's certificate with basicConstraints=CA:FALSE, as getting started shows",
-        ),
-        // A trusted certificate of the issuer's name that did not sign it
-        // is a bad signature: the server's certificate was replaced and
-        // the client file's `ca` still holds the old one.
-        Refused::UnknownIssuer | Refused::BadSignature => Some(
-            "no certificate this client trusts signed it; set ca in the client file to the server's current certificate authority",
-        ),
-        Refused::NotValidForName | Refused::NotValidForNameContext { .. } => Some(
-            "it is not for the name in url; use a name the certificate holds, or give the server a certificate for this one",
-        ),
-        Refused::Expired | Refused::ExpiredContext { .. } => {
-            Some("it has expired; renew the server's certificate, or correct this machine's clock")
-        }
-        Refused::NotValidYet | Refused::NotValidYetContext { .. } => Some(
-            "it is not valid yet; correct this machine's clock, or wait for the certificate's start",
-        ),
-        _ => None,
-    }
-}
-
-/// The TLS library's error at `cause`: the cause itself, or what the I/O
-/// errors around it carry. A failed handshake arrives as an I/O error that
-/// holds an I/O error that holds it, and `source` does not look inside one.
-fn tls_error<'a>(cause: &'a (dyn Error + 'static)) -> Option<&'a rustls::Error> {
-    let mut at = cause;
-    loop {
-        if let Some(found) = at.downcast_ref::<rustls::Error>() {
-            return Some(found);
-        }
-        at = at.downcast_ref::<std::io::Error>()?.get_ref()?;
-    }
-}
-
-/// A request that got no answer: a refused certificate in words an
-/// operator can act on, else the causes reqwest keeps below its own
-/// sentence (the refused connection, the handshake that failed).
+/// A request that got no answer, in the words of [`stdio::NoAnswer`].
 fn unreachable(error: &reqwest::Error) -> ApiError {
-    let mut why = error.to_string();
-    let mut cause = error.source();
-    while let Some(inner) = cause {
-        if let Some(rustls::Error::InvalidCertificate(refused)) = tls_error(inner)
-            && let Some(advice) = certificate_advice(refused)
-        {
-            return ApiError::Untrusted(advice.to_owned());
-        }
-        why.push_str(": ");
-        why.push_str(&inner.to_string());
-        cause = inner.source();
+    match stdio::NoAnswer::of(error) {
+        stdio::NoAnswer::Untrusted(advice) => ApiError::Untrusted(advice.to_owned()),
+        stdio::NoAnswer::Unreachable(why) => ApiError::Unreachable(why),
     }
-    if let Some(needs) = crate::tls::installed()
-        .zip(crate::tls::rustls_cause(error))
-        .and_then(|(profile, tls)| profile.requirement(tls))
-    {
-        why.push_str(": ");
-        why.push_str(needs);
-    }
-    ApiError::Unreachable(why)
 }
 
 #[cfg(test)]

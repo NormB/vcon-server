@@ -185,10 +185,10 @@ curl -sS -i --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "
 ```text
 HTTP/2 403
 content-type: application/problem+json
-content-length: 104
+content-length: 162
 date: <date>
 
-{"status":403,"title":"The key does not allow this","type":"https://vcon-server.com/problems/forbidden"}
+{"detail":"This needs a tenant's key with the scope read.","status":403,"title":"The key does not allow this","type":"https://vcon-server.com/problems/forbidden"}
 ```
 
 The read key gets the body as it was stored:
