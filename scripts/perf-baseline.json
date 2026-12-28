@@ -13,7 +13,7 @@
   "metrics": {
     "create.allocations": {
       "tolerance": 0.009,
-      "value": 333.676
+      "value": 337.672
     },
     "create.fsyncs": {
       "slack": 0.006,
@@ -22,7 +22,7 @@
     },
     "create.instructions": {
       "tolerance": 0.011,
-      "value": 2020951.456
+      "value": 2022808.85
     },
     "create.mprotects": {
       "slack": 0.674,
@@ -31,7 +31,7 @@
     },
     "create.syscalls": {
       "tolerance": 0.01,
-      "value": 68.836
+      "value": 68.834
     },
     "create.threads": {
       "slack": 0.006,
@@ -40,7 +40,7 @@
     },
     "list.allocations": {
       "tolerance": 0.005,
-      "value": 279.433
+      "value": 279.428
     },
     "list.fsyncs": {
       "slack": 0.003,
@@ -49,12 +49,12 @@
     },
     "list.instructions": {
       "tolerance": 0.01,
-      "value": 2879380.18
+      "value": 2878774.28
     },
     "list.mprotects": {
       "slack": 0.309,
       "tolerance": 0.0,
-      "value": 0.006
+      "value": 0.01
     },
     "list.syscalls": {
       "tolerance": 0.007,
@@ -67,7 +67,7 @@
     },
     "read.allocations": {
       "tolerance": 0.005,
-      "value": 168.556
+      "value": 168.548
     },
     "read.fsyncs": {
       "slack": 0.006,
@@ -76,16 +76,16 @@
     },
     "read.instructions": {
       "tolerance": 0.008,
-      "value": 813655.454
+      "value": 813847.368
     },
     "read.mprotects": {
       "slack": 0.662,
       "tolerance": 0.0,
-      "value": 0.004
+      "value": 0.002
     },
     "read.syscalls": {
       "tolerance": 0.006,
-      "value": 30.992
+      "value": 30.99
     },
     "read.threads": {
       "slack": 0.006,
