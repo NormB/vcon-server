@@ -17,7 +17,7 @@ settings '{"consent_required": null}'
 
 ## What happened {#when}
 
-In this tenant a vCon can be read only if a consent record says that the people agreed. For this
+In this [tenant](@/docs/glossary.md#tenant) a [vCon](@/docs/glossary.md#vcon) can be read only if a consent record says that the people agreed. For this
 vCon there is none, or it is no longer valid. Nothing was given out.
 
 ```sh
@@ -51,7 +51,7 @@ it was revoked. **If somebody revoked it, he said no, and the vCon stays closed.
 
 ### 2. The people agreed, and nobody wrote it down
 
-Then somebody with a key that has the scope `write` writes the record. `scope` is `full` for the
+Then somebody with a key that has the [scope](@/docs/glossary.md#scope) `write` writes the record. `scope` is `full` for the
 whole vCon, or `summary` for a view without names and numbers:
 
 ```sh

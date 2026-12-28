@@ -2,10 +2,9 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! No registry transaction opens a Store or reads the registry while it
 //! is held. Opening a Store reads the registry, and a registry's
-//! transaction holds its connection, so such a call waits on its own
-//! thread and never returns: `tenant limits <id>` hung that way until the
-//! Store was opened before the transaction (`Tenants::limits_and_usage`,
-//! `Tenants::usage`).
+//! transaction holds its connection, so such a call would wait on its own
+//! thread. `Tenants::limits_and_usage` and `Tenants::usage` open the Store
+//! before the transaction.
 //!
 //! The scan reads every source file of the crate but the tests. It
 //! follows each transaction held in a variable named `tx` (`let ... tx =

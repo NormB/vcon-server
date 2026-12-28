@@ -9,7 +9,7 @@ areas = ["content"]
 
 ## What happened {#when}
 
-What you sent is a JSON object, and the server does not see a vCon in it. A vCon comes in
+What you sent is a JSON object, and the server does not see a [vCon](@/docs/glossary.md#vcon) in it. A vCon comes in
 one of three forms, and each is known by its members:
 
 | Form | It has |

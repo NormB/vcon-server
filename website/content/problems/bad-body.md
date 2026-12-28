@@ -39,7 +39,7 @@ Networks break. Send the request again.
 ### 2. It happens with every large request
 
 Something between the two ends the connection: a proxy, a load balancer or a
-firewall with a time limit or a size limit. Send the same vCon directly from the
+firewall with a time limit or a size limit. Send the same [vCon](@/docs/glossary.md#vcon) directly from the
 server to itself. If that works, look at what is between:
 
 ```sh

@@ -1,48 +1,54 @@
 +++
 title = "Read the audit logs"
-description = "Read a tenant's audit log and the admin log, with a command on the host and over HTTPS a page at a time, and list who revealed which part of a vCon. Every command and what it prints is shown."
+description = "Find out who stored, read, changed or deleted a vCon, copy a tenant's audit log over HTTPS, and prove that nobody changed it."
 weight = 36
 
 [extra]
 group = "how-to"
 +++
 
-Every request that reads or changes data leaves a record in an audit log
-([what is not recorded](@/docs/audit-logs.md#what-is-not-recorded) is a short
-list): each tenant has one, and the
-server has one for its own administration. This how-to reads both, on the
-server's host and over HTTPS, and lists the reveals of one vCon.
-[Audit logs](@/docs/audit-logs.md) explains what is recorded, and
-[audit log records](@/docs/audit-log-records.md) lists a record's members
-and every action.
+Who read this vCon? The [audit log](@/docs/glossary.md#audit-log) answers. The server writes a record for each request
+that reads or changes data, also for each one it refuses. The answer looks like this: a key
+stored the vCon, read it, and then looked at the names in it.
 
-CI runs every command on this page against a live server, after
-[getting started](@/docs/getting-started.md), and checks each answer.
+```text
+{"at":"…","action":"create","status":201,"actor":"b27…"}
+{"at":"…","action":"read","status":200,"actor":"b27…"}
+{"at":"…","action":"reveal_parties","status":200,"actor":"b27…"}
+```
+
+Each [tenant](@/docs/glossary.md#tenant) has a log of its own, and the server has one more, the admin log, for its
+own management. This page reads both. [Audit logs](@/docs/audit-logs.md) explains what is
+recorded and [what is not](@/docs/audit-logs.md#what-is-not-recorded), and
+[audit log records](@/docs/audit-log-records.md) lists every action.
 
 ## Before you start
 
-- A running server, set up as in [getting started](@/docs/getting-started.md),
-  with the tenant `acme`, and the certificate's copy for clients at
-  `/usr/local/share/vcon-server/ca.pem`.
-- `curl` and `jq` on the machine you read from. Reading a log changes
-  nothing on any other system.
-- One shell for every step: later steps use variables that earlier steps set.
+You need the server from [getting started](@/docs/getting-started.md), with its tenant `acme`,
+and a shell on the same machine. Use one shell for the whole page: later steps use what
+earlier steps set. `export CURL_CA_BUNDLE=…` tells `curl` which certificate to trust. Leave
+that line out if yours comes from a public authority.
+
+Reading a log changes nothing.
 
 ## Make a key that may read the log
 
-A tenant's log is read over HTTPS with a key of that tenant that holds the
-`audit` scope. Make one, and a second key that stores and reads vCons, so
-that the log has records to find. Keep each key's id: the log names a key
-by it.
+The first key reads the log. It needs the [scope](@/docs/glossary.md#scope) `audit`. The second one stores and reads
+a vCon, so that there is something to find. Keep the id of each key: the log names a key by its
+id.
 
 ```sh
-CONFIG=/etc/vcon-server/vcon-server.toml
 URL=https://vcon.example.com:8443
-TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG | jq -r 'select(.name == "acme") | .id')
-CREATED=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope audit --label audit-reader --config $CONFIG)
+export CURL_CA_BUNDLE=/usr/local/share/vcon-server/ca.pem
+CONFIG=/etc/vcon-server/vcon-server.toml
+TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG \
+  | jq -r 'select(.name == "acme") | .id')
+CREATED=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope audit \
+  --label audit-reader --config $CONFIG)
 AUDITOR=$(echo "$CREATED" | jq -r .token)
 AUDITOR_ID=$(echo "$CREATED" | jq -r .id)
-CREATED=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope write --scope read --label audit-worker --config $CONFIG)
+CREATED=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope write --scope read \
+  --label audit-worker --config $CONFIG)
 WORKER=$(echo "$CREATED" | jq -r .token)
 WORKER_ID=$(echo "$CREATED" | jq -r .id)
 unset CREATED
@@ -50,33 +56,21 @@ unset CREATED
 
 ## Make records to find
 
-The vCons on this page get their `uuid` from `uuid_v8`, the bash function
-of [store your first vCon](@/docs/first-vcon.md#write-a-vcon): a version 8
-uuid, as draft -05 asks:
-
-```bash
-uuid_v8() {
-  local h u
-  h=$(printf %s "$HOSTNAME" | sha1sum | cut -c1-16)
-  u=$(printf '%012x8%03x%016x' "$(date +%s%3N)" $((RANDOM % 4096)) \
-    $(((16#$h >> 2) & 0x3fffffffffffffff | 0x8000000000000000)))
-  echo "${u:0:8}-${u:8:4}-${u:12:4}-${u:16:4}-${u:20:12}"
-}
-```
-
-Store a vCon with the second key, read it, and read it again as a
-[reveal](@/docs/audit-logs.md#reveals) of its parties:
+Store a vCon with the second key, and read it. Then read it again with `reveal=parties`. A
+program that shows a vCon to a person sends this to say which part the person looked at. The first line makes a new uuid for this page:
 
 ```sh
-UUID=$(uuid_v8)
+UUID=01a2b7e8-ac01-8$(openssl rand -hex 2 | cut -c2-)-bb82-041452eb905f
 cat > audit.vcon <<EOF
-{"vcon":"0.5.0","uuid":"$UUID","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550101","name":"Caller Example"}]}
+{"vcon": "0.5.0", "uuid": "$UUID",
+ "created_at": "2026-10-27T12:00:00Z", "parties": [{"tel": "+15555550101"}]}
 EOF
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" \
-  -H "Authorization: Bearer $WORKER" -H "Content-Type: application/vcon" --data-binary @audit.vcon
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" \
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" \
+  -H "Authorization: Bearer $WORKER" -H "Content-Type: application/vcon" \
+  --data-binary @audit.vcon
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons/$UUID" \
   -H "Authorization: Bearer $WORKER"
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID?reveal=parties" \
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons/$UUID?reveal=parties" \
   -H "Authorization: Bearer $WORKER"
 ```
 
@@ -86,31 +80,35 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 200
 ```
 
-The `reveal` parameter is new in 0.4.3. Release 0.4.2 answers the third
-request the same way and records it as a second `read`, so with 0.4.2 each
-`reveal_parties` below is a `read`.
+## Who read this vCon? {#export-a-log-on-the-host}
 
-## Export a log on the host
-
-`vcon-server audit export` writes a log as JSON lines, oldest first. It runs
-beside the server, as the service account, and is not itself recorded. The
-tenant's log holds the three requests:
+On the server's host, `audit export` writes the whole log of a tenant, oldest first, one JSON
+object a line. Pick the lines of one vCon:
 
 ```sh
 sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
-  | jq -c --arg uuid "$UUID" 'select(.target == $uuid) | {action, status}'
+  | jq -c --arg uuid "$UUID" 'select(.target == $uuid) | {at, action, status, actor}'
 ```
 
 ```text
-{"action":"create","status":201}
-{"action":"read","status":200}
-{"action":"reveal_parties","status":200}
+{"at":"<time>","action":"create","status":201,"actor":"<key id>"}
+{"at":"<time>","action":"read","status":200,"actor":"<key id>"}
+{"at":"<time>","action":"reveal_parties","status":200,"actor":"<key id>"}
 ```
 
-A whole record names the key that asked, by its id, and never holds the
-vCon's content or a token. Its place `n` and its `leaf` in the log's hash
-tree, `counted` and `closes` are described in
-[audit log records](@/docs/audit-log-records.md):
+`actor` is the id of the key. Its label says who holds it. This is why each program and each
+person needs [a key of its own](@/docs/keys-and-scopes.md):
+
+```sh
+sudo -u vcon vcon-server key list --tenant "$TENANT" --config $CONFIG \
+  | jq -r --arg id "$WORKER_ID" 'select(.id == $id) | .label'
+```
+
+```text
+audit-worker
+```
+
+A whole record has more members. None of them holds text of the vCon or a key:
 
 ```sh
 sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
@@ -121,21 +119,24 @@ sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
 {"action":"create","actor":"<key id>","at":"<time>","closes":null,"count":1,"counted":false,"leaf":"<leaf>","n":<n>,"seq":<seq>,"status":201,"target":"<uuid>","version":"<version>"}
 ```
 
-`--since <seq>` writes only the records after that one. Keep the last `seq`
-you read, and pass it the next time. Nothing was recorded since the export
-above, so this prints no record:
+[Audit log records](@/docs/audit-log-records.md) describes each member.
+
+`--since <seq>` writes only the records after that one. Keep the last `seq` you read, and give
+it the next time. Here nothing is new:
 
 ```sh
-LAST=$(sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG | jq -s '.[-1].seq')
-sudo -u vcon vcon-server audit export --tenant "$TENANT" --since "$LAST" --config $CONFIG | jq -s length
+LAST=$(sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
+  | jq -s '.[-1].seq')
+sudo -u vcon vcon-server audit export --tenant "$TENANT" --since "$LAST" --config $CONFIG \
+  | jq -s length
 ```
 
 ```text
 0
 ```
 
-`--admin` writes the admin log in place of a tenant's. It holds the making
-of the first key, by a command on the host (actor `cli`):
+`--admin` writes the admin log. It shows who made the first key. The actor `cli` is a command on
+the host:
 
 ```sh
 sudo -u vcon vcon-server audit export --admin --config $CONFIG \
@@ -148,11 +149,11 @@ sudo -u vcon vcon-server audit export --admin --config $CONFIG \
 
 ## Read a log over HTTPS
 
-`GET /audit` answers the same lines to a key with the `audit` scope, from
-any machine that reaches the server:
+An auditor needs no account on the server. `GET /audit` answers the same lines to a key with
+`audit`:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit?limit=10000" -H "Authorization: Bearer $AUDITOR" \
+curl -sS "$URL/audit?limit=10000" -H "Authorization: Bearer $AUDITOR" \
   | jq -c --arg uuid "$UUID" 'select(.target == $uuid) | {action, status}'
 ```
 
@@ -162,15 +163,14 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit?limit=10000" -
 {"action":"reveal_parties","status":200}
 ```
 
-A page holds at most `limit` records (1000 unless given, 10000 at most).
-To copy a whole log, ask for the page after the last `seq` you read, until
-a page is shorter than the limit:
+One answer holds 1000 records, or as many as `limit` says, up to 10000. To copy a longer log,
+ask for the records after the last `seq` you have, until an answer is shorter:
 
 ```sh
 after=0
 : > audit.jsonl
 while :; do
-  page=$(curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit?after=$after" -H "Authorization: Bearer $AUDITOR")
+  page=$(curl -sS "$URL/audit?after=$after" -H "Authorization: Bearer $AUDITOR")
   [ -n "$page" ] || break
   printf '%s\n' "$page" >> audit.jsonl
   [ "$(printf '%s\n' "$page" | wc -l)" -lt 1000 ] && break
@@ -185,11 +185,10 @@ jq -c --arg uuid "$UUID" 'select(.target == $uuid) | .action' audit.jsonl
 "reveal_parties"
 ```
 
-Each read over HTTPS is itself recorded, as `audit_read`, in the log it
-read, with the id of the key that read:
+Reading the log over HTTPS is recorded too:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit?limit=10000" -H "Authorization: Bearer $AUDITOR" \
+curl -sS "$URL/audit?limit=10000" -H "Authorization: Bearer $AUDITOR" \
   | jq -c --arg id "$AUDITOR_ID" 'select(.actor == $id) | {action, status}' | sort -u
 ```
 
@@ -197,79 +196,54 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit?limit=10000" -
 {"action":"audit_read","status":200}
 ```
 
-A key without the `audit` scope is refused with `403`, and an operator key
+A key without the `audit` scope is refused with `403`, and an [operator key](@/docs/glossary.md#operator-key)
 reads the admin log at `GET /admin/audit` in the same way:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit" -H "Authorization: Bearer $WORKER"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/audit" -H "Authorization: Bearer $WORKER"
 ```
 
 ```text
 403
 ```
 
-The same `audit` key reads the log's signed checkpoints at
-`GET /audit/checkpoints` and the public keys that sign them at
-`GET /audit/checkpoint-keys`; an operator key reads the admin log's at
-`GET /admin/audit/checkpoints` and `GET /admin/audit/checkpoint-keys`. The
-server signs a checkpoint of each log that has new records every
-`audit.checkpoint_interval` (60 seconds unless configured), the first one
-that long after it starts. Keep a copy of the checkpoints outside the
-server: a record they cover that is changed or removed later no longer
-matches them. A counted record's `count` is not part of its leaf; the
-record that closes it, `count_closed`, holds the final count.
-[Checkpoints and signing keys](@/docs/http-api.md#checkpoints-and-signing-keys)
-describes each line.
-
 ## See who revealed what
 
-A client that shows a vCon masked, as the [console](@/docs/console.md)
-does, marks each read a person asks for with the part it is about to show.
-List the reveals of one vCon, with the part, the status answered and the id
-of the key that asked:
+The [console](@/docs/console.md) hides names and content first. When a person asks for a part,
+the console says so to the server, and the log has a [reveal](@/docs/audit-logs.md#reveals).
+List the reveals of one vCon:
 
 ```sh
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit?limit=10000" -H "Authorization: Bearer $AUDITOR" \
-  | jq -r --arg uuid "$UUID" 'select(.target == $uuid and (.action | test("^(legal_)?reveal_"))) | "\(.action) \(.status) \(.actor)"'
+curl -sS "$URL/audit?limit=10000" -H "Authorization: Bearer $AUDITOR" \
+  | jq -r --arg uuid "$UUID" '
+      select(.target == $uuid and (.action | test("^(legal_)?reveal_")))
+      | "\(.action) \(.status) \(.actor)"'
 ```
 
 ```text
 reveal_parties 200 <key id>
 ```
 
-The id is the worker key's:
-
-```sh
-[ "$(jq -r --arg uuid "$UUID" 'select(.target == $uuid and .action == "reveal_parties") | .actor' audit.jsonl)" = "$WORKER_ID" ] && echo "the worker key"
-```
-
-```text
-the worker key
-```
-
-In each line, `action` ends with the part shown, `at` is when, `version` is
-the version read, and `status` is what the server answered. If the answer
-held 10,000 lines, read on from the last `seq` with `after=<seq>`, as
-above. To check it against the console, open the vCon there, choose
-**Reveal parties**, and run the command again: one more line appears, with
-the id of the key you signed in with.
+`action` ends with the part that was shown, and the last column is the id of the key. If the
+answer has 10,000 lines, go on with `after=<seq>`, as above.
 
 ## Verify an audit log
 
-`vcon-server audit verify` (since 0.6.2) checks a log end to end: each
-record against its leaf, each place against the one before it, and each
-signed checkpoint against the records it covers. It names the first record
-that breaks the log and exits 1. Wait for the server's first checkpoint of
-the tenant's log, and keep a copy of the checkpoints and of the keys that
-sign them, as an auditor would, outside the server:
+Can you trust the log? Somebody with access to the server's disk could change it. So each record
+is part of a hash tree, and the server signs the state of that tree about once a minute. Such a
+signature is a [checkpoint](@/docs/glossary.md#checkpoint). `audit verify` checks every record against
+the checkpoints, and names the first one that does not fit.
+
+An auditor keeps a copy of the checkpoints and of the public keys outside the server. This gets
+both, and waits for the first checkpoint:
 
 ```sh
 for _ in $(seq 60); do
-  curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit/checkpoints" -H "Authorization: Bearer $AUDITOR" > checkpoints.jsonl
+  curl -sS "$URL/audit/checkpoints" -H "Authorization: Bearer $AUDITOR" > checkpoints.jsonl
   [ -s checkpoints.jsonl ] && break
   sleep 5
 done
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit/checkpoint-keys" -H "Authorization: Bearer $AUDITOR" > keys.jsonl
+curl -sS "$URL/audit/checkpoint-keys" -H "Authorization: Bearer $AUDITOR" > keys.jsonl
 jq -c '{alg}' keys.jsonl
 ```
 
@@ -277,10 +251,9 @@ jq -c '{alg}' keys.jsonl
 {"alg":"ed25519"}
 ```
 
-Check the live log on the host, beside the server (since 0.6.2). `break` is
-`null` when the log holds; `verified_to` is the place the last checkpoint
-covers, and `unsigned_tail` counts the records after it, which no
-checkpoint covers yet:
+Check the log on the host. `break` is `null`: nothing was changed. The report also has
+`verified_to`, the last place that a checkpoint covers, and `unsigned_tail`, the number of
+records after it:
 
 ```sh
 sudo -u vcon vcon-server audit verify --tenant "$TENANT" --config $CONFIG \
@@ -291,13 +264,10 @@ sudo -u vcon vcon-server audit verify --tenant "$TENANT" --config $CONFIG \
 {"signed":true,"break":null}
 ```
 
-An export checks the same way anywhere, with no configuration, data
-directory or key (since 0.6.2). `--checkpoints` and `--keys` are the copies
-above, and `--witness` names a copy of checkpoints kept from an earlier
-read: the log's root at each of its places must be the same, so a log
-rewritten and signed again by someone who holds the signing key is found.
-Export after the copy of the checkpoints, so the export holds every record
-they cover:
+The auditor can check a copy on another machine, without the server's data or keys. Take the
+export after the copy of the checkpoints, so that it has every record they cover. `--witness`
+names checkpoints that you kept from an earlier time. It finds a log that somebody wrote and
+signed again with the server's own key:
 
 ```sh
 sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG > copy.jsonl
@@ -310,7 +280,7 @@ vcon-server audit verify --tenant "$TENANT" --log copy.jsonl \
 {"signed":true,"break":null}
 ```
 
-Change one record of the copy, and the check names it (since 0.6.2):
+Now change one record of the copy. The check finds it:
 
 ```sh
 jq -c 'if .n == 1 then .status = 500 else . end' copy.jsonl > changed.jsonl
@@ -366,9 +336,8 @@ must name the ML-DSA key (see
 - **`400`, [`bad-query`](@/problems/bad-query.md), from `/audit`:** a
   parameter the route does not take, one given twice, `limit` outside 1 to
   10000, or `after` that is not a number.
-- **A reveal shows as `read`:** the server is release 0.4.2, which has no
-  `reveal` parameter, or the client read without the marker. A console
-  loaded before the server was upgraded reads without it: reload the page.
+- **A reveal shows as `read`:** the client read without `reveal`. A console page that was open
+  while the server was upgraded does this: reload the page.
 - **A reveal's line has status `410` or `404` and no version:** the reveal
   was refused. The vCon was deleted or was never stored, and the record
   shows what was asked for.
@@ -389,15 +358,22 @@ must name the ML-DSA key (see
 
 ## Clean up
 
-Delete the files, and revoke the two keys this page made:
+Delete the files, and revoke the two keys:
 
 ```sh
 rm audit.vcon audit.jsonl checkpoints.jsonl keys.jsonl copy.jsonl changed.jsonl report.json
 sudo -u vcon vcon-server key revoke "$AUDITOR_ID" --config $CONFIG
 sudo -u vcon vcon-server key revoke "$WORKER_ID" --config $CONFIG
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit" -H "Authorization: Bearer $AUDITOR"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/audit" -H "Authorization: Bearer $AUDITOR"
+unset CURL_CA_BUNDLE
 ```
 
 ```text
 401
 ```
+
+## Next
+
+- [Erase one person's data](@/docs/erase-party.md), and see the record of it.
+- [Checkpoints and signing keys](@/docs/http-api.md#checkpoints-and-signing-keys): what each line
+  holds, and the same for the admin log.

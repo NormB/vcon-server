@@ -9,7 +9,7 @@ areas = ["read", "erase"]
 
 ## What happened {#when}
 
-Each vCon has a uuid, a number of 128 bits that names it. In the address it is
+Each [vCon](@/docs/glossary.md#vcon) has a uuid, a number of 128 bits that names it. In the address it is
 written with 36 characters: 32 digits from `0` to `f`, and hyphens after the 8th,
 12th, 16th and 20th. This address had something else there.
 
@@ -56,7 +56,7 @@ file.
 ## How to see that it is repaired
 
 Any other answer than this one, for example `200`, or
-[`not-found`](@/problems/not-found.md) if the tenant has no such vCon.
+[`not-found`](@/problems/not-found.md) if the [tenant](@/docs/glossary.md#tenant) has no such vCon.
 
 ## Can I send the request again?
 

@@ -9,7 +9,7 @@ areas = ["read"]
 
 ## What happened {#when}
 
-The server keeps the older versions of a vCon for a time, each with an id of 32
+The server keeps the older versions of a [vCon](@/docs/glossary.md#vcon) for a time, each with an id of 32
 digits from `0` to `f`, in lower case. The end of this address is not such an id.
 Versions are not numbered 1, 2, 3.
 

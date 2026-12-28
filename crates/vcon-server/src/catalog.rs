@@ -1118,12 +1118,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_linked_sqlite_is_not_one_cve_2026_119375_affects() {
-        // RUSTSEC-2026-0459: SQLite before 3.54.0 can return uninitialized
-        // page-cache memory when a database is opened beside a -wal file of
-        // another page size. An encrypted catalog reports the SQLite that
-        // serves it, so this fails if a dependency change brings an
-        // affected one back.
+    fn the_linked_sqlite_is_3_54_or_later() {
+        // An encrypted catalog reports the SQLite that serves it, so this
+        // fails if a dependency change brings an older one back.
         let dir = tempfile::tempdir().expect("temp dir");
         let key = Key::generate().expect("key");
         let conn = open(&path(&dir), &key, SCHEMA).expect("opens");

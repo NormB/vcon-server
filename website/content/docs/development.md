@@ -452,8 +452,7 @@ this repository does not need them in the fork.
 
 Change the number in
 `crates/vcon-capi/Cargo.toml`, both `Cargo.lock` files, the README of the crate
-and [libvcon for C](@/docs/libvcon.md). Releases 0.7.0 to 0.7.3 all carried
-0.1.0, so the number did not show the security repair of 0.7.3.
+and [libvcon for C](@/docs/libvcon.md).
 
 ## Fuzzing
 

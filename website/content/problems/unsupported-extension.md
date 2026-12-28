@@ -9,7 +9,7 @@ areas = ["content"]
 
 ## What happened {#when}
 
-The vCon says in `critical`: whoever does not know this extension must refuse me. The
+The [vCon](@/docs/glossary.md#vcon) says in `critical`: whoever does not know this extension must refuse me. The
 server does not know it, so it did. Nothing was stored.
 
 ```sh
@@ -51,12 +51,12 @@ jq 'del(.critical)' call.vcon | curl -sS -o /dev/null -w '%{http_code}\n' "$URL/
 201
 ```
 
-A signed vCon cannot be changed. The producer has to make and sign it again.
+A [signed vCon](@/docs/glossary.md#signed-vcon) cannot be changed. The producer has to make and sign it again.
 
 ### 2. It is critical, and the server may store it all the same
 
 vcon-server does not read what an extension says. The operator decides whether it is right
-to store such vCons, for all tenants. In the configuration, before the first line that
+to store such vCons, for all [tenants](@/docs/glossary.md#tenant). In the configuration, before the first line that
 begins with `[`; then restart the server:
 
 ```toml

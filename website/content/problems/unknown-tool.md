@@ -76,7 +76,7 @@ The search is off from the start. The operator turns it on: see
 ## How to see that it is repaired
 
 The tool is in the list of the first step. If it is not, although it is switched on, the key
-lacks the scope for it.
+lacks the [scope](@/docs/glossary.md#scope) for it.
 
 ## Can I send the request again?
 

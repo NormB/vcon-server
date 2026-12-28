@@ -10,7 +10,7 @@ areas = ["content"]
 ## What happened {#when}
 
 The format changed between version 0.4.0 and 0.5.0: some members have another name now, and
-some are in another place. This vCon says that it is of one version and has a member of the
+some are in another place. This [vCon](@/docs/glossary.md#vcon) says that it is of one version and has a member of the
 other. Nothing was stored.
 
 Here the vCon says 0.5.0, and the dialog says who began the call, as in 0.4.0:

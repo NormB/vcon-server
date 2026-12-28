@@ -9,7 +9,7 @@ areas = ["admin", "consent", "erase"]
 
 ## What happened {#when}
 
-Some requests have a JSON object as body that says what to do: to make a tenant or a key, to
+Some requests have a JSON object as body that says what to do: to make a [tenant](@/docs/glossary.md#tenant) or a key, to
 write down a consent, to erase a party. The server does not take this one. Nothing was changed.
 
 ```sh

@@ -446,6 +446,9 @@ HOWTO = (
     "tenant-limits.md",
     "post-quantum-tls.md",
     "cnsa2-tls.md",
+    # It leaves a vCon in the tenant, so it runs after the guides that show a
+    # list of what the tenant holds.
+    "producers.md",
     # After rotate-keys.md, whose rotation would otherwise stop for the
     # backup this page makes, and after backup-and-restore.md, whose plain
     # backup this page's configuration refuses.
@@ -1473,32 +1476,39 @@ def lint_page(blocks: list[Block], tag_sets: list[frozenset], host: bool = False
     return problems
 
 
-def home_install_problems(front: str, install: list[Block]) -> list[str]:
-    """The home page's install steps that docs/install.md does not show.
+def _is_run_of(lines: list[str], block: list[str]) -> bool:
+    return any(block[i : i + len(lines)] == lines for i in range(len(block) - len(lines) + 1))
 
-    `front` is the home page's TOML front matter. Each step's code must be a
-    run of whole lines in one block of the install page, which CI runs, so the
-    home page cannot drift from it.
+
+JSON_BLOCK = re.compile(r"(?ms)^```json\n(.*?)^```$")
+
+
+def first_look_problems(front: str, example: str, first: list[Block]) -> list[str]:
+    """What docs/first-vcon.md does not show of the home page's first look and
+    of the vCon that docs/what-a-vcon-is.md explains.
+
+    `front` is the home page's TOML front matter, `example` the text of
+    what-a-vcon-is.md and `first` the steps of first-vcon.md, which CI runs. Each
+    step's code must be a run of whole lines in one of its commands, with the
+    same output, and so must each JSON block, so neither page can drift from it.
     """
     import tomllib
 
-    steps = tomllib.loads(front).get("extra", {}).get("install", [])
-    blocks = [b.code.splitlines() for b in install if b.kind == "sh"]
+    commands = [b for b in first if b.kind == "sh"]
     problems = []
-    for step in steps:
-        lines = [l for l in step.get("code", "").splitlines() if l.strip()]
-        if not lines:
-            continue
-        found = any(
-            block[i : i + len(lines)] == lines
-            for block in blocks
-            for i in range(len(block) - len(lines) + 1)
-        )
-        if not found:
+    for step in tomllib.loads(front).get("extra", {}).get("first_look", []):
+        code, output = (step.get(k, "").strip("\n") for k in ("code", "output"))
+        if not any(
+            _is_run_of(code.splitlines(), b.code.splitlines()) and (b.expect or "").strip("\n") == output
+            for b in commands
+        ):
             problems.append(
-                f'_index.md: the install step "{step.get("title", "")}" is not a run of lines '
-                "in any block of docs/install.md"
+                f'_index.md: the step "{step.get("title", "")}" is not a run of lines, with this output, '
+                "in any command of docs/first-vcon.md"
             )
+    vcons = JSON_BLOCK.findall(example)
+    if not vcons or not all(any(_is_run_of(v.splitlines(), b.code.splitlines()) for b in commands) for v in vcons):
+        problems.append("docs/what-a-vcon-is.md: the vCon is not the one that docs/first-vcon.md stores")
     return problems
 
 
@@ -1586,7 +1596,7 @@ def artifact(scenario: Scenario) -> str:
 
 
 GROUP = re.compile(r'(?m)^group = "([^"]*)"$')
-GUIDE_GROUPS = ("start", "how-to")
+GUIDE_GROUPS = ("start", "how-to", "preview")
 GUIDE_INDEX = "how-to.md"
 
 
@@ -1665,7 +1675,7 @@ def docs_texts() -> dict[str, str]:
 
 def lint() -> list[str]:
     """Every rule, over every page a scenario runs, and the home page's
-    install steps."""
+    first look."""
     problems: list[str] = []
     try:
         texts = docs_texts()
@@ -1684,8 +1694,10 @@ def lint() -> list[str]:
     except (OSError, PageError) as e:
         problems.append(str(e))
     try:
-        problems += home_install_problems(
-            _front_matter(os.path.join(ROOT, "website", "content", "_index.md")), page_blocks("install.md")
+        problems += first_look_problems(
+            _front_matter(os.path.join(ROOT, "website", "content", "_index.md")),
+            page_text("what-a-vcon-is.md"),
+            page_blocks("first-vcon.md"),
         )
     except (OSError, PageError) as e:
         problems.append(str(e))

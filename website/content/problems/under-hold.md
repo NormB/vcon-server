@@ -9,12 +9,12 @@ areas = ["erase", "admin"]
 
 ## What happened {#when}
 
-Somebody marked a vCon with a legal hold: it must be kept, for example because of a
+Somebody marked a [vCon](@/docs/glossary.md#vcon) with a legal hold: it must be kept, for example because of a
 court case, and nothing of it may be erased. Your request would have erased
 something. It was refused as a whole.
 
 Two requests get this answer: erasing a party from a vCon that is held, and removing
-a tenant with `force=true` while any of its vCons is held.
+a [tenant](@/docs/glossary.md#tenant) with `force=true` while any of its vCons is held.
 
 ```sh
 UUID=01a0c3f2-7b1e-8d4a-9c21-5e7f0a1b2c1c
@@ -51,7 +51,7 @@ curl -sS "$URL/audit?limit=10000" -H "Authorization: Bearer $KEY" \
 The last word is the id of the key. `vcon-server key list` shows to whom it was
 given.
 
-If the hold may end, a key with the scope `legal` lifts it. Then the request works:
+If the hold may end, a key with the [scope](@/docs/glossary.md#scope) `legal` lifts it. Then the request works:
 
 ```sh
 curl -sS -o /dev/null -w '%{http_code}\n' -X DELETE "$URL/legal/vcons/$UUID/hold" -H "Authorization: Bearer $KEY"

@@ -146,8 +146,8 @@ each stolen part gives.
   them on, and every night. Code scanning's `CodeQL` check is required on
   `main`: a pull request with a new CodeQL alert in the code it changes
   does not merge until the alert is fixed or dismissed with its reason.
-- The [security reviews](@/docs/security-review.md) made of changes, each
-  with what it tested, what it found and the pull requests that fixed it.
+- The [security reviews](@/docs/security-review.md): which parts were
+  reviewed, when and how.
 - The [security policy](https://github.com/NormB/vcon-server/blob/main/SECURITY.md)
   for reporting what this page has missed, and the site's
   [security.txt](https://vcon-server.com/.well-known/security.txt) that

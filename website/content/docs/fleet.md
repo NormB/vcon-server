@@ -1,49 +1,43 @@
 +++
 title = "Read several servers as a fleet"
-description = "Since 0.6.2: turn on each server's inventory, give it a key of the inventory scope, and read every server at once with vcon-server fleet inventory: which servers share an archive, and the keys, certificates, catalogs, purges and releases that need attention."
+description = "Ask all your servers at once what they run and what needs attention: keys and certificates that end soon, old releases, and purges that wait."
 weight = 38
 
 [extra]
 group = "how-to"
 +++
 
-Since 0.6.2. An operator who runs more than one vcon-server, one per region,
-per customer or a canary beside production, reads each one alone today:
-one `check`, one key list, one `/metrics` at a time. This page turns on
-each server's **inventory**, a JSON object that says what the server runs
-and what needs attention on it, and reads every server's at once with
-`vcon-server fleet inventory`.
+You run more than one vcon-server: one for each region or customer, or a test server beside the real one. One command
+asks them all what needs attention:
 
-The inventory is in the release binaries, which are built with the cargo
-feature `fleet`, and it is off until the configuration turns it on. A
-build without the feature refuses `fleet.inventory = true` at start, and
-its `fleet inventory` exits 1 with `this build has no fleet support`.
-Release 0.6.1 has neither: it refuses a `[fleet]` table as an unknown key.
+```text
+$ vcon-server fleet inventory --hosts ~/fleet/hosts.toml
+eu-1  answered  0.7.4 (a5294c05acf5…)  archive 51d61fea2e01…  group eu  host docs-test
+warning key_expiring [eu-1]: 2 access keys expire within the server's 31 days: d562f8abc092ab0e, 52c841d230673eeb
+```
 
-What the command reports is each server's own claim about itself. It
-shows a server that says it runs an old release or has a key about to
-expire; it cannot show a server that lies. Nothing it reads holds a
-tenant's name, a key's label, a token, a uuid or any content of a vCon.
+Each server is one line, and each thing to look at is one more. If there is one, or if a server does not answer, the
+command ends with status 1. So a timer can run it and tell you.
 
-CI runs every command on this page against a live server, after
-[getting started](@/docs/getting-started.md), with that one server as the
-whole fleet.
+It works like this. Each server has an **inventory**, a small JSON answer about itself. It is off until you turn it on.
+A key that can read the inventory, and nothing else, goes to the machine that asks. The answer holds no name of a
+[tenant](@/docs/glossary.md#tenant), no label of a key, and nothing of a [vCon](@/docs/glossary.md#vcon).
+
+A server reports about itself. So the command finds a server that somebody forgot, and not one that somebody took over
+and that lies.
 
 ## Before you start
 
-- **A running server** set up as [getting started](@/docs/getting-started.md)
-  leaves it: its configuration in `/etc/vcon-server/vcon-server.toml`, and
-  the certificate authority's copy for clients in
-  `/usr/local/share/vcon-server/ca.pem`. For each further server, the same
-  steps run on its host.
-- **A shell on each server's host**, with `sudo`. The configuration changes
-  and the server restarts, so every request waits or fails for the seconds
-  the restart takes.
+- **The server** from [getting started](@/docs/getting-started.md), and a shell on its host with `sudo`. For each
+  further server, do the steps again on its host. The configuration changes and the server restarts.
+  Requests wait or fail for the few seconds that takes.
 - **A machine that reaches each server's operator listener**: the address
   in `operator.listen` on a server with an
   [operator listener](@/docs/operator-listener.md), else the address in
-  `listen`. The inventory is served only where operator keys are served.
-- One shell for the steps: later steps use variables that earlier steps set.
+  `listen`. The inventory is served only where [operator keys](@/docs/glossary.md#operator-key) are served.
+- **A released program**, or one built with `--features fleet`.
+- **One shell for the steps.** Later steps use variables that earlier steps set. `export CURL_CA_BUNDLE=…` tells
+  `curl` which certificate to trust. Leave it out if yours comes from a public authority.
 
 ## Steps
 
@@ -51,7 +45,7 @@ whole fleet.
 
    ```sh
    CONFIG=/etc/vcon-server/vcon-server.toml
-   CA=/usr/local/share/vcon-server/ca.pem
+   export CURL_CA_BUNDLE=/usr/local/share/vcon-server/ca.pem
    URL=https://vcon.example.com:8443
    ```
 
@@ -68,7 +62,7 @@ whole fleet.
    <!-- docs-test: only systemd -->
    ```sh
    sudo systemctl restart vcon-server
-   timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+   timeout 30 sh -c 'until curl -s -o /dev/null https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
    ```
 
    ```text
@@ -100,12 +94,13 @@ whole fleet.
    The first start with the inventory on makes `instance.id` in the data
    directory: the server's random id, kept across restarts and upgrades.
 
-4. Make a key of the `inventory` scope. It reads the inventory and nothing
+4. Make a key of the `inventory` [scope](@/docs/glossary.md#scope). It reads the inventory and nothing
    else: no other `/admin/` route, no metrics and no vCon. Like every
    operator key it is made on the server's host only:
 
    ```sh
-   KEY_FLEET=$(sudo -u vcon vcon-server key create --operator --scope inventory --label fleet-inventory --expires-days 90 --config $CONFIG | jq -r .token)
+   KEY_FLEET=$(sudo -u vcon vcon-server key create --operator --scope inventory \
+     --label fleet-inventory --expires-days 90 --config $CONFIG | jq -r .token)
    ```
 
 ## Check it
@@ -113,7 +108,7 @@ whole fleet.
 The key reads the inventory:
 
 ```sh
-curl -sS --cacert $CA "$URL/admin/inventory" -H "Authorization: Bearer $KEY_FLEET" \
+curl -sS "$URL/admin/inventory" -H "Authorization: Bearer $KEY_FLEET" \
   | jq -r '.product, .schema_version, .identity.fleet_group, .catalog.backend'
 ```
 
@@ -127,9 +122,12 @@ local
 An `admin` key is refused it, as every key without the scope is:
 
 ```sh
-KEY_ADMIN=$(sudo -u vcon vcon-server key create --operator --label fleet-admin --config $CONFIG | jq -r .token)
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA "$URL/admin/inventory" -H "Authorization: Bearer $KEY_ADMIN"
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA "$URL/admin/tenants" -H "Authorization: Bearer $KEY_FLEET"
+KEY_ADMIN=$(sudo -u vcon vcon-server key create --operator \
+  --label fleet-admin --config $CONFIG | jq -r .token)
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/admin/inventory" \
+  -H "Authorization: Bearer $KEY_ADMIN"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/admin/tenants" \
+  -H "Authorization: Bearer $KEY_FLEET"
 ```
 
 ```text
@@ -154,7 +152,7 @@ cat > ~/fleet/hosts.toml <<EOF
 name = "eu-1"
 url = "$URL"
 key_file = "$HOME/fleet/eu-1.key"
-ca = "$CA"
+ca = "$CURL_CA_BUNDLE"
 EOF
 ```
 
@@ -164,8 +162,7 @@ and a port; `key_file`; and `ca`, the certificates to trust for it (the
 system's when absent). A top-level `tls_profile` sets the algorithms of
 every connection, `hybrid` unless named, and since 0.7.1 a top-level
 `allow_classical_tls = false` refuses a server without a post-quantum key
-exchange. Then read them all with
-`vcon-server fleet inventory`, since 0.6.2:
+exchange. Then read them all:
 
 <!-- docs-test: exit 1 -->
 ```sh
@@ -214,8 +211,6 @@ replaced by U+FFFD, so a server cannot write to your terminal.
 
 ## When a step fails
 
-- **`unknown field `fleet``** at start: the release is 0.6.1 or earlier.
-  Take the table out, or [upgrade](@/docs/upgrading.md).
 - **`fleet.inventory: this build has no fleet support`** at start: the
   binary was built without the cargo feature `fleet`. Use a release binary,
   or build with `--features fleet`.
@@ -262,7 +257,7 @@ Under systemd:
 <!-- docs-test: only systemd -->
 ```sh
 sudo systemctl restart vcon-server
-timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+timeout 30 sh -c 'until curl -s -o /dev/null https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
 ```
 
 ```text
@@ -290,3 +285,15 @@ sudo -u vcon vcon-server serve --config /etc/vcon-server/vcon-server.toml
 <time>  INFO vcon_server::serve: serving listen=0.0.0.0:8443
 …
 ```
+
+At last, let `curl` trust public certificates again:
+
+```sh
+unset CURL_CA_BUNDLE
+```
+
+## Next
+
+- [Operator listener](@/docs/operator-listener.md): keep the inventory off the address that the public reaches.
+- [Operations](@/docs/operations.md): what to look at on each server once a week.
+- [HTTP API](@/docs/http-api.md#inventory): every member of the inventory.

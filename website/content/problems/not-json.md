@@ -10,7 +10,7 @@ areas = ["content"]
 ## What happened {#when}
 
 The server could not read what you sent as JSON, or it was JSON and not one object. A
-vCon is exactly one object: it begins with `{` and ends with `}`. Nothing was stored.
+[vCon](@/docs/glossary.md#vcon) is exactly one object: it begins with `{` and ends with `}`. Nothing was stored.
 
 Here a comma is left over before the last bracket:
 

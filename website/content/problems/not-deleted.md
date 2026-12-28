@@ -9,7 +9,7 @@ areas = ["erase"]
 
 ## What happened {#when}
 
-You asked to restore a vCon that is not deleted. It is there and can be read, so
+You asked to restore a [vCon](@/docs/glossary.md#vcon) that is not deleted. It is there and can be read, so
 there was nothing to do.
 
 ```sh

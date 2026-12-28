@@ -1,6 +1,6 @@
 +++
 title = "Keep vCons in an S3 bucket"
-description = "Keep each version's sealed object in an S3-compatible bucket (RustFS, MinIO or AWS S3) instead of the data directory: the bucket and its keys on the storage side, the configuration, a check that the objects go there and that a purge removes them, what each refusal means, and how to clean up."
+description = "Store the contents of your vCons in a bucket of RustFS, MinIO or AWS S3 in place of the server's own disk: decide if you need it, set up the bucket, move what is there, and check it."
 weight = 30
 
 [extra]
@@ -8,82 +8,35 @@ group = "how-to"
 recording_law = true
 +++
 
-**S3 storage is in release 0.4.0 and later.** Release 0.3.0 and earlier
-keep their objects in the data directory only, and their server refuses a
-`[storage]` table. Install 0.4.0 or later from a release, with cargo or from
-source, as [install](@/docs/install.md) shows; `vcon-server --version` names
-the release a host runs.
+By default the server keeps each stored version as an encrypted file on its own disk. This page puts those files into a
+bucket of an S3 service instead: [RustFS](https://rustfs.com/), [MinIO](https://github.com/minio/minio) or
+[AWS S3](https://aws.amazon.com/s3/). Your programs notice nothing. This is what the bucket holds after one vCon:
 
-The release binaries, `cargo install` and a build from source include S3
-support through the `s3` cargo feature, which is on by default;
-`--no-default-features` leaves it out.
+```text
+tenants/3bd04234c77bba4a8c8b7e6563189036/objects/<random id>
+vcon-server.claim
+```
 
-By default the server keeps every stored version as a sealed object file in
-its data directory. This page moves those objects to a bucket in an
-S3-compatible service: [RustFS](https://rustfs.com/),
-[MinIO](https://github.com/minio/minio) or
-[AWS S3](https://aws.amazon.com/s3/). The catalogs, `server.sqlite`, the lock
-files and the master key stay on the server's host. Each object in the
-bucket is the same sealed bytes the server would write to a file, so the
-bucket's operator sees random names, sizes and times, and no vCon.
+Whoever runs the bucket sees random names, sizes and times. The contents are encrypted before they leave the server.
 
-A server that already stored vCons in its data directory moves their
-objects to the bucket with `vcon-server storage move-objects`, run while the
-server is stopped (see
-[move objects stored in the data directory](#move-objects-stored-in-the-data-directory)).
-Started with the storage table and without that step, it answers `500` for
-the versions still in the data directory, and `vcon-server check` lists
-them as damaged.
+| Stay with the disk | Use a bucket |
+|---|---|
+| It has room for what you will store. This is less to run, and one thing less that can fail | Recordings inside the vCons outgrow the disk |
+| | You have a storage service already, and it keeps copies |
+| | You want [Parquet files](@/docs/parquet-storage.md) or the [catalogs in PostgreSQL](@/docs/postgres-catalog.md): both need a bucket |
 
-## What was tested, and what was not
+**The server's own disk still matters.** The [catalogs](@/docs/glossary.md#catalog), the keys and the
+[master key](@/docs/glossary.md#master-key) stay there, and without them nobody can open what is in the bucket. So keep
+making [backups](@/docs/backup-and-restore.md#objects-in-an-s3-bucket).
 
-- **RustFS 1.0.4** and **MinIO RELEASE.2025-09-07T16-13-09Z.** CI runs the
-  store's conformance suite, the S3 backend's own tests and `serve` with its
-  objects in a bucket against RustFS on each push to main, each pull
-  request from a branch of this repository and every night, and against
-  MinIO on each push to main, every night and on release pull requests.
-  On those last three, CI also runs this page
-  from top to bottom twice, but for the step that
-  [takes the keys from the environment](#give-vcon-server-the-key),
-  once with RustFS and once with MinIO, after
-  [getting started](@/docs/getting-started.md), in a Debian 13 container
-  under systemd. The storage service runs in the same container there, at
-  the name `objects.example.com`. In a real deployment the storage service
-  is another host: run the steps marked "on the storage host" there.
-- **AWS S3** is checked against its documented API only. No CI job reaches
-  AWS: the [AWS S3 section](#aws-s3) and its configuration and policy are
-  checked by a test that reads them from this page, but no request was sent
-  to AWS, no IAM role was tried, and the messages AWS gives for a wrong
-  region or a missing permission were not captured.
-
-MinIO's community edition is no longer maintained: its
-[repository](https://github.com/minio/minio) is archived, and its last
-release with Linux binaries is the one above. MinIO's commercial editions
-were not tested.
-
-## What the service must support
-
-- **Conditional writes.** The server writes its claim on a prefix (see
-  [one server per bucket and prefix](#one-server-per-bucket-and-prefix))
-  with `If-None-Match: *`, so that of two servers claiming one prefix at once,
-  one is refused with `412`. A service that ignores the header lets both
-  claims through. RustFS 1.0.4 and MinIO RELEASE.2025-09-07T16-13-09Z refuse
-  the second write with `412`: CI checks it against RustFS on each push to
-  main, each pull request from a branch of this repository and every
-  night, and against MinIO on each push to main, every night and on
-  release pull requests. AWS documents
-  the same behavior in
-  [conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html).
-- **Signature Version 4**, `GetBucketVersioning`, `ListObjectsV2`,
-  `GetObject`, `PutObject`, `DeleteObject` and `DeleteObjects`.
-- **A bucket whose versioning has never been turned on**, as
-  [versioning](#the-bucket-has-versioning-on) explains.
+**If the server has stored vCons already,** move them with one command while it is stopped:
+[move objects](#move-objects-stored-in-the-data-directory). Do not leave that step out. The server would then answer
+`500` for each vCon whose file is still on the disk.
 
 ## Before you start
 
 - **A server set up as [getting started](@/docs/getting-started.md) shows,**
-  that has stored no vCon yet, running 0.4.0 or later (see the top of this
-  page). The steps below use its shell variables (`$TENANT`,
+  with S3 support, which every released program has. The steps below use its shell variables (`$TENANT`,
   `$RECORDER`, `$OPS`) and its files in `/etc/vcon-server`.
 - **An S3-compatible service and a bucket in it** whose versioning has never
   been turned on. The next sections set up RustFS or MinIO; for AWS S3, see
@@ -199,8 +152,10 @@ files. The secret is 64 random hexadecimal digits:
 
 <!-- docs-test: only rustfs -->
 ```sh
-printf %s vcon-server | sudo install -m 0400 -o rustfs -g rustfs /dev/stdin /etc/rustfs/access_key
-openssl rand -hex 32 | tr -d '\n' | sudo install -m 0400 -o rustfs -g rustfs /dev/stdin /etc/rustfs/secret_key
+printf %s vcon-server \
+  | sudo install -m 0400 -o rustfs -g rustfs /dev/stdin /etc/rustfs/access_key
+openssl rand -hex 32 | tr -d '\n' \
+  | sudo install -m 0400 -o rustfs -g rustfs /dev/stdin /etc/rustfs/secret_key
 sudo wc -c /etc/rustfs/access_key /etc/rustfs/secret_key
 ```
 
@@ -331,7 +286,8 @@ off:
 <!-- docs-test: only minio -->
 ```sh
 printf '%s\n' MINIO_ROOT_USER=minio-admin "MINIO_ROOT_PASSWORD=$(openssl rand -hex 32)" \
-  MINIO_SITE_REGION=us-east-1 MINIO_BROWSER=off | sudo install -m 0400 /dev/stdin /etc/minio/minio.env
+  MINIO_SITE_REGION=us-east-1 MINIO_BROWSER=off \
+    | sudo install -m 0400 /dev/stdin /etc/minio/minio.env
 sudo wc -l /etc/minio/minio.env
 ```
 
@@ -491,7 +447,8 @@ The server reads the secret, when it starts, from a file that only its
 account may read. Install it:
 
 ```sh
-printf %s "$S3_SECRET" | sudo install -m 0400 -o vcon -g vcon /dev/stdin /etc/vcon-server/s3.secret
+printf %s "$S3_SECRET" \
+  | sudo install -m 0400 -o vcon -g vcon /dev/stdin /etc/vcon-server/s3.secret
 sudo stat -c '%a %U %n' /etc/vcon-server/s3.secret
 ```
 
@@ -513,9 +470,11 @@ a file that only root may read, and name it in a drop-in for the unit:
 
 <!-- docs-test: skip the run gives the key in the configuration and the key file -->
 ```sh
-printf '%s\n' AWS_ACCESS_KEY_ID=vcon-server "AWS_SECRET_ACCESS_KEY=$S3_SECRET" | sudo install -m 0400 /dev/stdin /etc/vcon-server/s3.env
+printf '%s\n' AWS_ACCESS_KEY_ID=vcon-server "AWS_SECRET_ACCESS_KEY=$S3_SECRET" \
+  | sudo install -m 0400 /dev/stdin /etc/vcon-server/s3.env
 sudo install -d -m 0755 /etc/systemd/system/vcon-server.service.d
-printf '%s\n' '[Service]' 'EnvironmentFile=/etc/vcon-server/s3.env' | sudo tee /etc/systemd/system/vcon-server.service.d/s3.conf >/dev/null
+printf '%s\n' '[Service]' 'EnvironmentFile=/etc/vcon-server/s3.env' \
+  | sudo tee /etc/systemd/system/vcon-server.service.d/s3.conf >/dev/null
 sudo systemctl daemon-reload
 ```
 
@@ -560,16 +519,18 @@ the data directory to the bucket, then start the server again. `storage
 move-objects` writes each object to the bucket, reads it back and compares
 it byte for byte, and only then removes its file, so a run that stops
 (the bucket cannot be reached, a file cannot be read) loses nothing: run it
-again to move the rest. It prints one line per tenant with how many objects
+again to move the rest. It prints one line per [tenant](@/docs/glossary.md#tenant) with how many objects
 it moved and how many versions `check` then finds without an object, and a
-total. The server on this page has stored nothing yet, so it moves none:
+total. `export CURL_CA_BUNDLE=…` tells `curl` which certificate of your server to trust:
 
 ```sh
+export CURL_CA_BUNDLE=/usr/local/share/vcon-server/ca.pem
 sudo install -m 0400 -o vcon -g vcon vcon-server.toml /etc/vcon-server/vcon-server.toml
 sudo systemctl stop vcon-server
-sudo -u vcon vcon-server storage move-objects --config /etc/vcon-server/vcon-server.toml | jq -c 'select(.tenant != null) | {missing}'
+sudo -u vcon vcon-server storage move-objects --config /etc/vcon-server/vcon-server.toml \
+  | jq -c 'select(.tenant != null) | {missing}'
 sudo systemctl start vcon-server
-timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+timeout 30 sh -c 'until curl -s -o /dev/null https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
 ```
 
 ```text
@@ -585,29 +546,16 @@ versions whose object is in neither place: `vcon-server check` lists them.
 
 ## Check that the objects go to the bucket
 
-The vCons on this page get their `uuid` from `uuid_v8`, the bash function
-of [store your first vCon](@/docs/first-vcon.md#write-a-vcon): a version 8
-uuid, as draft -05 asks:
-
-```bash
-uuid_v8() {
-  local h u
-  h=$(printf %s "$HOSTNAME" | sha1sum | cut -c1-16)
-  u=$(printf '%012x8%03x%016x' "$(date +%s%3N)" $((RANDOM % 4096)) \
-    $(((16#$h >> 2) & 0x3fffffffffffffff | 0x8000000000000000)))
-  echo "${u:0:8}-${u:8:4}-${u:12:4}-${u:16:4}-${u:20:12}"
-}
-```
-
 Store a vCon with the write key:
 
 ```sh
-UUID=$(uuid_v8)
+UUID=01a2b7e8-c101-8$(openssl rand -hex 2 | cut -c2-)-bb82-041452eb905f
 cat > call.vcon <<EOF
 {"vcon":"0.5.0","uuid":"$UUID","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550101","name":"Caller Example"}],"dialog":[],"attachments":[],"analysis":[]}
 EOF
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/vcons \
-  -H "Authorization: Bearer $RECORDER" -H "Content-Type: application/vcon" --data-binary @call.vcon
+curl -sS -o /dev/null -w '%{http_code}\n' https://vcon.example.com:8443/vcons \
+  -H "Authorization: Bearer $RECORDER" -H "Content-Type: application/vcon" \
+    --data-binary @call.vcon
 ```
 
 ```text
@@ -644,15 +592,16 @@ no uuid in the object
 
 ## Check that a purge removes the object
 
-A purge removes the version's object from the bucket, not only its row
-from the catalog. With a retention period of `0d`, a delete purges at once.
+A [purge](@/docs/glossary.md#purge) removes the version's object from the bucket, not only its row
+from the catalog. With a [retention period](@/docs/glossary.md#retention-period) of `0d`, a delete purges at once.
 Make a key that may delete, set acme's period to `0d`, and delete the vCon:
 
 ```sh
-DELETER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope delete --label s3-check \
+DELETER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope delete \
+  --label s3-check \
   --config /etc/vcon-server/vcon-server.toml | jq -r .token)
 sudo -u vcon vcon-server tenant set-retention "$TENANT" 0d --config /etc/vcon-server/vcon-server.toml | jq -c '{retention}'
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem -X DELETE \
+curl -sS -o /dev/null -w '%{http_code}\n' -X DELETE \
   "https://vcon.example.com:8443/vcons/$UUID" -H "Authorization: Bearer $DELETER"
 curl -sS --fail-with-body "${S3[@]}" "https://objects.example.com:9000/vcon?list-type=2" | grep -o '<Key>[^<]*' | cut -c6-
 ```
@@ -723,7 +672,7 @@ copies of the keys and the vCon:
 
 ```sh
 rm -f objects.key objects.csr objects.ext objects.pem objects-ca.pem call.vcon object.bin vcon-server.toml
-unset S3_SECRET S3 MINIO_ROOT_PASSWORD MC_HOST_storage
+unset CURL_CA_BUNDLE S3_SECRET S3 MINIO_ROOT_PASSWORD MC_HOST_storage
 ```
 
 `objects-ca.key` is the private authority's key: whoever holds it can make
@@ -741,8 +690,9 @@ ls objects-ca.key 2>/dev/null || echo "objects-ca.key is gone"
 objects-ca.key is gone
 ```
 
-To take the storage table away from a server that has stored vCons in the
-bucket is a change of storage: see the top of this page.
+**The way back.** Do not just take the storage table out: the server would not find its vCons. Make a
+[backup](@/docs/backup-and-restore.md#objects-in-an-s3-bucket), which holds every object as a file, and restore it with
+a configuration without the table.
 
 ## AWS S3
 
@@ -825,7 +775,7 @@ aws s3api list-objects-v2 --bucket amzn-s3-demo-vcon-objects --query 'Contents[]
 
 ### The warning at each start
 
-Since 0.6.6, a start without `access_key_id` logs a warning. The credentials
+A start without `access_key_id` logs a warning. The credentials
 of the instance's or the task's role come over plain HTTP from a link-local
 address, because AWS offers no HTTPS there. This is the one connection the
 server makes without HTTPS that no option turned on:
@@ -859,6 +809,50 @@ server makes without HTTPS that no option turned on:
   [wrong region](#the-region-is-wrong). Check the policy above, and that
   `region` is the bucket's region.
 
+## What the service must support
+
+- **Conditional writes.** The server writes its claim on a prefix (see
+  [one server per bucket and prefix](#one-server-per-bucket-and-prefix))
+  with `If-None-Match: *`, so that of two servers claiming one prefix at once,
+  one is refused with `412`. A service that ignores the header lets both
+  claims through. RustFS 1.0.4 and MinIO RELEASE.2025-09-07T16-13-09Z refuse
+  the second write with `412`: CI checks it against RustFS on each push to
+  main, each pull request from a branch of this repository and every
+  night, and against MinIO on each push to main, every night and on
+  release pull requests. AWS documents
+  the same behavior in
+  [conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html).
+- **Signature Version 4**, `GetBucketVersioning`, `ListObjectsV2`,
+  `GetObject`, `PutObject`, `DeleteObject` and `DeleteObjects`.
+- **A bucket whose versioning has never been turned on**, as
+  [versioning](#the-bucket-has-versioning-on) explains.
+
+## What was tested, and what was not
+
+- **RustFS 1.0.4** and **MinIO RELEASE.2025-09-07T16-13-09Z.** CI runs the
+  store's conformance suite, the S3 backend's own tests and `serve` with its
+  objects in a bucket against RustFS on each push to main, each pull
+  request from a branch of this repository and every night, and against
+  MinIO on each push to main, every night and on release pull requests.
+  On those last three, CI also runs this page
+  from top to bottom twice, but for the step that
+  [takes the keys from the environment](#give-vcon-server-the-key),
+  once with RustFS and once with MinIO, after
+  [getting started](@/docs/getting-started.md), in a Debian 13 container
+  under systemd. The storage service runs in the same container there, at
+  the name `objects.example.com`. In a real deployment the storage service
+  is another host: run the steps marked "on the storage host" there.
+- **AWS S3** is checked against its documented API only. No CI job reaches
+  AWS: the [AWS S3 section](#aws-s3) and its configuration and policy are
+  checked by a test that reads them from this page, but no request was sent
+  to AWS, no IAM role was tried, and the messages AWS gives for a wrong
+  region or a missing permission were not captured.
+
+MinIO's community edition is no longer maintained: its
+[repository](https://github.com/minio/minio) is archived, and its last
+release with Linux binaries is the one above. MinIO's commercial editions
+were not tested.
+
 ## When it does not start
 
 The server stops at start with an error that names the setting or the
@@ -871,19 +865,7 @@ where it says otherwise; paths, request ids and claim ids differ.
 vcon-server: the storage cannot be used: storage.objects is "s3", but this build has no S3 support (cargo feature s3)
 ```
 
-The server was built with `--no-default-features`. Release 0.3.0 has no
-storage table at all, and refuses it as a key it does not know:
-
-```text
-vcon-server: configuration: TOML parse error at line 8, column 2
-  |
-8 | [storage]
-  |  ^^^^^^^
-unknown field `storage`, expected one of `listen`, `tls`, `data_dir`, `master_key`, `retention_default`, `purge_interval`, `rotation_warn`, `limits`, `supported_critical`, `mcp`
-```
-
-Install 0.4.0 or later from a release, or build it with the default
-features, as the top of this page shows.
+The server was built with `--no-default-features`. Use a released program, or build it with the default features.
 
 ### The storage table does not hold together
 
@@ -1059,3 +1041,9 @@ Give the key `s3:PutObject` on the whole prefix, and do not write
 `vcon-server check` lists, for each tenant, the versions whose object is
 missing and the objects no row names. Under a bucket, it reads every
 object, so it makes one request for each version.
+
+## Next
+
+- [Back up and restore](@/docs/backup-and-restore.md#objects-in-an-s3-bucket): a backup of a server with a bucket.
+- [Keep vCons as Parquet files in a bucket](@/docs/parquet-storage.md): fewer and larger files.
+- [Configuration](@/docs/configuration.md#storage): every setting of `[storage.s3]`.

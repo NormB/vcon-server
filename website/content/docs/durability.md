@@ -9,7 +9,7 @@ group = "concepts"
 
 A request that vcon-server answers is on disk before the answer leaves:
 the change and its audit record are in one commit, and that commit is
-synced to the disk. This page says how the default catalog, SQLite, does
+synced to the disk. This page says how the default [catalog](@/docs/glossary.md#catalog), SQLite, does
 that, what a crash keeps, and how to test it. The
 [PostgreSQL catalog](@/docs/postgres-catalog.md) leaves the sync to
 PostgreSQL's own commit.
@@ -21,7 +21,7 @@ minute loses the count, and no stored data.
 
 ## How a commit is synced
 
-Each tenant has a catalog file, `catalog.sqlite`, in write-ahead log
+Each [tenant](@/docs/glossary.md#tenant) has a catalog file, `catalog.sqlite`, in write-ahead log
 (WAL) mode, and the server serves each tenant on one connection to it.
 
 - **The commit.** A transaction's COMMIT writes its pages to the WAL file,
@@ -47,7 +47,7 @@ Each tenant has a catalog file, `catalog.sqlite`, in write-ahead log
 - **Files deleted after a commit.** An object file, a Parquet pack file
   or a manifest is deleted only after the commit that no longer needs it
   is synced, or after a read of that commit has waited for its sync.
-- **Object files.** A vCon's object is written to a temporary file,
+- **Object files.** A [vCon](@/docs/glossary.md#vcon)'s object is written to a temporary file,
   synced, renamed and its directory synced before the commit that records
   it, as before. From 0.6.5 that directory is one of 256 below `objects/`:
   the first write into each since the server opened the tenant makes it, if

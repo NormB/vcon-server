@@ -9,7 +9,7 @@ areas = ["content"]
 
 ## What happened {#when}
 
-Somewhere in the vCon, one object has two members of the same name. Programs do not
+Somewhere in the [vCon](@/docs/glossary.md#vcon), one object has two members of the same name. Programs do not
 agree on which of the two counts, so two readers could see two different calls. The
 server stored nothing.
 

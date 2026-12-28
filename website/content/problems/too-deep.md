@@ -10,7 +10,7 @@ areas = ["content", "signed"]
 ## What happened {#when}
 
 Lists and objects can be inside each other, and here there are too many levels: more than
-64. Or the vCon was signed again and again, and there are more than 64 signed layers. Such
+64. Or the [vCon](@/docs/glossary.md#vcon) was signed again and again, and there are more than 64 signed layers. Such
 content can be made to stop a program, so the limit is fixed. Nothing was stored.
 
 This one has 70 lists, each inside the other:

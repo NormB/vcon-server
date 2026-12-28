@@ -8,20 +8,20 @@ group = "how-to"
 +++
 
 **This page is a preview.** With `catalog.backend = "postgres"` the server
-keeps its registry (tenants, keys, users, the admin log) and every
-tenant's catalog (which vCons and versions it holds, their keys, its audit
-log) in a PostgreSQL database, in place of the SQLCipher files in the data
+keeps its registry ([tenants](@/docs/glossary.md#tenant), keys, users, the admin log) and every
+tenant's [catalog](@/docs/glossary.md#catalog) (which [vCons](@/docs/glossary.md#vcon) and versions it holds, their keys, its [audit
+log](@/docs/glossary.md#audit-log)) in a PostgreSQL database, in place of the SQLCipher files in the data
 directory. The sealed objects stay in the S3 bucket, and what the database
 holds of a vCon is sealed or keyed as the files were.
 
 **Purpose.** The catalogs are then backed up, replicated and failed over
 with PostgreSQL's own tools, on a host other than the server's. What it
-does not change: the API, the keys, the bucket's contents, and the master
-key file, which never leaves the server's host.
+does not change: the API, the keys, the bucket's contents, and the [master
+key](@/docs/glossary.md#master-key) file, which never leaves the server's host.
 
 **What the database holds.** The uuid of a vCon is kept as an HMAC and a
 sealed copy. A version's form, gzip flag and size, an audit record's
-target and a vCon's consent record are sealed. Times, holds, counts and
+target and a vCon's [consent record](@/docs/glossary.md#consent-record) are sealed. Times, holds, counts and
 random ids are in the clear, and so are an audit record's actor, action and
 status, the purpose a read named, the id and algorithm of the key a stored
 vCon's signer claimed, and the fingerprint of an erased party. A tenant that
@@ -578,9 +578,8 @@ Version 8 adds triggers and grants nothing:
 - PostgreSQL numbers each row of the tables `version`, `manifest`, `audit`
   and `admin_audit` in their column `seq`, whatever the statement that
   stores the row says, and keeps the number when the row is updated.
-  Before version 8 an `INSERT` with `OVERRIDING SYSTEM VALUE` chose the
-  number, and the newest version of a vCon is read by it. The numbers of a
-  table rise by two for each row: they give an order, not a count.
+  The newest version of a vCon is read by it. The numbers of a table rise
+  by two for each row: they give an order, not a count.
 - The audit logs, the tables `audit` and `admin_audit`, take new records.
   A record there is changes in one way: the `count` of a record the server
   counts requests in goes up. Every other `UPDATE`, every `DELETE`
@@ -678,9 +677,9 @@ and only then deletes the tenant's objects and rows. A write, and the
 last step of a read, on any server refuse a tenant whose row is marked,
 as a removed tenant's, so a read that races the removal is never
 answered as damaged. A removal cut off leaves the row marked, and the
-next start removes the tenant again. Since 0.7.4 the mark is set in the
+next start removes the tenant again. The mark is set in the
 transaction that removes the tenant's row from the registry, together with
-the last look for a version or a legal hold that refuses the removal.
+the last look for a version or a [legal hold](@/docs/glossary.md#legal-hold) that refuses the removal.
 
 Version 15 makes the table `pending_tenant`, where the registry records
 its tenant creates under way. A create adds a row, the tenant's id and
@@ -1087,12 +1086,12 @@ sweep before each sweep, keeps any create, write or pack file another
 server has under way for an hour, and removes the leftovers of one that
 was cut off.
 
-A tenant can be removed over HTTP while other servers serve it. Since
-0.7.4 the server that removes it looks for vCons and legal holds in the
+A tenant can be removed over HTTP while other servers serve it. The
+server that removes it looks for vCons and legal holds in the
 transaction that closes the tenant to every server. A vCon stored, or a
 hold placed, through another server before that is seen, and the removal
-answers `409`; a later one is refused. Before 0.7.4 it could be removed
-with the tenant.
+answers `409`; a later one is refused. Every server of the database must be of
+release 0.7.4 or later.
 
 If it does not work:
 
@@ -1104,7 +1103,7 @@ If it does not work:
   that was killed, or lost its connection, keeps them until they end: two
   intervals of the job (`purge_interval`, `storage.parquet.pack_interval`,
   `audit.checkpoint_interval`), at least a minute.
-- **A session, a key or a retention period ends early or late, by the
+- **A session, a key or a [retention period](@/docs/glossary.md#retention-period) ends early or late, by the
   hosts' clocks.** It ends by the database's clock, which a superuser
   reads with `SELECT now()`. A time that release 0.4.17 or earlier wrote
   keeps that server's clock, and is judged by the database's: a host
@@ -1133,21 +1132,12 @@ before it ends, so the next start finds the database free. PostgreSQL
 frees the lock of a process that was killed when it closes that process's
 connection.
 
-A server that is running can lose its lock too: a restart or a failover of
-the database, or a dropped connection, ends the session that holds it. The
-server connects again and goes on serving, without the lock. A command
-that runs alone is then not refused, so **after a failover, stop every
-server yourself before such a command**. Since 0.7.4 a rotation made beside
-such a server loses nothing:
+**After a restart or a failover of the database, stop every server yourself
+before a command that runs alone.** After a rotation:
 
-- the server compares the key it opened a tenant with against the one the
-  database names, in each transaction, and answers `500` once they differ,
-  until it is started again;
-- `rekey tenant` keeps the old key, and fails, when a vCon was stored under
-  it during the rotation. Stop every server and run the command again.
-
-Before 0.7.4 such a server could store a vCon under the key that the
-rotation then removed, and that vCon could not be read again.
+- a server that was running answers `500` until it is started again;
+- when `rekey tenant` fails since a vCon is still under the old key, the old
+  key is kept. Stop every server and run the command again.
 
 A connection pooler in transaction mode (PgBouncer's `pool_mode =
 transaction`) gives each transaction another server connection, and a
@@ -1189,9 +1179,8 @@ server, `rekey tenant` for each tenant, `rekey master --new-master`, point
 old key only once each step before has succeeded, with that page's guarded
 last step.
 
-Look on every host for a server that still runs before you begin: one that
-[lost its lock](#commands-beside-a-server-and-alone) does not stop the
-command.
+Look on every host for a server that still runs before you begin, and stop it
+([commands beside a server and alone](#commands-beside-a-server-and-alone)).
 
 `rekey master` makes every row of the registry again under the new key in
 one transaction, with the database's locks held: it either moved the whole

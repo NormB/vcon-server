@@ -9,7 +9,7 @@ areas = ["signed"]
 
 ## What happened {#when}
 
-An encrypted vCon is a JSON object with the encrypted content and what a reader needs to open
+An [encrypted vCon](@/docs/glossary.md#encrypted-vcon) is a JSON object with the encrypted content and what a reader needs to open
 it. One of these parts is missing, or is not written as it must be. Nothing was stored.
 
 Here `iv` is missing. The parts are shortened, because the server cannot look into them anyway:

@@ -114,9 +114,7 @@ impl Doing {
     /// When the connection reaches a limit, and how it is then ended.
     /// None while the server works on an answer: that may take as long as it
     /// needs. An answer made that the other side does not take is under the
-    /// idle limit, whatever else goes on: over HTTP/2 a client can leave an
-    /// answer no room, and it would hold the connection and the answer's
-    /// memory for ever.
+    /// idle limit, whatever else goes on.
     pub(super) fn due(&self, limits: &ConnectionLimits) -> Option<(Instant, End)> {
         if self.in_flight > 0 {
             return self

@@ -19,7 +19,7 @@ rm large.vcon answer-*
 
 ## What happened {#when}
 
-To search, the server opens and reads each vCon, and that is much work. So a tenant runs one
+To search, the server opens and reads each [vCon](@/docs/glossary.md#vcon), and that is much work. So a [tenant](@/docs/glossary.md#tenant) runs one
 search at a time, and the whole server two, unless the operator set another number. One was
 running when this one came. It did not run.
 

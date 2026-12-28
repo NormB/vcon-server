@@ -676,10 +676,7 @@ mod tests {
         (server, sent)
     }
 
-    /// RUSTSEC-2026-0462: before rmcp 3.9.0 its Streamable HTTP client read
-    /// a JSON answer whole, with no limit, so an endless one from a
-    /// malicious or broken server held the bridge, and its host's memory,
-    /// until the process ran out. The bridge must give up on it instead.
+    /// The bridge gives up on a JSON answer that does not end.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_endless_json_answer_to_the_handshake_is_given_up_not_buffered() {
         use std::sync::atomic::Ordering;

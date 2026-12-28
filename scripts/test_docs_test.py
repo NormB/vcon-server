@@ -373,23 +373,35 @@ class Since(unittest.TestCase):
         self.assertEqual((self.codes(kept), left_out), (["ls"], []), "every step runs")
 
 
-class HomePage(unittest.TestCase):
-    INSTALL = dt.parse("```sh\nVERSION=0.2.0\ncurl -fsSLO x\nsha256sum -c y\n```\n", "docs/install.md")
+class FirstLook(unittest.TestCase):
+    """The home page and what-a-vcon-is.md show the vCon and the commands of
+    first-vcon.md, which run in CI."""
 
-    def test_each_install_step_is_on_the_install_page(self):
-        front = '[extra]\n[[extra.install]]\ntitle = "t"\ncode = """\nVERSION=0.2.0\ncurl -fsSLO x"""\n'
-        self.assertEqual(dt.home_install_problems(front, self.INSTALL), [])
+    FIRST = dt.parse(
+        "```sh\ncat > call.vcon <<'EOF'\n{\n}\nEOF\n```\n\n```sh\nURL=x\ncurl \"$URL\"\n```\n\n```text\nHTTP/2 201\n```\n",
+        "docs/first-vcon.md",
+    )
 
-    def test_a_step_the_install_page_does_not_show_is_found(self):
-        front = '[extra]\n[[extra.install]]\ntitle = "Fetch"\ncode = """\ncurl -fsSL x"""\n'
-        self.assertEqual(
-            dt.home_install_problems(front, self.INSTALL),
-            ["_index.md: the install step \"Fetch\" is not a run of lines in any block of docs/install.md"],
-        )
+    EXAMPLE = "Text.\n\n```json\n{\n}\n```\n"
 
-    def test_a_step_without_code_needs_nothing(self):
-        front = '[extra]\n[[extra.install]]\ntitle = "Then"\nnote = "n"\n'
-        self.assertEqual(dt.home_install_problems(front, self.INSTALL), [])
+    def front(self, code, output=""):
+        return f"[extra]\n[[extra.first_look]]\ntitle = \"Store it\"\ncode = '''\n{code}'''\noutput = '''\n{output}'''\n"
+
+    def test_a_step_that_is_on_the_page_with_its_output_passes(self):
+        self.assertEqual(dt.first_look_problems(self.front('curl "$URL"', "HTTP/2 201"), self.EXAMPLE, self.FIRST), [])
+        self.assertEqual(dt.first_look_problems(self.front("{\n}"), self.EXAMPLE, self.FIRST), [], "a step with no output")
+
+    def test_another_command_or_another_output_is_found(self):
+        wrong = ['_index.md: the step "Store it" is not a run of lines, with this output, in any command of docs/first-vcon.md']
+        for code, output in (("curl x", "HTTP/2 201"), ('curl "$URL"', "HTTP/2 200"), ('curl "$URL"', "")):
+            with self.subTest(code=code, output=output):
+                self.assertEqual(dt.first_look_problems(self.front(code, output), self.EXAMPLE, self.FIRST), wrong)
+
+    def test_the_vcon_explained_is_the_one_stored(self):
+        wrong = ["docs/what-a-vcon-is.md: the vCon is not the one that docs/first-vcon.md stores"]
+        for text, found in ((self.EXAMPLE, []), ("```json\n{ }\n```\n", wrong), ("no vCon\n", wrong)):
+            with self.subTest(text=text):
+                self.assertEqual(dt.first_look_problems("", text, self.FIRST), found)
 
 
 class RootOnlyDirectories(unittest.TestCase):

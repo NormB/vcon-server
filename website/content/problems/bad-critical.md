@@ -9,7 +9,7 @@ areas = ["content"]
 
 ## What happened {#when}
 
-`critical` lists the extensions that a reader must understand to use the vCon at all.
+`critical` lists the extensions that a reader must understand to use the [vCon](@/docs/glossary.md#vcon) at all.
 Here it is not a list of names. Nothing was stored.
 
 ```sh

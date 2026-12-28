@@ -16,7 +16,7 @@ settings '{"url_fetch": null}'
 
 ## What happened {#when}
 
-The vCon names a file by its address, for example a recording. Your tenant has the rule that the
+The [vCon](@/docs/glossary.md#vcon) names a file by its address, for example a recording. Your [tenant](@/docs/glossary.md#tenant) has the rule that the
 server gets each such file once and compares it with its hash. It could not get this one. Nothing
 was stored.
 

@@ -9,10 +9,10 @@ areas = ["content"]
 
 ## What happened {#when}
 
-A vCon is plain, signed or encrypted, and what you sent has the members of two of these.
+A [vCon](@/docs/glossary.md#vcon) is plain, signed or encrypted, and what you sent has the members of two of these.
 The server does not guess which one you mean. Nothing was stored.
 
-Here a signed vCon still has the list of parties beside the signature:
+Here a [signed vCon](@/docs/glossary.md#signed-vcon) still has the list of parties beside the signature:
 
 ```sh
 printf '%s' '{"payload": "e30", "signatures": [], "parties": [{"tel": "+15555550100"}]}' > call.vcon

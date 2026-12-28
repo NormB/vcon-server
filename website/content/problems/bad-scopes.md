@@ -9,7 +9,7 @@ areas = ["admin"]
 
 ## What happened {#when}
 
-Somebody asked for a new key. A scope says what a key may do, and this key cannot have one of
+Somebody asked for a new key. A [scope](@/docs/glossary.md#scope) says what a key may do, and this key cannot have one of
 the scopes in the request. No key was made.
 
 ```sh
@@ -29,7 +29,7 @@ curl -sS "$URL/tenant/keys" -H "Authorization: Bearer $KEY" -H "Content-Type: ap
 
 ### 1. The names
 
-A key of a tenant can have these, each once, and at least one: `write`, `read`, `delete`,
+A key of a [tenant](@/docs/glossary.md#tenant) can have these, each once, and at least one: `write`, `read`, `delete`,
 `legal`, `audit` and `tenant_admin`. Here `reed` is written wrong.
 
 ### 2. Who asks

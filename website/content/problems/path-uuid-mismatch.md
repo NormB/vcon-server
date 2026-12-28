@@ -9,7 +9,7 @@ areas = ["store"]
 
 ## What happened {#when}
 
-A `PUT` names a vCon twice: in the address and in the member `uuid` of the vCon. The
+A `PUT` names a [vCon](@/docs/glossary.md#vcon) twice: in the address and in the member `uuid` of the vCon. The
 two are different, so the server cannot know which one you mean. Nothing was
 changed.
 

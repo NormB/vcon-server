@@ -21,7 +21,7 @@ sudo rm /etc/vcon-server/trusted-keys.jwks
 
 ## What happened {#when}
 
-The operator of the server gave it a list of public keys, and it takes only signed vCons that
+The operator of the server gave it a list of public keys, and it takes only [signed vCons](@/docs/glossary.md#signed-vcon) that
 one of these keys signed. None of the signatures of this vCon is one. Nothing was stored.
 
 ```sh
@@ -65,7 +65,7 @@ jq -r '.keys[].kid' /etc/vcon-server/trusted-keys.jwks
 <name of the key>
 ```
 
-If the first is in the second list, the vCon was changed. Let the producer send it again as he
+If the first is in the second list, the vCon was changed. Let the [producer](@/docs/glossary.md#producer) send it again as he
 signed it. If it is not, and you trust the signer, the operator adds his certificate and
 restarts the server. The file has to name all keys, the old ones too:
 

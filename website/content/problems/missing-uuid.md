@@ -9,7 +9,7 @@ areas = ["content", "signed"]
 
 ## What happened {#when}
 
-Each vCon has an identifier of its own in the member `uuid`. The server files the vCon
+Each [vCon](@/docs/glossary.md#vcon) has an identifier of its own in the member `uuid`. The server files the vCon
 under it, and this one has none. Nothing was stored.
 
 ```sh
@@ -45,7 +45,7 @@ jq '.uuid = "01a0c3f2-7b1e-8d4a-9c21-5e7f0a1b2c2a"' call.vcon | curl -sS -o /dev
 Make the uuid **once** and keep it with the call. If a program makes a new one for each
 attempt, the same call is stored several times.
 
-In a signed vCon the uuid has to be in the vCon before it is signed.
+In a [signed vCon](@/docs/glossary.md#signed-vcon) the uuid has to be in the vCon before it is signed.
 
 ### 2. It is an encrypted vCon
 

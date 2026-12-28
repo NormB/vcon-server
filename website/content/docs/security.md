@@ -7,6 +7,9 @@ weight = 54
 group = "concepts"
 +++
 
+**Install the [latest release](https://github.com/NormB/vcon-server/releases/latest).
+It contains the current security fixes.**
+
 ## Keys
 
 ```text
@@ -21,7 +24,7 @@ master key (32-byte file, never stored by the server)
 - Every key is 256 bits from the system's random source.
 - Every encryption the server does itself uses AES-256-GCM with a random
   96-bit nonce, and binds its context in the associated data: a sealed
-  body moved to another tenant, uuid or version does not open.
+  body moved to another [tenant](@/docs/glossary.md#tenant), uuid or version does not open.
 - A wrapping key is retired before it can wrap 2^32 keys, the limit NIST SP
   800-38D sets for random nonces: writes are refused with
   [`limit-reached`](@/problems/limit-reached.md) (or
@@ -35,10 +38,10 @@ master key (32-byte file, never stored by the server)
   block is counted past 2^32. From 2^31 on, the key is warned about in
   the log, by `check` and on `GET /metrics`
   ([Operations](@/docs/operations.md#key-rotation)).
-- Catalogs are SQLCipher 4 databases keyed with HKDF-SHA256 of their parent
+- [Catalogs](@/docs/glossary.md#catalog) are SQLCipher 4 databases keyed with HKDF-SHA256 of their parent
   key (no salt, info `vcon-server/v1 catalog`), with `secure_delete` on.
   SQLCipher encrypts each page with AES-256-CBC and an HMAC-SHA512, through
-  the OpenSSL that the build compiles in. Since 0.6.4 that
+  the OpenSSL that the build compiles in. That
   OpenSSL reads no `openssl.cnf` and no provider of the host. With the
   [PostgreSQL catalog](@/docs/postgres-catalog.md) preview the catalogs are
   rows of the database instead, whose sensitive columns are sealed or kept
@@ -47,7 +50,7 @@ master key (32-byte file, never stored by the server)
   and how to build the server on the system's OpenSSL instead. In the
   release binaries, the server's own encryption, key derivation, HMACs,
   hashes and
-  checkpoint signatures use AWS-LC, through `aws-lc-rs`, and TLS uses
+  [checkpoint](@/docs/glossary.md#checkpoint) signatures use AWS-LC, through `aws-lc-rs`, and TLS uses
   rustls with AWS-LC as its provider. AWS-LC also makes the random nonce of
   each sealed value, inside the call that encrypts. Other code computes the
   rest: SQLCipher (above); the PostgreSQL
@@ -56,7 +59,7 @@ master key (32-byte file, never stored by the server)
   request signatures and checksums (`aws-sigv4`, `aws-smithy-checksums`).
   These use the RustCrypto `sha2`, `hmac`, `sha1` and `md-5` crates.
 - The root of the hierarchy is held by a key-wrapping backend,
-  `key_wrap.backend`: `file`, the master key file; or, since 0.6.2, a key in
+  `key_wrap.backend`: `file`, the [master key](@/docs/glossary.md#master-key) file; or, since 0.6.2, a key in
   the transit engine of OpenBao or HashiCorp Vault (`openbao-transit`,
   `vault-transit`; see [keep the root key in OpenBao or Vault](@/docs/openbao-transit.md)).
   With a transit key, the root is a random key that the service wraps,
@@ -86,7 +89,7 @@ weaker type wraps the root more weakly.
 
 - **What it shows without the service:** the kind of the service, the mount
   and name of its key, and the key version, as in `vault:v1:`. Not its
-  address, no tenant and no vCon. Name the key so that the name tells
+  address, no tenant and no [vCon](@/docs/glossary.md#vcon). Name the key so that the name tells
   nothing.
 - **What it opens with the service:** everything in the same copy. Since
   0.6.5 `vcon-server backup` copies it, since the copy cannot be opened
@@ -94,8 +97,8 @@ weaker type wraps the root more weakly.
 - **So a backup and the right to decrypt belong in different hands**, as a
   data backup and the master key file do. See
   [who may open a backup](@/docs/openbao-transit.md#who-may-open-a-backup).
-- **Its mode is 0600** in the data directory and in the backup. Since 0.6.5
-  a `registry.key` that other users may read or change, or that another
+- **Its mode is 0600** in the data directory and in the backup.
+  A `registry.key` that other users may read or change, or that another
   account owns, is refused, by the rule for
   [every file that holds a secret](@/docs/configuration.md).
 
@@ -114,13 +117,12 @@ not in it.
 
 ## On the wire
 
-HTTPS only, on every listener: the API, MCP, the console, `/health` and
+HTTPS only, on every listener: the API, [MCP](@/docs/glossary.md#mcp), the console, `/health` and
 `/metrics` share one, and the [operator listener](@/docs/operator-listener.md)
 is the other. There is no plain HTTP mode and no option for one: without a
 certificate the server does not start. A reverse proxy on the same machine
 reaches it over HTTPS too. The clients `mcp`, `tui` and `fleet inventory`
-refuse an address that is not `https://`, and since 0.6.6 follow no redirect
-to one.
+refuse an address that is not `https://`, and follow no redirect to one.
 
 That holds on one machine as well. Any local program can take the server's
 port while the server is down, and would be handed the tokens and the vCons.
@@ -145,7 +147,7 @@ each start logs a warning for each one in use:
 
 TLS is rustls with its safe default protocol versions (TLS 1.2 and 1.3),
 with HTTP/2 and HTTP/1.1. By default (`tls.profile = "hybrid"`), every TLS
-connection the server makes offers the hybrid key exchange X25519MLKEM768
+connection the server makes offers the [hybrid](@/docs/glossary.md#hybrid) key exchange X25519MLKEM768
 first, and its listeners agree on it with a client that offers it; a
 peer without it gets a classical group: see
 [post-quantum TLS](@/docs/post-quantum-tls.md). Since release 0.6.6,

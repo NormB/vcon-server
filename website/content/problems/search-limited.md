@@ -16,7 +16,7 @@ put_back
 
 ## What happened {#when}
 
-A key can make 6 searches in a minute, and all keys of a tenant together 30, unless the operator
+A key can make 6 searches in a minute, and all keys of a [tenant](@/docs/glossary.md#tenant) together 30, unless the operator
 set other numbers. This search was one too many. It did not run.
 
 Here the server allows 2, and this is the third:
@@ -41,10 +41,10 @@ retry-after: <seconds>
 
 ## Check these, in this order {#what-to-do}
 
-1. **Wait** as many seconds as `Retry-After` says. Over MCP there is no such header: wait a
+1. **Wait** as many seconds as `Retry-After` says. Over [MCP](@/docs/glossary.md#mcp) there is no such header: wait a
    minute.
 2. **Search less often.** One search with a longer time range and a larger `scan` reads more
-   vCons than many small ones: see [search text](@/docs/search-text.md#search).
+   [vCons](@/docs/glossary.md#vcon) than many small ones: see [search text](@/docs/search-text.md#search).
 3. **Look at who else searches.** If your key made only a few, other keys of the tenant used up
    its 30. `GET /audit` shows them.
 4. **If you need more,** the operator raises `per_key_per_minute` or `per_tenant_per_minute`

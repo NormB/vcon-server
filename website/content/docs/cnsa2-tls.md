@@ -1,24 +1,27 @@
 +++
 title = "CNSA 2.0 TLS profile"
-description = "Hold every TLS connection to TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 with tls.profile = \"cnsa2\": when to use it and when not, ML-DSA-87 certificates from OpenSSL 3.5 or wolfCLU, the configuration and restart, the checks with curl, OpenSSL and wolfSSL, the way back, and what each refusal means."
-weight = 47
+description = "For those whose rules ask for CNSA 2.0: hold every connection of the server to the algorithms of that list, make the certificates it needs, and check the result."
+weight = 43
 
 [extra]
 group = "how-to"
 +++
 
-By default (`tls.profile = "hybrid"`) every TLS connection the server and
-its clients make offers the hybrid key exchange X25519MLKEM768 first, and
-the server's listeners agree on it with a client that offers it; a
-peer without it agrees on X25519, secp256r1 or secp384r1. Certificates are
-ECDSA, RSA, Ed25519 or ML-DSA, and TLS 1.2 is still allowed with an ECDSA,
-RSA or Ed25519 certificate (TLS 1.2 has no ML-DSA signature).
+**You need this page only if somebody asks you for CNSA 2.0.** It is a list of algorithms that the US government wants
+in its national security systems. Without such a rule, stay with the default. It
+[protects against a later quantum computer](@/docs/post-quantum-tls.md) too, and works with ordinary clients.
 
-`tls.profile = "cnsa2"` holds every connection to the algorithms of the
-NSA's Commercial National Security Algorithm Suite 2.0 for TLS, as the
-Internet-Draft
-[draft-becker-cnsa2-tls-profile-06](https://datatracker.ietf.org/doc/html/draft-becker-cnsa2-tls-profile-06)
-(30 October 2026) profiles them:
+One setting, `tls.profile = "cnsa2"`, holds every connection to that list. An ordinary client then gets no connection at
+all:
+
+```text
+$ curl --cacert $CA https://vcon.example.com:8443/health
+curl: (35) TLS connect error: error:0A000410:SSL routines::ssl/tls alert handshake failure
+$ curl --cacert $CA --tlsv1.3 --curves MLKEM1024 --tls13-ciphers TLS_AES_256_GCM_SHA384 https://vcon.example.com:8443/health
+{"status":401,"title":"A valid bearer key is needed","type":"https://vcon-server.com/problems/unauthorized"}
+```
+
+The second answer is the good one: the connection stands, and only the key is missing.
 
 | What | `hybrid` (the default) | `cnsa2` |
 |---|---|---|
@@ -30,26 +33,20 @@ Internet-Draft
 | S3 storage and export | yes | refused at start |
 | A catalog in PostgreSQL | yes | refused at start |
 
-Each list under `cnsa2` holds one item, so there is nothing to fall back to:
-a peer that lacks one of them gets no connection, and the refusal names the
-requirement it failed. The server refuses to start when the certificate in
-`tls.cert`, any certificate of its chain, or the key in `tls.key` is not
+The list is the one of the Internet-Draft
+[draft-becker-cnsa2-tls-profile-06](https://datatracker.ietf.org/doc/html/draft-becker-cnsa2-tls-profile-06)
+(30 October 2026). There is nothing to fall back to: a peer that lacks one item gets no connection, and the refusal
+names what it lacks. The server does not start when its key, its certificate or any certificate of the chain is not
 ML-DSA-87.
 
-CI runs every command on this page against a live server, after
-[getting started](@/docs/getting-started.md), and then puts the server back
-on `hybrid`, except three: the wolfCLU and wolfSSL builds, which
-`scripts/make-cnsa2-fixtures.sh` and `scripts/cnsa2-interop.sh` run when
-started by hand, and the tshark capture. Except where a section says
-otherwise, the commands are run with OpenSSL 3.5 and curl 8.14.1, the
-versions in Debian 13 (trixie).
+This page makes such certificates, switches the server, checks it, and goes back.
 
 ## When to use it, and when not
 
 Use `cnsa2` when a policy requires CNSA 2.0 algorithms on every connection,
-and every peer can meet them: every client of the API, the MCP proxy and
+and every peer can meet them: every client of the API, the [MCP](@/docs/glossary.md#mcp) proxy and
 the TUI, every load generator, and, where you use them, the OpenBao or Vault
-server that holds the root key and each file host of `[url_fetch]`. Those
+server that holds the [root key](@/docs/glossary.md#root-key) and each file host of `[url_fetch]`. Those
 must speak TLS 1.3 with ML-KEM-1024 and have an ML-DSA-87 certificate, or no
 connection is made; with the root key in the service, the server then does
 not start. No version of OpenBao or Vault was tested with this profile, so
@@ -83,7 +80,7 @@ Keep `hybrid` when:
   levels of ML-KEM and ML-DSA, which `cnsa2` takes. It also encourages
   "hybrids that combine schemes based on different mathematical
   foundations": `cnsa2` gives up the X25519 hedge that `hybrid` keeps.
-- **The objects are in S3, you export to S3, or the catalog is in
+- **The objects are in S3, you export to S3, or the [catalog](@/docs/glossary.md#catalog) is in
   PostgreSQL.** No S3 service is known that meets the profile, so the S3
   client has not been tested with one, and neither have the AWS SDK's
   credential requests over HTTPS (STS), which are made only for
@@ -110,9 +107,9 @@ takes the profile of its hosts file.
 
 ## Before you start
 
-- **A running server** set up as [getting started](@/docs/getting-started.md)
-  leaves it: its configuration in `/etc/vcon-server/vcon-server.toml`, run
-  by the account `vcon`, at `https://vcon.example.com:8443`.
+- **The server** from [getting started](@/docs/getting-started.md), and a shell on its host with `sudo`.
+  The configuration changes and the server restarts.
+  Requests wait or fail for the few seconds that takes.
 - **OpenSSL 3.5 or later** to make the certificates, and for the checks.
   OpenSSL added ML-KEM and ML-DSA in 3.5. Debian 13 and Fedora 44 ship
   OpenSSL 3.5:
@@ -131,9 +128,7 @@ takes the profile of its hosts file.
   A load balancer that ends TLS in front of the server needs ML-KEM-1024 and
   ML-DSA-87 of its own; otherwise the profile holds only between it and the
   server.
-- **A shell on the server's host**, with `sudo`. The server restarts, so
-  every request waits or fails for the seconds that takes.
-- One shell for the steps: later steps use variables that earlier steps set.
+- **One shell for the steps.** Later steps use variables that earlier steps set.
 
 ```sh
 CONFIG=/etc/vcon-server/vcon-server.toml
@@ -307,8 +302,7 @@ does not take one.
    answering
    ```
 
-   Or, without systemd, stop it and start it again; `vcon-server stop` came in
-   0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
+   Or, without systemd, stop it and start it again:
 
    <!-- docs-test: only no-systemd -->
    ```sh
@@ -552,7 +546,7 @@ timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-serv
 answering
 ```
 
-Or, without systemd, with `vcon-server stop`, since 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
+Or, without systemd:
 
 <!-- docs-test: only no-systemd -->
 ```sh
@@ -603,3 +597,8 @@ four when the server only ends the handshake.
 | `vcon-server mcp` or `tui` stops with `… CNSA 2.0 requires TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87, and the peer refused the handshake` | The client file has `tls_profile = "cnsa2"` and the server is on `hybrid` | Give both the same profile |
 | `vcon-server mcp` stops with a message that names the failed TLS handshake (`tui` with a connection error), and the server's log names a requirement | The server is on `cnsa2` and the client file has no `tls_profile = "cnsa2"` | Add `tls_profile = "cnsa2"` to the client file |
 | The server's log: `the first TLS handshake since the start that tls.profile = "cnsa2" refused for this requirement requirement=…` | A client connected without the profile; the line names what it lacked, once for each requirement since the start | Switch that client to the profile |
+
+## Next
+
+- [Post-quantum TLS](@/docs/post-quantum-tls.md): what the default does.
+- [Keep the root key in OpenBao or Vault](@/docs/openbao-transit.md): its connection keeps to the profile too.

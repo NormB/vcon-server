@@ -2,9 +2,8 @@
 \* SPDX-FileCopyrightText: The vcon-server contributors
 ----------------------------- MODULE AuditChain -----------------------------
 (***************************************************************************)
-(* The audit chain's checkpoint, anchor and restore protocol, as branch    *)
-(* feat/audit-chain's commit "3a" has it. README.md beside this            *)
-(* file traces every action and property to the code.                      *)
+(* The audit chain's checkpoint, anchor and restore protocol. README.md    *)
+(* beside this file traces every action and property to the code.          *)
 (*                                                                         *)
 (* Durable state: each tenant catalog (its log and its checkpoints),       *)
 (* server.sqlite (the admin log and the server checkpoints) and the anchor *)
@@ -13,8 +12,8 @@
 (* own: an id stands for a hash, so two checkpoints made at different      *)
 (* times never compare equal.                                              *)
 (*                                                                         *)
-(* The Fix* constants switch on the fixes README.md names: all TRUE is   *)
-(* the code as written (feat/audit-chain's F6), all FALSE is 3a.           *)
+(* Each Fix* constant is a rule README.md names: all TRUE is the code as   *)
+(* written; a check sets one to FALSE to show that it is needed.           *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets, TLC
 

@@ -1,41 +1,33 @@
 +++
 title = "Add users and memberships"
-description = "Make a user on the server's host, give it roles in a tenant or the operator role, list the users, take roles away, deactivate a user, and find each change in the audit logs."
-weight = 40
+description = "Preview: enter the people who will sign in one day, and the roles each will have. Today no request is allowed by a user, so you can leave this out."
+weight = 47
 
 [extra]
-group = "how-to"
+group = "preview"
 +++
 
-A user is a person: someone who will sign in to the console with a
-passkey or through an identity provider. A membership gives a user roles in
-one tenant, or the operator role on the server. This how-to makes users and
-memberships with the commands `vcon-server user` and `vcon-server
-membership`, on the server's host.
+**This does nothing yet.** Nobody can sign in to vcon-server as a person. Programs and people use API keys, and those
+work without anything on this page. Read on only if you want to prepare the list of people before sign-in comes.
 
-This is the first part of sign-in. The
-server keeps users and memberships and records every change to them. No
-request is allowed by one: nobody can sign in as a user, and a membership lets
-nobody do anything, until a later release adds a sign-in method. The one
-request that reads them is `GET /tenant/memberships`, which lists a
-tenant's memberships for a key that holds `tenant_admin` (see
-[administer a tenant with a key](@/docs/tenant-administration.md)). API keys work as
-before. Use these commands now to prepare the list of people and roles, or
-leave them until sign-in is released.
+A *user* is a person. A [membership](@/docs/glossary.md#role) gives that person roles in one
+[tenant](@/docs/glossary.md#tenant), or makes them an operator of the server. This is what the list looks like at the
+end of this page:
 
-The commands are new in 0.4.4; release 0.4.3 does not have them. CI runs
-every command on this page against a live server, after
-[getting started](@/docs/getting-started.md), and checks each answer.
+```text
+{"label":"Night shift lead","issuer":null,"subject":null,"deactivated_at":null,"roles":["operator"]}
+{"label":"Compliance auditor","issuer":"https://idp.example.com/realms/main","subject":"7f3a9c1e","deactivated_at":null,"roles":["reader","legal","auditor"]}
+```
+
+The server keeps the list and records every change to it. Only one request reads it: `GET /tenant/memberships` shows a
+tenant's list to a key with the scope `tenant_admin` ([administer a tenant](@/docs/tenant-administration.md)).
 
 ## Before you start
 
-- A server of release 0.4.4 or later, set up as in
-  [getting started](@/docs/getting-started.md), with the tenant `acme`. The
-  server may be running: every command here runs beside it.
-- A shell on the server's host, as an account that may run commands as the
-  server's account (`sudo -u vcon`). There is no route for users or
-  memberships: like an operator key, they are made only on the host.
-- Nothing changes on any other system. If a user will sign in through an
+- The server from [getting started](@/docs/getting-started.md), with its tenant `acme`. It may be running.
+- A shell on its host with `sudo`. There is no HTTP route for this: users are made only on the host, like an
+  [operator key](@/docs/glossary.md#operator-key).
+- If a user will sign in through an
   identity provider, you need two values from that provider, and you only
   copy them: its issuer, the `https://` URL in the `issuer` member of its
   `/.well-known/openid-configuration` document, and the user's subject, the
@@ -159,7 +151,7 @@ Each line also holds the user's `id` and `created_at`, and each membership
 its `tenant` (`null` for the operator membership), `scopes` (see
 [roles and scopes](@/docs/roles-and-scopes.md)) and `granted_at`. The
 labels, issuers and subjects are in `server.sqlite`, which is encrypted
-under the master key (with the
+under the [master key](@/docs/glossary.md#master-key) (with the
 [catalogs in PostgreSQL](@/docs/postgres-catalog.md), in sealed columns of
 the database), and in this command's output; they are in no audit
 record.
@@ -265,9 +257,6 @@ See [audit log records](@/docs/audit-log-records.md) for every action.
 
 ## When a step fails
 
-- **`error: unrecognized subcommand 'user'`:** the binary is release 0.4.3
-  or older. The commands are new in 0.4.4:
-  [upgrade](@/docs/upgrading.md).
 - **`no user has this id`:** the id is not a user's. `user list` prints
   each id; a user id is 32 lowercase hex digits.
 - **`no tenant has this id`:** `tenant list` prints each tenant's id.
@@ -304,3 +293,8 @@ sudo -u vcon vcon-server user list --config $CONFIG | jq -c 'select(.deactivated
 ```text
 0
 ```
+
+## Next
+
+- [Roles, scopes and a tenant's role cap](@/docs/roles-and-scopes.md): what each role will allow.
+- [Use keys and scopes](@/docs/keys-and-scopes.md): what works today.

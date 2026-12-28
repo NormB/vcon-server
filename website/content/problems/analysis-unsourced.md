@@ -17,7 +17,7 @@ settings '{"analysis_sources": null}'
 ## What happened {#when}
 
 An analysis is something that a program made from the conversation, such as a summary. Your
-tenant has the rule that each one says from what it was made, and by whose program. This one
+[tenant](@/docs/glossary.md#tenant) has the rule that each one says from what it was made, and by whose program. This one
 does not. Nothing was stored.
 
 ```sh
@@ -58,7 +58,7 @@ curl -sS "$URL/vcons" -H "Authorization: Bearer $KEY" -H "Content-Type: applicat
    ```
 
 2. Give each its source: the number of the entry from which it was made, counted from 0, or a
-   list of them. `dialog` is a recording or a text. In a vCon of 0.5.0 it can also be
+   list of them. `dialog` is a recording or a text. In a [vCon](@/docs/glossary.md#vcon) of 0.5.0 it can also be
    `sessions`, `attachment` or another `analysis`.
 
    ```sh

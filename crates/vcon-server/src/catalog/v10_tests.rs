@@ -8,10 +8,9 @@
 //!
 //! Version 10 adds the column `counted` to every audit log: 1 for a record
 //! a count made, the only kind a later count adds to, and 0 for a record of
-//! one request. Before it, a count added to any record with its time and
-//! fields, a record of one request at the start of a minute among them. A
-//! log of version 9 does not say which records a count made, so the upgrade
-//! marks only those a count must have made (audit::COUNTED_BEFORE_10).
+//! one request. A log of version 9 does not say which records a count made,
+//! so the upgrade marks only those a count must have made
+//! (audit::COUNTED_BEFORE_10).
 
 use rusqlite::Connection;
 use time::OffsetDateTime;

@@ -13,7 +13,7 @@ An AI agent called a tool of the server over [MCP](@/docs/mcp.md), and the argum
 those that the tool takes: one is missing, one has the wrong form, or one is not known. The
 tool did not run.
 
-Here `vcon_get` is called without the uuid of the vCon:
+Here `vcon_get` is called without the uuid of the [vCon](@/docs/glossary.md#vcon):
 
 ```sh
 mcp() {

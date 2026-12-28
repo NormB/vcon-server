@@ -9,7 +9,7 @@ areas = ["content"]
 
 ## What happened {#when}
 
-A date in the vCon is not written as it must be: the day, a `T`, the time with seconds,
+A date in the [vCon](@/docs/glossary.md#vcon) is not written as it must be: the day, a `T`, the time with seconds,
 and the distance from UTC, for example `2026-12-27T12:00:00Z`. `Z` means UTC. Nothing was
 stored.
 

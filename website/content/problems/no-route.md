@@ -26,7 +26,7 @@ curl -sS "$URL/vcon" -H "Authorization: Bearer $KEY" | jq .
 }
 ```
 
-If the address is right and the vCon does not exist, the answer is
+If the address is right and the [vCon](@/docs/glossary.md#vcon) does not exist, the answer is
 [`not-found`](@/problems/not-found.md) instead.
 
 ## Check these, in this order {#what-to-do}

@@ -255,8 +255,7 @@ fn a_log_past_its_covered_checkpoint_is_whole() {
 
 #[test]
 fn a_log_past_its_covered_place_without_the_covered_checkpoint_differs() {
-    // TLA+ finding 6: a copy from another history, ahead in n, that lacks
-    // the covered checkpoint.
+    // The model's FixTenantChain: the covered checkpoint must be held.
     let c = covered(tenant(1), 5, 9);
     assert_eq!(
         standing(Some(&c), Some((8, [1; 32])), None),
@@ -634,7 +633,7 @@ fn an_anchor_line_with_a_changed_hash_differs() {
 }
 
 // The anchor's newest line against the server checkpoint of its n when
-// server.sqlite is ahead of it (TLA+ finding 4): not the n alone.
+// server.sqlite is ahead of it (the model's FixAnchorChain): not the n alone.
 
 #[test]
 fn an_anchor_line_of_another_history_differs_though_server_sqlite_is_ahead() {
@@ -688,7 +687,7 @@ fn the_anchors_n_is_read_from_its_newest_whole_line() {
 }
 
 // Whether a tick's logs cover what the newest server checkpoint covers
-// (TLA+ finding 3): a server checkpoint is made whenever they do not.
+// (the model's FixIdleCover): one is made whenever they do not.
 
 #[test]
 fn the_same_logs_in_another_order_cover_the_same() {

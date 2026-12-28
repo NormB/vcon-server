@@ -17,7 +17,7 @@
 //! - every page names its group in the sidebar (`[extra] group`), no two
 //!   pages share a `weight`, and the pages of a group are next to each
 //!   other, in the order the sidebar shows the groups;
-//! - the how-to index links every page of the first two groups, and each of
+//! - the how-to index links every page of the guides' groups, and each of
 //!   those pages has the parts a how-to needs: what to have first, and what
 //!   to do when a step fails.
 
@@ -121,10 +121,17 @@ fn the_index_is_a_file_the_best_practices_site_reads() {
 /// holds the same names with their headings, for the templates, and
 /// `the_site_shows_the_groups_this_file_names_in_this_order` holds the two
 /// together.
-const GROUPS: [&str; 5] = ["start", "how-to", "concepts", "reference", "project"];
+const GROUPS: [&str; 6] = [
+    "start",
+    "how-to",
+    "preview",
+    "concepts",
+    "reference",
+    "project",
+];
 
 /// The groups whose pages are step-by-step guides.
-const GUIDE_GROUPS: [&str; 2] = ["start", "how-to"];
+const GUIDE_GROUPS: [&str; 3] = ["start", "how-to", "preview"];
 
 /// The page that lists the guides; it is a list, not a guide.
 const GUIDE_INDEX: &str = "how-to.md";

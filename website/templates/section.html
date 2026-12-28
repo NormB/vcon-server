@@ -10,7 +10,6 @@
       <h1>{{ section.title }}</h1>
       {% if section.description %}<p class="lead">{{ section.description }}</p>{% endif %}
     </header>
-    {{ <prose html={section.content} /> }}
     {# The first-visit path, the same three cards as the home page's "Get
        started", from its front matter. #}
     {% set home = get_section(path="_index.md") %}
@@ -25,6 +24,7 @@
       </li>
     {% endfor %}
     </ol>
+    {{ <prose html={section.content} /> }}
     {# The same groups, in the same order, as the sidebar (components.html). #}
     {% for g in config.extra.docs_groups %}
     <h2 id="{{ g[0] }}">{{ g[1] }}</h2>

@@ -2,28 +2,11 @@
 
 This directory holds a TLA+ model of how vcon-server detects that a tenant
 catalog or `server.sqlite` was put back from an older copy, and the checks
-TLC runs on it. It models the audit chain of branch `feat/audit-chain`:
-its third commit ("3a"), the serve-side start check of "3b", and the
-fixes TLC's findings led to (F1, F2, F3, F4 and F6; F5 is outside the
-model). It covers the checkpoint job's tick, log appends, the commits,
-the anchor-file append after the server checkpoint's commit, a crash at
+TLC runs on it. It models the audit chain as release 0.4.20 brought it, with
+the start check of `serve`. It covers the checkpoint job's tick, log appends,
+the commits, the anchor-file append after the server checkpoint's commit, a crash at
 any step, and a restore of one tenant catalog or of `server.sqlite` from
 any older copy.
-
-The commits are named by their place in the series, as the pull request
-names them, not by hash, since a rebase changes every hash. Each is the
-commit with this subject:
-
-| Name | Commit subject |
-| --- | --- |
-| 3a | `feat(audit): signed checkpoints of every log, the server checkpoint and the start's refusal` |
-| 3b | `feat(audit): the checkpoint job, its configuration, the start check and the checkpoint routes` |
-| F1 | `fix(audit): write each anchor line after the last whole line` |
-| F2 | `fix(audit): refuse a tenant the start cannot read until an open reads it` |
-| F3 | `fix(audit): cover every log's newest checkpoint even while the logs are idle` |
-| F4 | `fix(audit): compare the anchor line with server.sqlite's checkpoint of its n` |
-| F5 | `fix(audit): sync the anchor file's directory after each line` |
-| F6 | `fix(audit): a tenant ahead of the server checkpoint must still hold its covered checkpoint` |
 
 Files:
 
@@ -37,9 +20,12 @@ Files:
 
 ## What is modelled
 
-Line numbers are those of commit 3a unless a line says "3b", which means
-commit 3b. The `Fix*` constants switch on the fixes: all `TRUE` is the
-code as written at F6, all `FALSE` is 3a.
+Line numbers are those of the commits `feat(audit): signed checkpoints of every
+log, the server checkpoint and the start's refusal` and, where a line says
+"3b", `feat(audit): the checkpoint job, its configuration, the start check and
+the checkpoint routes`. Each `Fix*` constant is one rule that the code keeps:
+all `TRUE` is the code as written. A check sets one to `FALSE` to show that
+the properties need the rule.
 
 | Model part | Code |
 | --- | --- |
@@ -87,15 +73,14 @@ Two tenants; at most 2 tenant records and 1 admin record appended, 2 stops
 faults are a torn anchor line (`write_all` stopped part way, by a crash or
 an error), a lost anchor line (the open failed), a failed log checkpoint, a
 failed server checkpoint commit and a tenant the start cannot read. The
-checks of finding 4 and its fix use one tenant, 2 restores, 2 stops and 2
-faults, since that finding needs two restores; so do the checks of finding
-6. One more check runs the code as written with two tenants, two restores
-and the base bounds otherwise. Ticks are unbounded: a tick with nothing to
-do returns to a state already seen.
+checks of `FixAnchorChain` and `FixTenantChain` use one tenant, 2 restores, 2
+stops and 2 faults. One more check runs the code as written with two tenants,
+two restores and the base bounds otherwise. Ticks are unbounded: a tick with
+nothing to do returns to a state already seen.
 
 ## Results (TLC 2.19 of tla2tools 1.7.4, `-workers 2`, 2026-12-01)
 
-The code as written (F6, every fix in) holds every property:
+The code as written holds every property:
 
 - base bounds: 2,914,754 distinct states (4,295,926 generated), depth 74,
   33 s;
@@ -117,99 +102,21 @@ with the code as written, breaks the property named:
 | A refused tenant's entry replaced by its own newest checkpoint | `RolledBackNeverServed` |
 | No server checkpoint once one exists | `CoveredAfterCleanTick` |
 
-3a kept `NoFalseRefusal`, `CrashNeverLooksRolledBack` and
-`ServerRollbackNeverServed` under every fault but a torn anchor line
-(1,873,451 distinct states, depth 68). The ordering the design asks for,
-nothing leaves the process before the commit returned, is sound: the model
-with the anchor line written before the commit fails at once. TLC found
-four faults in 3a, each closed by its fix alone; each fix is now in the
-code (commit named after each), and the `3a-*` checks keep each finding as
-a check:
+The order the design asks for, nothing leaves the process before the commit
+returned, is sound: the model with the anchor line written before the commit
+fails at once. The rules that the `Fix*` constants stand for:
 
-1. **A torn anchor line spoils the next line.** `append_line` appends to the
-   file as it is, so after a crash or a write error part way through a line,
-   the next tick's line is written onto the cut one and the two read as one
-   whole line. `anchor_standing` then reads the cut line's start:
-   - When the cut fell in `audit_checkpoint n=` or its number, the line does
-     not parse and the start is refused as "differs" on a store that was
-     never restored (`CrashNeverLooksRolledBack`, `AnchorCheckExact`).
-     Shortest example: two ticks, the second's line cut after a few bytes,
-     the third tick's line appended, a restart. Running the exact text of
-     `anchor_standing` (`audit/server.rs:302-333`) on such files answered
-     `Differs` for a cut inside `n=`, inside `audit_checkpoint` and for zero
-     bytes before the next line.
-   - When the cut fell after the number, the line reads as the cut line's
-     n, which is older than the line written after it. A `server.sqlite` put
-     back to a copy that lacks the newer server checkpoint is then served
-     (`ServerRollbackNeverServed`): ticks 1 and 3 reach the anchor, line 1 is
-     cut after its number, the crash comes before line 2, and line 3 is
-     joined to line 1's fragment; `server.sqlite` restored to its state
-     after tick 2 reads as ahead of n=1.
-   - Fix (modelled as `FixTornTail`): before it appends, `append_line` cuts
-     the file back to just after its last newline (`set_len`), then appends
-     and syncs. A crash then leaves at most one cut line, the last, which the
-     reader already skips. In the code: F1 (`append_line` and
-     `whole_len`).
-2. **A tenant the start cannot read is served.** `audit_standing` skips a
-   tenant whose store does not open or whose newest checkpoint cannot be
-   read (`tenants/checkpoint.rs:187-192`), so it is not refused; when the
-   next open succeeds, its requests are served from the older copy, and the
-   next tick covers that copy's checkpoint, which hides the restore. The
-   example: a tenant catalog restored to an older copy, and its open fails
-   once at the start. Fix (`FixUnreadable`): such a tenant is kept as not
-   yet checked, refused until a later open checks it, and the tick leaves
-   its entry as it is. In the code: F2 (`Standing::Unchecked`,
-   `audit_refusal`, called first by `Tenants::store`).
-3. **A checkpoint the crash left uncovered stays uncovered while the logs
-   are idle.** A tick makes no server checkpoint when no log made a
-   checkpoint and one exists (`tenants/checkpoint.rs:92-94`). After a crash
-   between a tenant's checkpoint commit and the server checkpoint's commit,
-   or a failed server checkpoint commit, the next ticks find every log idle
-   and write nothing, so the tenant's newest checkpoint is covered by no
-   server checkpoint until some log gets a new record. A restore of that
-   tenant to the copy before it is not seen. The design bounds what goes
-   unseen to one `checkpoint_interval`. Fix (`FixIdleCover`): a tick writes
-   a server checkpoint when what it would cover differs from what the
-   previous one covers. In the code: F3 (`covers_the_same`).
-4. **The anchor check compares numbers only when `server.sqlite` is
-   ahead.** When `server.sqlite`'s newest server checkpoint has a larger n
-   than the anchor's newest line, it is whole (`audit/server.rs:326-328`)
-   without asking whether the line's server checkpoint is in it. The
-   example: line 1 is lost (the open failed) and the crash comes before line
-   2; `server.sqlite` is restored to its empty copy, which the empty anchor
-   file accepts, and a new server checkpoint 1 is made and its line written;
-   then `server.sqlite` is restored to the copy that held the first
-   checkpoints 1 and 2. It reads as ahead and is served without the newer
-   checkpoint 1. Fix (`FixAnchorChain`): look up the server checkpoint with
-   the line's n in `server.sqlite` and answer "differs" when its line is not
-   the anchor's. In the code: F4 (`anchor_standing`'s third
-   argument, `RegistryTx::server_checkpoint_at`).
+| Constant | The rule |
+| --- | --- |
+| `FixTornTail` | an anchor append begins after the last whole line |
+| `FixUnreadable` | a tenant that the start could not check is refused until an open checks it |
+| `FixIdleCover` | a tick writes a server checkpoint when what it covers changed |
+| `FixAnchorChain` | the anchor's line is compared with the server checkpoint of its number |
+| `FixTenantChain` | a tenant's catalog holds the checkpoint that the server checkpoint covers |
 
-TLC then found a fifth fault, with two restores, on the code with the
-first four fixes (F4). It is named finding 6 (F5 is the anchor
-directory's sync, which the model does not cover), and the
-`f4-two-restores` check keeps it:
-
-6. **A tenant's standing compares numbers only when the tenant is ahead.**
-   `server::standing` (`audit/server.rs:307-317` at F4) answers
-   whole for a tenant whose newest checkpoint has a larger n than its entry
-   in the newest server checkpoint, without asking whether the tenant still
-   holds that entry's checkpoint. This is finding 4's fault, for a tenant
-   catalog. The example, one tenant: two records and a checkpoint at n=2
-   are committed, and the crash comes before the server checkpoint covers
-   it. The tenant catalog is restored to its copy with one record and no
-   checkpoint; that restore is not seen, since no server checkpoint covered
-   n=2. The server serves; a tick makes a checkpoint at n=1 and a server
-   checkpoint covering it. After a crash, the catalog is restored to the
-   copy holding the first checkpoint at n=2. It reads as ahead of n=1 and
-   is served without the checkpoint at n=1. This run had no record left to
-   append between the two restores; one written there would be lost the
-   same way. Fix (`FixTenantChain`): when the tenant is
-   ahead, look up its checkpoint with the entry's n and answer "differs"
-   when its hash is not the entry's. In the code: F6
-   (`standing`'s third argument, `CatalogTx::checkpoint_hash_at`, read in
-   one snapshot with the newest checkpoint by
-   `Store::checkpoint_and_hash_at`).
+The checks named `without-` leave rules out, and each breaks a property, but for
+`without-rules-kept`, which names what holds without them. The checks named
+`rule-` have one rule alone and hold what it is for.
 
 The trace checks pass on the code as written: the two traces of real tests
 are behaviours of the model (68 and 63 distinct states), and the wrong
@@ -220,47 +127,33 @@ trace is not.
 | `code-as-written` | pass | 2,914,754 | 74 |
 | `code-as-written-two-restores` | pass | 84,181 | 60 |
 | `code-as-written-two-restores-two-tenants` | pass | 13,252,810 | 76 |
-| `f4-two-restores` | `RolledBackNeverServed` violated (finding 6) | 35,305 | 35 |
-| `3a-kept` | pass | 1,873,451 | 68 |
-| `3a-torn-anchor` | `CrashNeverLooksRolledBack` violated | 106,589 | 30 |
-| `3a-torn-anchor-exact` | `AnchorCheckExact` violated | 116,138 | 30 |
-| `3a-torn-anchor-missed` | `ServerRollbackNeverServed` violated | 1,392,508 | 53 |
-| `3a-unreadable` | `RolledBackNeverServed` violated | 51,711 | 26 |
-| `3a-idle-cover` | `CoveredAfterCleanTick` violated | 112,936 | 35 |
-| `3a-anchor-fork` | `AnchorCheckExact` violated | 30,901 | 44 |
-| `fix-torn-alone` | pass | 1,469,088 | 68 |
-| `fix-unreadable-alone` | pass | 1,185,504 | 68 |
-| `fix-idle-alone` | pass | 449,806 | 67 |
-| `fix-anchor-chain-alone` | pass | 37,641 | 60 |
+| `without-tenant-chain` | `RolledBackNeverServed` violated | 35,305 | 35 |
+| `without-rules-kept` | pass | 1,873,451 | 68 |
+| `without-torn-tail` | `CrashNeverLooksRolledBack` violated | 106,589 | 30 |
+| `without-torn-tail-exact` | `AnchorCheckExact` violated | 116,138 | 30 |
+| `without-torn-tail-server` | `ServerRollbackNeverServed` violated | 1,392,508 | 53 |
+| `without-unreadable` | `RolledBackNeverServed` violated | 51,711 | 26 |
+| `without-idle-cover` | `CoveredAfterCleanTick` violated | 112,936 | 35 |
+| `without-anchor-chain` | `AnchorCheckExact` violated | 30,901 | 44 |
+| `rule-torn-tail` | pass | 1,469,088 | 68 |
+| `rule-unreadable` | pass | 1,185,504 | 68 |
+| `rule-idle-cover` | pass | 449,806 | 67 |
+| `rule-anchor-chain` | pass | 37,641 | 60 |
 
 A violated check stops at its first counterexample; with two workers the
 state count at that point varies a little from run to run.
 
-## What the model does not catch
+## What the model leaves out
 
-- Records after a tenant's newest checkpoint that a server checkpoint
-  covers. A copy taken after that checkpoint looks whole; the design states
-  this (at most `checkpoint_interval` of records).
-- A restore of `server.sqlite` with no anchor file, or one whose lost server
-  checkpoints never reached the anchor file (a crash between the commit and
-  the append): nothing outside holds them.
-- A restore of the anchor file itself, its loss, or its deletion: a file
-  that does not exist reads as whole (`tenants/checkpoint.rs:222-226` at
-  3a). The model does not model directory entries. In 3a the file's
-  directory entry was not synced after its creation, so a power cut right
-  after the first line could lose the file; since F5
-  `append_line` syncs the file's directory after every line, and a failed
-  sync is an error the tick logs and the next line tries again.
-- Bytes a crash leaves that are not a prefix of the line (garbage after a
-  power cut). Zero bytes are a case of "cut before the n ended" in the model;
-  bytes that are not UTF-8 make `read_to_string` fail, which refuses the
-  start with an error the model does not name.
+- Records newer than the newest checkpoint: the design covers them at the
+  next `checkpoint_interval`.
+- A server with no anchor file, and what happens to the anchor file itself.
+- Directory entries, and bytes in the anchor file that are not UTF-8.
 - A restore while the server runs, several servers on one PostgreSQL
   database (3c's checkpoint lease), the closes of counted records, the
   signatures and the Merkle proofs: the model treats a checkpoint's hash as
   an opaque id.
-- The admin log's own standing: it lives in `server.sqlite`, so a restore
-  moves it with the server checkpoints, and the start does not check it.
+- The admin log's own standing.
 
 ## Running it
 

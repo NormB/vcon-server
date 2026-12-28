@@ -42,7 +42,7 @@ curl -sS "$URL/health" -H "Authorization: Bearer $KEY" | jq .
 }
 ```
 
-There is one exception. When an operator changes something about a tenant, the change is
+There is one exception. When an operator changes something about a [tenant](@/docs/glossary.md#tenant), the change is
 written into two logs, first that of the operators and then that of the tenant. If only
 the second fails, you get this answer and **the change was made**. Look before you
 repeat it.

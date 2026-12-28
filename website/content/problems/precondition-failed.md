@@ -10,7 +10,7 @@ areas = ["store", "erase"]
 ## What happened {#when}
 
 The version that you named in the header `If-Match` is not the current one. The
-usual reason: somebody else changed the vCon after you read it. The server refused
+usual reason: somebody else changed the [vCon](@/docs/glossary.md#vcon) after you read it. The server refused
 your change so that the other one is not lost.
 
 ```sh

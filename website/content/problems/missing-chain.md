@@ -14,7 +14,7 @@ sign_it "$(small 53)" '{"alg": "RS256", "uuid": "01a0c3f2-7b1e-8d4a-9c21-5e7f0a1
 
 ## What happened {#when}
 
-The signature does not say who made it. A signed vCon has to carry the certificate of the
+The signature does not say who made it. A [signed vCon](@/docs/glossary.md#signed-vcon) has to carry the certificate of the
 signer, or the address where it is, in the `header` of the signature. Nothing was stored.
 
 ```sh

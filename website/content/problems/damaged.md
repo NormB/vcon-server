@@ -24,7 +24,7 @@ curl -sS -f -o /dev/null "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY"
 
 ## What happened {#when}
 
-The server found the vCon in its database, and the file with the content is missing or
+The server found the [vCon](@/docs/glossary.md#vcon) in its database, and the file with the content is missing or
 is no longer what the server wrote. It notices this because each file is encrypted
 with a check of its own. It does not give out content that it cannot prove. Other
 vCons are not concerned.

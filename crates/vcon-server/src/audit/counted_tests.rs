@@ -2,11 +2,8 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! A count adds only to a record a count made: never to a plain record,
 //! whatever its time. A plain record is written at the request's time and
-//! a counted one at the start of its minute, so a request whose time falls
-//! on the first nanosecond of a minute (an injected clock gives such
-//! times) wrote a plain record with the very time, actor, action, target,
-//! version and status of a count; before the `counted` column, the count's
-//! UPDATE found that record and changed its count after it was written.
+//! a counted one at the start of its minute; the `counted` column tells
+//! the two apart when an injected clock gives them one time.
 
 use rusqlite::Connection;
 use serde_json::Value;

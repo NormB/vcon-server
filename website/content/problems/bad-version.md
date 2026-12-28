@@ -9,7 +9,7 @@ areas = ["content"]
 
 ## What happened {#when}
 
-The member `vcon` says in which version of the format a vCon is written. The server knows
+The member `vcon` says in which version of the format a [vCon](@/docs/glossary.md#vcon) is written. The server knows
 two, `"0.4.0"` and `"0.5.0"`. Here it is another, or it is missing. Nothing was stored.
 
 ```sh
@@ -55,7 +55,7 @@ version. The next answer says what else is different, if anything is.
 
 ### 3. The member is missing, and you cannot change the program
 
-A tenant can take such vCons, with a warning. This needs a key with the scope
+A [tenant](@/docs/glossary.md#tenant) can take such vCons, with a warning. This needs a key with the [scope](@/docs/glossary.md#scope)
 `tenant_admin`:
 
 ```sh

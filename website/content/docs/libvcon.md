@@ -22,12 +22,9 @@ server's: 0.1.1 in release 0.7.4, and 0.1.2 in 0.7.5. Its interface may change i
 any 0.y version. A changed interface has a new soname, so a program never runs
 with the wrong one.
 
-**If you have version 0.1.0, replace it.** The releases 0.7.0 to 0.7.3 all
-carried that number, and `0.1.0-1` as Debian packages, though the code changed in
-each. Release 0.7.3 repaired a
-[security fault](https://github.com/NormB/vcon-server/security/advisories/GHSA-4whw-p35r-jhcp):
-a vCon with long lists could hold a program that checks it. The number 0.1.0
-does not say whether you have that repair. From 0.1.1 on it is in. From 0.7.4 on,
+**Install the library of the [latest
+release](https://github.com/NormB/vcon-server/releases/latest). It contains the
+current security fixes.** If you have version 0.1.0, replace it. From 0.7.4 on,
 the version is a new one in each release that changes the code. Restart the
 programs that use the library after you replace it.
 

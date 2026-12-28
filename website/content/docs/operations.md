@@ -1,161 +1,41 @@
 +++
 title = "Operations"
-description = "Running vcon-server day to day: the data directory, what may run beside the server, the purge sweep, logs, health checks and backups."
+description = "Looking after a server that runs: what to look at once a week, its log, health checks, stopping, keys that end, backups, and how it uses the disk and the memory."
 weight = 57
 
 [extra]
 group = "concepts"
 +++
 
-## The data directory
+The server runs. Most days it needs nothing from you. These are the few things that go wrong slowly, and how to
+see each one in time. Once a week, look at these, or better, let your monitoring do it:
 
-```text
-data_dir/
-├── lock                  held by the server, which since 0.6.1 writes its process
-│                         id there (and by commands that run alone, which write
-│                         nothing)
-├── lock.commands         shared by commands that run beside the server
-├── server.sqlite         tenants, keys, wrapped tenant keys, the admin log
-├── registry.key          since 0.6.2, with the root key in OpenBao or Vault:
-│                         the root key as the service wrapped it; without it,
-│                         server.sqlite does not open
-├── instance.id           since 0.6.2, with fleet.inventory = true: this
-│                         server's random id, which its inventory reports
-└── tenants/
-    └── <tenant id>/
-        ├── catalog.sqlite    versions, wrapped data keys, the tenant's audit log
-        └── objects/
-            └── <2 digits>/   the first two of the version id
-                └── <version id>  one sealed file per stored version
-```
+| Look at | How | Act when |
+|---|---|---|
+| Does it answer? | `GET /health` with the monitor's key ([health checks](#health-checks)) | the answer is not `200` |
+| The disk | `df -h /var/lib/vcon-server` | it could be full before your next look. On a full disk nothing more is stored |
+| The last backup | `ls -lt /backup/vcon-server`, and `systemctl list-timers` for the [nightly job](@/docs/backup-and-restore.md#back-up-every-night) | the newest copy is older than it should be |
+| Keys that end soon | `vcon_keys_expiring_soon` on `GET /metrics`, or `a key expires soon` in the log | it is above 0: [replace the key](@/docs/rotate-keys.md#replace-a-key-without-a-gap) |
+| The certificate | `openssl x509 -enddate -noout -in /etc/vcon-server/cert.pem` | it ends within a month, and nothing renews it |
+| The log | `journalctl -u vcon-server --since -7d`, and look for ` WARN ` and ` ERROR ` | a line is there that you do not know: [logs](#logs) says what they mean |
+| The purge sweep | `failed=` in the `purge sweep` lines of the log | it stays above 0 ([the purge sweep](#the-purge-sweep)) |
+| Key rotation | `key rotation overdue` in the log | it is there: [rotate the keys](@/docs/rotate-keys.md#rotate-the-tenant-key-and-the-master-key) |
+| New releases | the [releases](https://github.com/NormB/vcon-server/releases) | one repairs something that you use: [upgrade](@/docs/upgrading.md) |
 
-The catalogs are SQLCipher databases in WAL mode, so `-wal` and `-shm` files
-sit beside them while the server runs. Nothing in the directory is readable
-without the master key. Do not edit or move files by hand: start-up recovery
-treats an object file with no catalog row as a crash's leftover and removes
-it. Since 0.7.4 it runs after the start's checks, and leaves alone what an
-older copy may no longer name:
+Three warnings come with every start of a new server, and each says how to end it: on recording law, on
+`live_retention`, and on `audit.anchor.file`.
 
-- a start that is refused has removed nothing;
-- a tenant that the start refuses with
-  [`audit-rolled-back`](@/problems/audit-rolled-back.md) keeps every object,
-  so its newest catalog can be put back;
-- a tenant whose `catalog.sqlite` is missing or empty stops the start, with
-  `the catalog of tenant <id> is missing or empty`. There are two ways on. Put
-  back the newest copy of the file; or, if there is none, give up what the
-  tenant kept, held vCons too, with `vcon-server tenant remove <id> --force
-  --override-holds`. The other tenants are served again after either. Before
-  0.7.4 an empty catalog was made in its place, and every object of the tenant
-  was removed.
+This page explains how the server behaves. The steps, with commands, are in the guides that it links.
 
-An older `server.sqlite` is found only with
-[`audit.anchor.file`](@/docs/configuration.md) set. Without it, a start cannot
-tell a tenant made since from a create that a crash cut off, and removes its
-directory and its objects. Since 0.7.4 each start without it logs a warning that
-says so.
+## Health checks
 
-Releases up to 0.6.4 wrote every object file in `objects/` itself. Such a
-file stays where it is, and is read, checked, backed up and removed there.
-
-## Objects in an S3 bucket
-
-With `storage.objects = "s3"` (see
-[configuration](@/docs/configuration.md#storage) and the how-to
-[keep vCons in an S3 bucket](@/docs/s3-storage.md)), each
-tenant's `objects/` directory is replaced by names in the bucket, under the
-configured prefix:
-
-```text
-<prefix>tenants/<tenant id>/objects/<version id>
-<prefix>vcon-server.claim
-```
-
-Each object holds the same sealed bytes the local file would. The
-catalogs, `server.sqlite`, the lock files, `storage.claim` and the master
-key stay in `data_dir`. At start, `serve` and every command but `mcp`,
-`tui`, `stop`, `convert`, `rekey master` and, with the catalogs in
-PostgreSQL, `migrate` read the secret key file, reach the bucket, read its
-versioning, and check the claim; a
-bucket with versioning on or suspended is refused unless
-`storage.s3.allow_versioning` is set, because it keeps a removed object's
-earlier version.
-
-- Start-up recovery removes an object no catalog row names, and the objects
-  of a tenant that has no row in `server.sqlite`. It does so only under a
-  prefix this data directory claimed: a prefix that another data directory
-  claimed, or that holds objects and no claim, is refused at start. It logs
-  how many objects it removed (see [logs](#logs)).
-- A purge removes the version's object from the bucket after its row is
-  deleted. An object already missing does not stop the purge.
-- `tenant remove` removes the tenant's objects from the bucket, a thousand
-  at a time, then its directory.
-- `check` reads every object, as it reads every local file: one request
-  for each version.
-- `backup` writes the local layout: it copies each object from the bucket
-  into the backup's `objects/` directories. A server restored from it with
-  no `[storage]` table keeps its objects as files. The backup holds no
-  `storage.claim`, so a server restored from it with the same `[storage]`
-  table refuses the prefix; its recovery would otherwise remove the objects
-  of versions stored after the backup. See
-  [back up and restore](@/docs/backup-and-restore.md#objects-in-an-s3-bucket).
-
-The bucket's operator sees object names (random ids), sizes and times; no
-object can be opened without the tenant key, which stays wrapped under the
-master key in `server.sqlite`. The account the server uses needs to get,
-put, delete and list objects in the bucket and read its versioning;
-nothing else.
-
-## One server per directory
-
-`serve` takes `lock` exclusively and holds it while it runs. A second server
-on the same directory refuses to start: two servers would each run start-up
-recovery, and one could remove a write the other has under way.
-
-The commands that change the registry wholesale, or read every catalog,
-run alone: `tenant create`, `tenant remove`, `rekey tenant`, `rekey master`,
-`check`, `recheck`, `migrate`, `audit erasures-missing`, `catalog move` and
-`storage move-objects` refuse while the server or any other command runs.
-The others that open the data directory (`tenant list` and the other
-`tenant` settings, the `key`, `user` and `membership` commands,
-`audit export`, `audit verify`, `export parquet` and `backup`) run beside the server, but
-never beside a command that runs alone, so nothing they write can be lost
-to a rewrite. Commands that run beside the server open the data
-without start-up recovery, so they never mistake the server's work in progress
-for a crash's leftovers. See the [command line](@/docs/command-line.md). While
-the server runs, the admin API does the tenant work instead.
-
-With the [catalogs in PostgreSQL](@/docs/postgres-catalog.md), a preview,
-the rule is held in the database as well: a server, a command beside it
-and a command that runs alone each hold advisory locks there for as long
-as they run. Several servers, each with a data directory of its own,
-share a database; a command that runs alone is refused while any of them
-runs, on any host, as a second process on one host is. The data
-directory then holds its two lock files and nothing else (and
-`instance.id`, since 0.6.2, with `fleet.inventory = true`); the registry,
-the catalogs and the claim of the bucket prefix are rows of the database.
-
-## The purge sweep
-
-At start, then `purge_interval` seconds after each sweep ends, every tenant's
-due versions are purged (see [retention](@/docs/retention-and-holds.md)).
-With several servers on one PostgreSQL database, one of them sweeps for all
-and the others log `purge sweep: another server holds it` (see
-[several servers on one database](@/docs/postgres-catalog.md#several-servers-on-one-database)).
-Each sweep logs one line with counts only:
-
-```text
-2026-10-25T15:44:58.372109Z  INFO vcon_server::serve: purge sweep purged=0 <the other counts>
-```
-
-- `purged` is the number of versions purged by this sweep, over every
-  tenant. Each one is also in its tenant's audit log, as `purge` by actor
-  `sweep`.
-- `failed` counts tenants that could not be swept, such as one being removed,
-  one whose retention period does not read back, or one whose purge failed
-  part way; a failure to list the tenants counts as one. They are tried
-  again at the next sweep. A `failed` that stays above zero needs a look:
-  with the objects in an S3 bucket, a bucket that cannot be reached is one
-  cause.
+`GET /health` with any valid key answers `200` while `server.sqlite` answers,
+and `503` otherwise. Give the monitor an [operator key](@/docs/glossary.md#operator-key) with only the
+`metrics` [scope](@/docs/glossary.md#scope) (`key create --operator --scope metrics`), as
+[getting started](@/docs/getting-started.md#make-the-first-tenant-and-its-keys)
+does: it reaches no tenant's vCons and no admin route, and the same key can
+scrape `GET /metrics`. Health requests are counted in the audit log once
+per minute per key and status, not one record each.
 
 ## Logs
 
@@ -189,7 +69,7 @@ take them:
   2026-11-06T04:36:06.578959Z  WARN vcon_server::store: a stored version's object could not be read kind=permission denied
   ```
 
-- since 0.6.3, `a version's object could not be written`, when a store,
+- `a version's object could not be written`, when a store,
   a replace or an erasure could not write its file or S3 object: a `WARN`
   line with `kind` and `os_error` as above, or an `ERROR` line that says the
   tenant's directory takes no more files
@@ -215,17 +95,17 @@ take them:
   lawful. [Configuration](@/docs/configuration.md#recording-law) shows the
   line and the setting that ends it, which does not make a recording
   lawful;
-- since 0.6.6, a `WARN` line from `vcon_server::plain_http` at each start,
+- a `WARN` line from `vcon_server::plain_http` at each start,
   before anything is sent, for each service the server reaches over plain
   HTTP: one whose table sets `allow_http = true`, and the AWS role's
   credentials when `storage.s3` has no `access_key_id`
   ([security](@/docs/security.md#on-the-wire)). `export parquet` to an
   `s3://` target prints the same for `export.s3`;
 - since 0.7.4, a `WARN` line from `vcon_server::audit::server` at each start,
-  after `serving`, until `audit.anchor.file` is set: without it a start cannot
-  tell an older registry from the newest one
+  after `serving`, until `audit.anchor.file` is set: with it a start tells an
+  older registry from the newest one
   ([the data directory](#the-data-directory));
-- since 0.6.3, a `WARN` line from `vcon_server::holds` when a tenant's
+- a `WARN` line from `vcon_server::holds` when a tenant's
   catalog was held for a second or longer (see
   [who holds a catalog](#who-holds-a-catalog));
 - `stopped` after SIGTERM or SIGINT.
@@ -243,15 +123,15 @@ recording-law warning is shortened here):
 ```
 
 No line holds a uuid, a token or any content. A tenant id appears on a
-few lines only: the key-expiry warning (since 0.6.1), the `INFO` lines that
-say an encrypted vCon was stored unchecked, shown only by its form or
+few lines only: the key-expiry warning, the `INFO` lines that
+say an [encrypted vCon](@/docs/glossary.md#encrypted-vcon) was stored unchecked, shown only by its form or
 passed over by a search, the `ERROR` line of a tenant's catalog that did
 not sync as it closed, and `DEBUG` lines. Who did what is in
 the [audit logs](@/docs/audit-logs.md), inside the encrypted catalogs.
 
 ### Who holds a catalog
 
-Since 0.6.3. With the catalogs in the data directory, each tenant's catalog
+With the catalogs in the data directory, each tenant's catalog
 has one connection, and every request of the tenant waits for it. One that is
 held for a second or longer is logged when it is let go:
 
@@ -298,8 +178,7 @@ A line that cannot be written is dropped, and the server goes on serving: a
 reader that closed standard error (a `vcon-server serve 2>&1 | tee` whose
 `tee` ended, a log collector that restarted) loses the lines written while
 it was gone. A command refused with its standard error closed still exits
-with status 1. Releases 0.4.0 to 0.4.8 answered no request once standard
-error was closed.
+with status 1.
 
 A reader that stays open but stops reading (a paused pager, a collector
 that hangs) does not stop the server either. No request writes to standard
@@ -314,130 +193,21 @@ vcon-server: 1830 log lines dropped: standard error was full
 
 At exit, the server and the commands wait at most 2 seconds for their last
 lines to be written, so a reader that does not read cannot hold the exit.
-Releases 0.4.0 to 0.4.9 answered no request once the pipe was full, and a
-command refused with a full pipe did not exit.
 
 Only the log depends on standard error. The audit records are written with
 the change they record, in the catalogs, and a dropped log line takes none
 of them with it.
 
-## Locked memory
-
-The server locks all of its memory, so that no key or vCon body can reach
-swap. The lock limit (`LimitMEMLOCK` under systemd, `--ulimit memlock` in a
-container) must cover all of it, or the server cannot start or grow.
-`LimitMEMLOCK=infinity` always does. To set a finite limit, add up what the
-server locks, as measured:
-
-- 97 MiB for the binary, its first allocations and one malloc arena;
-- 1.1 MiB for the catalogs' page cache, which the server gives SQLite at
-  start (256 pages of 4,368 bytes);
-- 2.2 MiB for each thread: `limits.workers`, `limits.blocking_threads`
-  and 2 more, and 10 more with S3 storage and 10 more with a PostgreSQL
-  catalog (each client's 2 workers and at most 8 blocking threads), and,
-  since 0.6.2, 2 more with the root key in a transit engine (its client's
-  1 worker and at most 1 blocking thread);
-- 0.36 MiB for each tenant in the registry, since all are opened at start.
-
-To that, add what requests may take at most. These follow from the limits
-and were not measured:
-
-- `limits.body_memory`, the bodies held at once (since 0.7.4; before, nothing
-  bounded them). It counts both copies of a body that is stored, and each vCon
-  from before it is read;
-- one of the largest requests for each active tenant, which it gets also when
-  others hold all of `body_memory`: twice `limits.body`, and with `url_fetch`
-  one file of `url_fetch.max_bytes`. The keys of the operator count as one
-  tenant;
-- twice `limits.inflated` and 64 MiB for each CPU: that many vCons are read at
-  once, each inflated and then held as JSON. The 64 MiB are the
-  [fixed limit](@/docs/configuration.md#fixed-limits) on the memory of its
-  values, since 0.7.4; before, nothing bounded it.
-
-```text
-LimitMEMLOCK >= 97 MiB + 1.1 MiB + (workers + blocking_threads + 2 + clients) x 2.2 MiB + tenants x 0.36 MiB
-                + body_memory + active tenants x largest request
-                + CPUs x (2 x inflated + 64 MiB)
-```
-
-where `clients` is 10 for S3 storage, 10 for a PostgreSQL catalog, 20 for
-both and 0 for neither, plus 2 since 0.6.2 with the root key in a transit
-engine.
-
-An active tenant is one that sends or reads so much at one moment. Few do at
-the same time, and only all of them together are the true bound: 1,000 tenants
-at 32 MiB each are 31 GiB. Count those you expect.
-
-Three kinds of work can take more. A message to `POST /mcp` has its text in
-memory several times more while it is parsed, for as many messages at once as
-there are `limits.workers`; how many times was not measured. A search holds one
-vCon beside those the CPUs read, up to `search.max_vcon_bytes` twice and its
-values, for each search that runs. An erasure holds the vCon's values in a
-larger form, up to 1.6 times the 64 MiB, and in a vCon with `redacted_strings`
-twice more beside it. If the tenants of the server are not all trusted, you can
-also keep `LimitMEMLOCK=infinity` and bound the service with `MemoryMax=`, so
-that it cannot take the host with it.
-
-Add 25% for other hosts and other loads: the numbers were measured with a
-release build on a 14-CPU aarch64 host (see [scale](@/docs/scale.md#threads-and-locked-memory)).
-For example, with 14 CPUs and as many workers, the default 128 blocking
-threads, 1,000 tenants of which 8 are active, the local storage and catalog,
-and the default limits (`body_memory` 256 MiB, `body` 16 MiB, `inflated`
-64 MiB, no `url_fetch`):
-
-```text
-at rest    97 + 1.1 + (14 + 128 + 2 + 0) x 2.2 + 1,000 x 0.36   =   774.9 MiB
-requests   256 + 8 x 2 x 16 + 14 x (2 x 64 + 64)                = 3,200.0 MiB
-together   3,974.9 MiB, and with 25% added 4,968.6 MiB: LimitMEMLOCK=5G
-```
-
-The thread count is bounded: `limits.workers` (one for each CPU, at most 16)
-run the connections, and at most `limits.blocking_threads` (128) run the
-catalog and file work; a call that finds them all busy waits for one. Each
-thread's stack is locked. Lower `limits.blocking_threads` to lock less, or
-raise it for more stores at once at 2.2 MiB each. At 8 clients the bound
-and the arena limit below together stored 1,534 vCons a second, against
-1,614 and 1,557 in two runs of 0.4.19, 1.5% below the slower run. At 256 clients
-storing into one tenant, the two together stored 2.4% and 9.9% fewer vCons
-a second than 0.4.19 in two measurements; in the one that measured each
-alone, the bound cost 0.9% and the arena limit the rest
-([scale](@/docs/scale.md#threads-and-locked-memory)).
-
-Each binary sets glibc's malloc to at most two arenas. glibc's own limit is
-eight for each CPU, and each arena past the main one reserves 64 MiB that
-the lock counts. A `MALLOC_ARENA_MAX`, or `glibc.malloc.arena_max` in
-`GLIBC_TUNABLES`, in the server's environment replaces that limit; each
-arena it allows past two adds 64 MiB to the sum above.
-
-The `VmLck` and `Threads` lines of the server's `/proc/<pid>/status` show
-what it locks and how many threads it runs; that file belongs to root,
-because the server forbids core dumps of itself. If the server cannot lock its memory at start, it stops with `memory cannot
-be locked`. Raise the limit, or lower the thread keys. A limit reached
-later, as the server grows, fails the allocation that reached it: raise the
-limit to the formula's sum.
-
-## Health checks
-
-`GET /health` with any valid key answers `200` while `server.sqlite` answers,
-and `503` otherwise. Give the monitor an operator key with only the
-`metrics` scope (`key create --operator --scope metrics`), as
-[getting started](@/docs/getting-started.md#make-the-first-tenant-and-its-keys)
-does: it reaches no tenant's vCons and no admin route, and the same key can
-scrape `GET /metrics`. Health requests are counted in the audit log once
-per minute per key and status, not one record each.
-
 ## Stopping
 
 SIGTERM or SIGINT stops the server, which logs `stopped` and exits.
-Under systemd, `systemctl stop vcon-server` sends it. Without systemd,
-since 0.6.1, [`vcon-server stop`](@/docs/command-line.md#serving) sends it
+Under systemd, `systemctl stop vcon-server` sends it. Without systemd, use
+[`vcon-server stop`](@/docs/command-line.md#serving): it sends the signal
 to the server of one data directory only and waits until that server has
-exited. A command such as `pkill -x vcon-server`, or
-`kill "$(pidof vcon-server)"`, would also signal every other `vcon-server`
-on the host, a container's included, because a container's processes are
-visible to the host; with 0.6.0, which has no `stop`, signal the server's
-own process (`pkill -u vcon -x vcon-server` narrows it to the `vcon`
-account's).
+exited. A command such as `pkill -x vcon-server` would also signal every
+other `vcon-server` on the host, one in a container included, because the
+host sees the processes of its containers.
+
 It first stops taking requests. A purge sweep or pack run that is going
 when the signal comes finishes the item it is on and starts no other;
 the server waits for it, and only then releases the data directory, so
@@ -457,18 +227,10 @@ once; if a reader holds the log, the stop ends the wait and the checkpoint
 is left for the next purge or start
 ([what erasure means on disk](@/docs/retention-and-holds.md#what-erasure-means-on-disk)).
 
-So a stop waits for one item and not for a tenant's whole backlog.
-Measured on 2026-11-26 with 5,000 deleted vCons in one tenant, on the
-machine and disk of the [scale numbers](@/docs/scale.md), at a 1-minute
-load between 19 and 27, in release mode: a purge took 3.2 ms a version on
-average and at most 26 ms, and a stopped purge returned 11 ms after its
-stop was seen; the tenant's whole purge took 16 s. A pack run into a local
-directory took at most 31 ms an item, and a stopped one returned 5 ms
-after the stop. On S3, an item that puts a pack file (up to 128 MiB) takes
-as long as that upload. The measurement is a test, run by hand
-(`stop_latency_is_measured` in `crates/vcon-server/src/store/stop_measure_tests.rs`,
-ignored in CI; its output is not kept in the repository); it was not run
-at the 10 million scale.
+So a stop waits for one item and not for a tenant's whole backlog. In one
+measurement, with 5,000 deleted vCons in one tenant, a purge that was asked
+to stop had returned after 11 ms, and a pack run after 5 ms. With S3, an item that puts
+a pack file (up to 128 MiB) takes as long as that upload.
 
 systemd kills a unit that has not stopped after `TimeoutStopSec` (90
 seconds by default); the unit in [getting started](@/docs/getting-started.md#start-it-with-systemd)
@@ -481,18 +243,44 @@ Every write is crash-safe, so a kill or a power cut loses at most the requests
 not yet answered; start-up recovery removes what they left.
 [Durability](@/docs/durability.md) says why, and how to run the crash test.
 
-## Checking the data
+## Key expiry
 
-`vcon-server check`, with the server stopped, opens every stored version and
-prints one JSON line per tenant and a summary line. It reports damage,
-catalogs that do not open, objects the storage did not read, leftover
-files, versions past due for purge, work waiting for key rotation and audit
-logs put back behind the newest server checkpoint or not readable to
-compare with it, and
-exits 1 when anything needs the operator. The restore, upgrade and key
-rotation guides each run it before the server is started again. The
-[command line](@/docs/command-line.md#checking) page says what each member
-of the report means.
+An access key expires 90 days after it is made unless `key create` was
+given `--expires-days <n>` (1 to 365) or `--no-expiry`. From its
+`expires_at` on, every request with it is refused with `401`
+[`key-expired`](@/problems/key-expired.md): a producer whose key expires
+stops storing. That includes the keys of
+[getting started](@/docs/getting-started.md#make-the-first-tenant-and-its-keys), the
+operator key and the monitor's.
+
+The server warns from a set number of days before a key's expiry, in two ways, until the key expires or is
+revoked. The number is `keys.expiry_warning_days` in `[keys]`, from 1 to 365 days, 31 by
+default (see [configuration](@/docs/configuration.md#keys)):
+
+```toml
+[keys]
+expiry_warning_days = 45
+```
+
+The two ways:
+
+- At its start and then once a day it logs one warning line for each such
+  key, with the key's id, its tenant (empty for an operator key) and the
+  expiry, never its label:
+
+  ```text
+  WARN vcon_server::serve: a key expires soon: make its replacement and give it to whoever uses this one; from its expiry on, requests with it are refused with key-expired key=<key id> tenant=<tenant id> expires_at=<time>
+  ```
+
+- `GET /metrics` gives their number, `vcon_keys_expiring_soon`, so an alert can fire on it.
+
+`key list` names them as well, with each key's `expires_at`.
+
+To replace a key, make a new one with the same tenant and scopes, give it to
+whoever uses the old one, then revoke the old one.
+[Replace a key without a gap](@/docs/rotate-keys.md#replace-a-key-without-a-gap)
+shows the steps, and how to list the keys that expire within the warning
+period. A key cannot be extended: its expiry is fixed when it is made.
 
 ## Key rotation
 
@@ -522,11 +310,7 @@ data.
 
 Once every copy of the old master key is destroyed, the data purged before
 the rotation cannot be read from any copy taken before it. A step that
-stops part way is finished by running it again. The test suite plays this
-procedure end to end with the binary
-(`crates/vcon-server/tests/rotation.rs`): it copies the data directory,
-purges a vCon, rotates, destroys the old master key, and then tries every
-key that still exists on the copy.
+stops part way is finished by running it again.
 
 A key also needs rotating when it nears its wrap limit. A tenant key or
 the master key that has wrapped 2^31 keys (2,147,483,648), half the 2^32
@@ -542,64 +326,6 @@ on it. At 2^32 the key's writes are refused, with
 [`master-key-limit`](@/problems/master-key-limit.md), until it is rotated
 with `rekey tenant` or `rekey master`. The count includes the wraps a
 server reserves ahead, 64 at a time.
-
-## Key expiry
-
-An access key expires 90 days after it is made unless `key create` was
-given `--expires-days <n>` (1 to 365) or `--no-expiry`. From its
-`expires_at` on, every request with it is refused with `401`
-[`key-expired`](@/problems/key-expired.md): a producer whose key expires
-stops storing. That includes the keys of
-[getting started](@/docs/getting-started.md#make-the-first-tenant-and-its-keys), the
-operator key and the monitor's.
-
-Since 0.6.1 (0.6.0 does not warn), the server warns from a set number of
-days before a key's expiry, in two ways, until the key expires or is
-revoked. Release 0.6.1 warns 14 days before; since 0.6.2 the period is the
-setting `keys.expiry_warning_days` in `[keys]`, from 1 to 365 days, 31 by
-default (see [configuration](@/docs/configuration.md#keys)). Release 0.6.1
-refuses to start with that key in its configuration.
-
-```toml
-[keys]
-expiry_warning_days = 45
-```
-
-The two ways:
-
-- At its start and then once a day it logs one warning line for each such
-  key, with the key's id, its tenant (empty for an operator key) and the
-  expiry, never its label:
-
-  ```text
-  WARN vcon_server::serve: a key expires soon: make its replacement and give it to whoever uses this one; from its expiry on, requests with it are refused with key-expired key=<key id> tenant=<tenant id> expires_at=<time>
-  ```
-
-- `GET /metrics` gives their number, `vcon_keys_expiring_soon` (since
-  0.6.1), so an alert can fire on it.
-
-`key list` names them as well, with each key's `expires_at`.
-
-To replace a key, make a new one with the same tenant and scopes, give it to
-whoever uses the old one, then revoke the old one.
-[Replace a key without a gap](@/docs/rotate-keys.md#replace-a-key-without-a-gap)
-shows the steps, and how to list the keys that expire within the warning
-period. A key cannot be extended: its expiry is fixed when it is made.
-
-## Open tenants and their keys
-
-A tenant's Store holds its tenant key and its catalog's key in locked
-memory from the first request for the tenant, and a start opens every
-tenant's Store to check its keys. Unless bounded, every Store stays open
-until the server stops, so the locked memory grows with the tenants and
-every tenant's key stays in memory. `key_wrap.idle_close_after` closes a
-Store no request has used for a while, and `key_wrap.max_open_tenants`
-keeps at most that many open; a closed Store's keys are zeroed, and the
-next request opens it again. The purge sweep, the rotation warning and the
-pack run go through every tenant on each pass. Since 0.6.5 that is no use of
-the tenant: a Store such a job opened closes as the job leaves it. The steps, the
-memory-lock limit and the measured costs are on
-[bound the open tenants](@/docs/bound-open-tenants.md).
 
 ## Back up and restore
 
@@ -650,10 +376,10 @@ master key, and it does not hold the master key: store it away from the
 master key's copies.
 
 With the root key in OpenBao or Vault, the copy holds `registry.key`, the
-root as `server.sqlite` in the same copy is under. Releases 0.6.2 to 0.6.4
-leave it out: [repair a backup they made](@/docs/openbao-transit.md#repair-a-backup-made-by-0-6-2-to-0-6-4).
+root as `server.sqlite` in the same copy is under. A copy made
+with release 0.6.2, 0.6.3 or 0.6.4 lacks it: [repair it](@/docs/openbao-transit.md#repair-a-backup-made-by-0-6-2-to-0-6-4).
 
-Since 0.6.5, `backup` opens the copy before it exits 0: the root key, asked
+`backup` opens the copy before it exits 0: the root key, asked
 of the service again when it holds the root, the registry, and every
 tenant's catalog. A copy that does not open is removed, and `backup` exits
 1 and names what did not open.
@@ -741,7 +467,7 @@ destroy the old key decides what the old backups are worth:
   restored until then, and what was purged stays readable for whoever holds
   both. Keep the key apart from the backups meanwhile.
 
-Since 0.6.5 `backup` prints the id of the key its copy needs. In both cases:
+`backup` prints the id of the key its copy needs. In both cases:
 
 - take a new data backup, and back up the new master key, right after a
   rotation;
@@ -754,3 +480,273 @@ with the key version of its time, after a `rekey master` too. A purge or an
 erasure is then complete only once the backups made before it are
 destroyed, or the service's key that opens them is deleted. See
 [what opens an old backup](@/docs/openbao-transit.md#what-opens-an-old-backup).
+
+## Checking the data
+
+`vcon-server check`, with the server stopped, opens every stored version and
+prints one JSON line per tenant and a summary line. It reports damage,
+catalogs that do not open, objects the storage did not read, leftover
+files, versions past due for purge, work waiting for key rotation and audit
+logs put back behind the newest server checkpoint or not readable to
+compare with it, and
+exits 1 when anything needs the operator. The restore, upgrade and key
+rotation guides each run it before the server is started again. The
+[command line](@/docs/command-line.md#checking) page says what each member
+of the report means.
+
+## The purge sweep
+
+At start, then `purge_interval` seconds after each sweep ends, every tenant's
+due versions are purged (see [retention](@/docs/retention-and-holds.md)).
+With several servers on one PostgreSQL database, one of them sweeps for all
+and the others log `purge sweep: another server holds it` (see
+[several servers on one database](@/docs/postgres-catalog.md#several-servers-on-one-database)).
+Each sweep logs one line with counts only:
+
+```text
+2026-10-25T15:44:58.372109Z  INFO vcon_server::serve: purge sweep purged=0 <the other counts>
+```
+
+- `purged` is the number of versions purged by this sweep, over every
+  tenant. Each one is also in its tenant's audit log, as `purge` by actor
+  `sweep`.
+- `failed` counts tenants that could not be swept, such as one being removed,
+  one whose [retention period](@/docs/glossary.md#retention-period) does not read back, or one whose purge failed
+  part way; a failure to list the tenants counts as one. They are tried
+  again at the next sweep. A `failed` that stays above zero needs a look:
+  with the objects in an S3 bucket, a bucket that cannot be reached is one
+  cause.
+
+## The data directory
+
+```text
+data_dir/
+├── lock                  held by the server, which writes its process id there
+│                         (and by commands that run alone, which write
+│                         nothing)
+├── lock.commands         shared by commands that run beside the server
+├── server.sqlite         tenants, keys, wrapped tenant keys, the admin log
+├── registry.key          with the root key in OpenBao or Vault: the root key
+│                         as the service wrapped it; without it, server.sqlite
+│                         does not open
+├── instance.id           with fleet.inventory = true: this server's random
+│                         id, which its inventory reports
+└── tenants/
+    └── <tenant id>/
+        ├── catalog.sqlite    versions, wrapped data keys, the tenant's audit log
+        └── objects/
+            └── <2 digits>/   the first two of the version id
+                └── <version id>  one sealed file per stored version
+```
+
+The [catalogs](@/docs/glossary.md#catalog) are SQLCipher databases in WAL mode, so `-wal` and `-shm` files
+sit beside them while the server runs. Nothing in the directory is readable
+without the [master key](@/docs/glossary.md#master-key). Do not edit or move files by hand: start-up recovery
+treats an object file with no catalog row as a crash's leftover and removes
+it. It runs after the start's checks:
+
+- a start that is refused has removed nothing;
+- a [tenant](@/docs/glossary.md#tenant) that the start refuses with
+  [`audit-rolled-back`](@/problems/audit-rolled-back.md) keeps every object,
+  so its newest catalog can be put back;
+- a tenant whose `catalog.sqlite` is missing or empty stops the start, with
+  `the catalog of tenant <id> is missing or empty`. There are two ways on. Put
+  back the newest copy of the file; or, if there is none, give up what the
+  tenant kept, held [vCons](@/docs/glossary.md#vcon) too, with `vcon-server tenant remove <id> --force
+  --override-holds`. The other tenants are served again after either.
+
+Set [`audit.anchor.file`](@/docs/configuration.md) to a file on another disk:
+a start then finds an older `server.sqlite` and stops. Each start without it logs
+a warning. To go back to an older copy, restore the whole data directory, never
+one file of it.
+
+Older data can have object files in `objects/` itself. Such a
+file stays where it is, and is read, checked, backed up and removed there.
+
+## Objects in an S3 bucket
+
+With `storage.objects = "s3"` (see
+[configuration](@/docs/configuration.md#storage) and the how-to
+[keep vCons in an S3 bucket](@/docs/s3-storage.md)), each
+tenant's `objects/` directory is replaced by names in the bucket, under the
+configured prefix:
+
+```text
+<prefix>tenants/<tenant id>/objects/<version id>
+<prefix>vcon-server.claim
+```
+
+Each object holds the same sealed bytes the local file would. The
+catalogs, `server.sqlite`, the lock files, `storage.claim` and the master
+key stay in `data_dir`. At start, `serve` and every command but `mcp`,
+`tui`, `stop`, `convert`, `rekey master` and, with the catalogs in
+PostgreSQL, `migrate` read the secret key file, reach the bucket, read its
+versioning, and check the claim; a
+bucket with versioning on or suspended is refused unless
+`storage.s3.allow_versioning` is set, because it keeps a removed object's
+earlier version.
+
+- Start-up recovery removes an object no catalog row names, and the objects
+  of a tenant that has no row in `server.sqlite`. It does so only under a
+  prefix this data directory claimed: a prefix that another data directory
+  claimed, or that holds objects and no claim, is refused at start. It logs
+  how many objects it removed (see [logs](#logs)).
+- A purge removes the version's object from the bucket after its row is
+  deleted. An object already missing does not stop the purge.
+- `tenant remove` removes the tenant's objects from the bucket, a thousand
+  at a time, then its directory.
+- `check` reads every object, as it reads every local file: one request
+  for each version.
+- `backup` writes the local layout: it copies each object from the bucket
+  into the backup's `objects/` directories. A server restored from it with
+  no `[storage]` table keeps its objects as files. The backup holds no
+  `storage.claim`, so a server restored from it with the same `[storage]`
+  table refuses the prefix; its recovery would otherwise remove the objects
+  of versions stored after the backup. See
+  [back up and restore](@/docs/backup-and-restore.md#objects-in-an-s3-bucket).
+
+The bucket's operator sees object names (random ids), sizes and times; no
+object can be opened without the tenant key, which stays wrapped under the
+master key in `server.sqlite`. The account the server uses needs to get,
+put, delete and list objects in the bucket and read its versioning;
+nothing else.
+
+## One server per directory
+
+`serve` takes `lock` exclusively and holds it while it runs. A second server
+on the same directory refuses to start: two servers would each run start-up
+recovery, and one could remove a write the other has under way.
+
+The commands that change the registry wholesale, or read every catalog,
+run alone: `tenant create`, `tenant remove`, `rekey tenant`, `rekey master`,
+`check`, `recheck`, `migrate`, `audit erasures-missing`, `catalog move` and
+`storage move-objects` refuse while the server or any other command runs.
+The others that open the data directory (`tenant list` and the other
+`tenant` settings, the `key`, `user` and `membership` commands,
+`audit export`, `audit verify`, `export parquet` and `backup`) run beside the server, but
+never beside a command that runs alone, so nothing they write can be lost
+to a rewrite. Commands that run beside the server open the data
+without start-up recovery, so they never mistake the server's work in progress
+for a crash's leftovers. See the [command line](@/docs/command-line.md). While
+the server runs, the admin API does the tenant work instead.
+
+With the [catalogs in PostgreSQL](@/docs/postgres-catalog.md), a preview,
+the rule is held in the database as well: a server, a command beside it
+and a command that runs alone each hold advisory locks there for as long
+as they run. Several servers, each with a data directory of its own,
+share a database; a command that runs alone is refused while any of them
+runs, on any host, as a second process on one host is. The data
+directory then holds its two lock files and nothing else (and
+`instance.id`, with `fleet.inventory = true`); the registry,
+the catalogs and the claim of the bucket prefix are rows of the database.
+
+## Locked memory
+
+The server locks all of its memory, so that no key or vCon body can reach
+swap. The lock limit (`LimitMEMLOCK` under systemd, `--ulimit memlock` in a
+container) must cover all of it, or the server cannot start or grow.
+`LimitMEMLOCK=infinity` always does. To set a finite limit, add up what the
+server locks, as measured:
+
+- 97 MiB for the binary, its first allocations and one malloc arena;
+- 1.1 MiB for the catalogs' page cache, which the server gives SQLite at
+  start (256 pages of 4,368 bytes);
+- 2.2 MiB for each thread: `limits.workers`, `limits.blocking_threads`
+  and 2 more, and 10 more with S3 storage and 10 more with a PostgreSQL
+  catalog (each client's 2 workers and at most 8 blocking threads), and
+  2 more with the root key in a transit engine (its client's
+  1 worker and at most 1 blocking thread);
+- 0.36 MiB for each tenant in the registry, since all are opened at start.
+
+To that, add what requests may take at most. These follow from the limits
+and were not measured:
+
+- `limits.body_memory`, the bodies held at once (since 0.7.4). It counts both
+  copies of a body that is stored, and each vCon from before it is read;
+- one of the largest requests for each active tenant, which it gets also when
+  others hold all of `body_memory`: twice `limits.body`, and with `url_fetch`
+  one file of `url_fetch.max_bytes`. The keys of the operator count as one
+  tenant;
+- twice `limits.inflated` and 64 MiB for each CPU: that many vCons are read at
+  once, each inflated and then held as JSON. The 64 MiB are the
+  [fixed limit](@/docs/configuration.md#fixed-limits) on the memory of its
+  values, since 0.7.4.
+
+```text
+LimitMEMLOCK >= 97 MiB + 1.1 MiB + (workers + blocking_threads + 2 + clients) x 2.2 MiB + tenants x 0.36 MiB
+                + body_memory + active tenants x largest request
+                + CPUs x (2 x inflated + 64 MiB)
+```
+
+where `clients` is 10 for S3 storage, 10 for a PostgreSQL catalog, 20 for
+both and 0 for neither, plus 2 with the root key in a transit
+engine.
+
+An active tenant is one that sends or reads so much at one moment. Few do at
+the same time, and only all of them together are the true bound: 1,000 tenants
+at 32 MiB each are 31 GiB. Count those you expect.
+
+Three kinds of work can take more. A message to `POST /mcp` has its text in
+memory several times more while it is parsed, for as many messages at once as
+there are `limits.workers`; how many times was not measured. A search holds one
+vCon beside those the CPUs read, up to `search.max_vcon_bytes` twice and its
+values, for each search that runs. An erasure holds the vCon's values in a
+larger form, up to 1.6 times the 64 MiB, and in a vCon with `redacted_strings`
+twice more beside it. If the tenants of the server are not all trusted, you can
+also keep `LimitMEMLOCK=infinity` and bound the service with `MemoryMax=`, so
+that it cannot take the host with it.
+
+Add 25% for other hosts and other loads: the numbers were measured with a
+release build on a 14-CPU aarch64 host (see [scale](@/docs/scale.md#threads-and-locked-memory)).
+For example, with 14 CPUs and as many workers, the default 128 blocking
+threads, 1,000 tenants of which 8 are active, the local storage and catalog,
+and the default limits (`body_memory` 256 MiB, `body` 16 MiB, `inflated`
+64 MiB, no `url_fetch`):
+
+```text
+at rest    97 + 1.1 + (14 + 128 + 2 + 0) x 2.2 + 1,000 x 0.36   =   774.9 MiB
+requests   256 + 8 x 2 x 16 + 14 x (2 x 64 + 64)                = 3,200.0 MiB
+together   3,974.9 MiB, and with 25% added 4,968.6 MiB: LimitMEMLOCK=5G
+```
+
+The thread count is bounded: `limits.workers` (one for each CPU, at most 16)
+run the connections, and at most `limits.blocking_threads` (128) run the
+catalog and file work; a call that finds them all busy waits for one. Each
+thread's stack is locked. Lower `limits.blocking_threads` to lock less, or
+raise it for more stores at once at 2.2 MiB each. What the bound costs in speed is on
+[scale](@/docs/scale.md#threads-and-locked-memory).
+
+Each binary sets glibc's malloc to at most two arenas. glibc's own limit is
+eight for each CPU, and each arena past the main one reserves 64 MiB that
+the lock counts. A `MALLOC_ARENA_MAX`, or `glibc.malloc.arena_max` in
+`GLIBC_TUNABLES`, in the server's environment replaces that limit; each
+arena it allows past two adds 64 MiB to the sum above.
+
+The `VmLck` and `Threads` lines of the server's `/proc/<pid>/status` show
+what it locks and how many threads it runs; that file belongs to root,
+because the server forbids core dumps of itself. If the server cannot lock its memory at start, it stops with `memory cannot
+be locked`. Raise the limit, or lower the thread keys. A limit reached
+later, as the server grows, fails the allocation that reached it: raise the
+limit to the formula's sum.
+
+## Open tenants and their keys
+
+A tenant's Store holds its tenant key and its catalog's key in locked
+memory from the first request for the tenant, and a start opens every
+tenant's Store to check its keys. Unless bounded, every Store stays open
+until the server stops, so the locked memory grows with the tenants and
+every tenant's key stays in memory. `key_wrap.idle_close_after` closes a
+Store no request has used for a while, and `key_wrap.max_open_tenants`
+keeps at most that many open; a closed Store's keys are zeroed, and the
+next request opens it again. The purge sweep, the rotation warning and the
+pack run go through every tenant on each pass. That is no use of
+the tenant: a Store such a job opened closes as the job leaves it. The steps, the
+memory-lock limit and the measured costs are on
+[bound the open tenants](@/docs/bound-open-tenants.md).
+
+
+## Next
+
+- [Back up and restore](@/docs/backup-and-restore.md): the nightly job, and the restore.
+- [Troubleshooting](@/docs/troubleshooting.md): when something does not work.
+- [Command line](@/docs/command-line.md): every command.

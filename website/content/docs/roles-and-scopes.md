@@ -1,39 +1,37 @@
 +++
 title = "Roles, scopes and a tenant's role cap"
-description = "See which scope each role of a membership gives, read a membership's scopes, set the roles a tenant's memberships may be given, and find each change in the audit logs."
+description = "Limit what the administrator of a tenant may hand out: set the tenant's role cap, and see which scope each role stands for."
 weight = 41
 
 [extra]
 group = "how-to"
 +++
 
-A key holds scopes, and each route needs one scope. A membership holds
-roles, and each role gives one scope, so a membership's scopes are those of
-its roles. This how-to shows the scopes of a membership, and sets a role
-cap on a tenant: the roles a membership in that tenant may be given. Use a
-cap when a tenant must never have, for example, a user who deletes vCons or
-a tenant administrator, whoever grants the roles later.
+You let a customer or a department manage its own [tenant](@/docs/glossary.md#tenant). Its administrator can then make
+keys. With a **role cap** you say which kinds. This one allows only keys that read or administer, so a key that
+writes is refused:
 
-This is the second part of sign-in. As with
-[users and memberships](@/docs/users-and-memberships.md), no request is
-allowed by a membership yet: nobody can sign in as a user, and a membership's scopes
-let nobody do anything, until a later release adds a sign-in method. API keys work
-as before. Use these commands now to decide each tenant's roles, or leave
-them until sign-in is released.
+```text
+$ vcon-server tenant set-role-cap $TENANT --role reader --role tenant-admin
+$ curl https://vcon.example.com:8443/tenant/keys -H "Authorization: Bearer $ADMIN" -d '{"scopes":["write"],"label":"producer"}'
+422 https://vcon-server.com/problems/bad-scopes
+```
 
-The commands are new in 0.4.4; release 0.4.3 does not have them. CI runs
-every command on this page against a live server, after
-[getting started](@/docs/getting-started.md), and checks each answer.
+| The cap counts for | Today |
+|---|---|
+| keys that the tenant's administrator makes from now on | **yes**: [try it](@/docs/tenant-administration.md#keys-stay-within-the-tenant-s-role-cap) |
+| keys that exist already, and those you make with `key create` on the host | no |
+| [memberships](@/docs/glossary.md#role) of people in the tenant | the cap is kept, but nobody can sign in yet: [preview](@/docs/users-and-memberships.md) |
+
+A cap names roles, and a key has [scopes](@/docs/glossary.md#scope). Each role stands for one scope, and
+[the table below](#the-scope-each-role-gives) says which. The steps on this page set a cap and show its effect on a
+membership, because that needs no second key.
 
 ## Before you start
 
-- A server of release 0.4.4 or later, set up as in
-  [getting started](@/docs/getting-started.md), with the tenant `acme`. The
-  server may be running: every command here runs beside it.
-- A shell on the server's host, as an account that may run commands as the
-  server's account (`sudo -u vcon`). There is no route for a role cap: like
-  an operator key, it is set only on the host.
-- Nothing changes on any other system.
+- The server from [getting started](@/docs/getting-started.md), with its tenant `acme`. It may be running.
+- A shell on its host with `sudo`. There is no HTTP route for a cap: it is set only on the host, like an
+  [operator key](@/docs/glossary.md#operator-key).
 - One shell for every step: later steps use variables that earlier steps set.
 
 ```sh
@@ -223,9 +221,6 @@ See [audit log records](@/docs/audit-log-records.md) for every action.
 
 ## When a step fails
 
-- **`error: unrecognized subcommand 'set-role-cap'`:** the binary is
-  release 0.4.3 or older. The commands are new in 0.4.4:
-  [upgrade](@/docs/upgrading.md).
 - **`no tenant has this id`:** `tenant list` prints each tenant's id.
 - **`a role cap is one or more of reader, producer, records, legal,
   auditor and tenant-admin`:** a `--role` is not one of the six names, or
@@ -259,3 +254,8 @@ sudo -u vcon vcon-server tenant role-cap $ACME --config $CONFIG | jq -c .role_ca
 ```text
 null
 ```
+
+## Next
+
+- [Administer a tenant with a key](@/docs/tenant-administration.md): hand a tenant to its own administrator.
+- [Use keys and scopes](@/docs/keys-and-scopes.md): give each program its own key.

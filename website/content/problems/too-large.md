@@ -10,7 +10,7 @@ areas = ["store", "mcp"]
 ## What happened {#when}
 
 What you sent is larger than the server takes. Unless its configuration says
-otherwise, that is 16 MiB for a request, and 64 MiB for a compressed vCon after it is
+otherwise, that is 16 MiB for a request, and 64 MiB for a compressed [vCon](@/docs/glossary.md#vcon) after it is
 unpacked. Nothing was stored.
 
 Here are 17 million bytes:
@@ -37,7 +37,7 @@ Then it is not about the length:
 - **So many small values** that the server would need more than 64 MiB of memory for
   them, for example a list of a million numbers. This limit is fixed. Put the list
   into a file and name its address in the vCon, or put it into a `body` as text.
-- **A message to `POST /mcp`** that would need more memory than your tenant may use.
+- **A message to `POST /mcp`** that would need more memory than your [tenant](@/docs/glossary.md#tenant) may use.
   Send the vCon to `POST /vcons` instead.
 
 ### 2. A recording is inside the vCon

@@ -31,7 +31,6 @@ const PASSAGES: &[(&str, &str)] = &[
     ("configuration.md", "| Accept an `http://` address"),
     ("configuration.md", "| Accept an `http://` endpoint"),
     ("configuration.md", "an `http://` address:"),
-    ("configuration.md", "take an `http://` endpoint on any host"),
     ("configuration.md", "`allow_http = true` lets an `http://`"),
     ("openbao-transit.md", "\"http://<...>\" is plain HTTP; ...`"),
     (

@@ -9,7 +9,7 @@ areas = ["content"]
 
 ## What happened {#when}
 
-The vCon has a member or a value that the format does not define. That is allowed: it is an
+The [vCon](@/docs/glossary.md#vcon) has a member or a value that the format does not define. That is allowed: it is an
 extension. But the vCon has to say so, in the list `extensions`, so that a reader knows
 that there is something it may not understand. Nothing was stored.
 
@@ -72,7 +72,7 @@ jq '.extensions = ["example_crm"]' call.vcon | curl -sS -o /dev/null -w '%{http_
 
 ### 4. You cannot change the program
 
-A tenant can take members that are not listed, with a warning. Set `unlisted_members` to
+A [tenant](@/docs/glossary.md#tenant) can take members that are not listed, with a warning. Set `unlisted_members` to
 `accept`: see
 [members no draft defines](@/docs/storing-vcons.md#members-no-draft-defines). This helps
 for `4.1.3-members` and `2.5-member-name` only.

@@ -1,74 +1,38 @@
 +++
 title = "Set a listener's public origin for sessions"
-description = "Tell the server the origin browsers reach each listener at, so it can serve sessions: the configuration key, the restart, the checks a request by session passes, the refusals, and what to change in proxies and DNS."
-weight = 43
+description = "Preview: tell the server the address that browsers will use for it, so that it can keep sessions once people can sign in. Today there is no sign-in, so you can leave this out."
+weight = 48
 
 [extra]
-group = "how-to"
+group = "preview"
 +++
 
-A session is how a person's browser will be known to the server once
-sign-in exists: a cookie the page's script cannot read, in place of a key
-pasted into a page. The server refuses a request by session unless it
-comes from a page of the server's own. To tell, it compares the request
-with the listener's public origin, the scheme, host and port in the
-browser's address bar. The server cannot find that origin by itself, since
-a proxy or a port mapping may stand between the browser and the address in
-`listen`. This how-to sets the origin and checks each refusal.
+**This does nothing yet.** One day people will sign in to vcon-server with a browser, and the browser will hold a
+*session* in place of an API key. No way to sign in exists today, so no browser holds a session. Keys work without
+anything on this page.
 
-This is the fourth part of sign-in. The server now keeps sessions, serves
-`GET /session` and `POST /session/logout`, and ends a user's sessions when
-its roles change. No sign-in method exists yet, so no browser holds a
-session: the checks below show the refusals, which are what a server
-without a signed-in user can show. Passkeys and single sign-on, which a
-later release adds, will start sessions. Set the origin now to have the
-listener ready.
+You can prepare one thing: the *public origin*. That is the part of the address up to the port, as the browser shows it,
+such as `https://vcon.example.com:8443`. The server compares it with each request that comes with a session, and refuses
+one that another website has sent. It cannot find the origin by itself, because a proxy may stand in front of it.
 
-The keys and the routes are new in 0.4.4; release 0.4.3 does not have
-them. CI runs every command on this page against a live server, after
-[getting started](@/docs/getting-started.md), and checks each answer.
+Until you set it, the server refuses every request with a session:
 
-## What a request by session must carry
+```text
+{"status":403,"title":"The request does not come from this listener's own pages","type":"https://vcon-server.com/problems/bad-origin"}
+```
 
-| Request | Cookie `__Host-vcs_session` | Where it comes from | CSRF token |
-|---|---|---|---|
-| `GET /session` | yes | `Sec-Fetch-Site: same-origin`; `Origin`, when sent, equal to the public origin | none: the answer hands it to the page |
-| `POST /session/logout` | yes | `Origin` equal to the public origin | `X-CSRF-Token` |
-
-- **The cookie** is `Secure`, `HttpOnly` and `SameSite=Strict`, with
-  `Path=/` and no domain. The `__Host-` prefix has the browser refuse it
-  from any other host and from plain HTTP.
-- **No key:** a request that carries both an `Authorization` header and
-  the cookie is refused with
-  [`key-and-session`](@/problems/key-and-session.md) on every route of the
-  server. A script uses a key; a browser uses a session.
-- **The routes that take a key take no session yet.** A request with the
-  cookie alone is `401` on them, as any request with no key is.
-- **The limits:** a session ends when it has not been seen for 15 minutes,
-  and 8 hours after it started whatever was seen. A tenant's administrator
-  may set shorter limits for the tenant, `session.idle_seconds` and
-  `session.absolute_seconds`
-  ([administer a tenant with a key](@/docs/tenant-administration.md)); a
-  session takes the limits as they are when it starts.
-- **Ended at once:** a grant or removal of a role, or the deactivation of
-  the user, ends every session of that user. A change of a tenant's role
-  cap, or the removal of the tenant, ends every session in the tenant.
+After it, a request from the server's own page gets one step further. The answer is then `401`, because there is no
+session to find.
 
 ## Before you start
 
-- **A running server** of release 0.4.4 or later, set up as
-  [getting started](@/docs/getting-started.md) leaves it: its
-  configuration in `/etc/vcon-server/vcon-server.toml`, the tenant `acme`,
-  and the certificate authority's copy for clients in
-  `/usr/local/share/vcon-server/ca.pem`.
-- **A shell on the server's host**, with `sudo`. The configuration changes
-  and the server restarts, so every request waits or fails for the seconds
-  the restart takes.
+- **The server** from [getting started](@/docs/getting-started.md), with its tenant `acme`, and a shell on its host with
+  `sudo`. The configuration changes and the server restarts. Requests
+  wait or fail for the few seconds that takes.
 - **The origin browsers use**, written as the address bar shows it:
   `https://`, the host in lower case, and the port unless it is 443, with
   no path and no `/` at the end. This page uses
   `https://vcon.example.com:8443`.
-- `curl` and `jq` on that machine.
 - **Changes on other systems:**
   - A reverse proxy in front of the server must pass the browser's
     `Cookie`, `Origin` and `Sec-Fetch-Site` request headers and the
@@ -80,21 +44,25 @@ them. CI runs every command on this page against a live server, after
     `operator.public_origin`: a browser keeps a cookie by host and not by
     port, so the server refuses two public origins on one host.
   - A firewall needs no new rule: sessions use the listeners' own ports.
-- One shell for the steps: later steps use variables that earlier steps set.
+- **One shell for the steps.** Later steps use variables that earlier steps set. `export CURL_CA_BUNDLE=…` tells
+  `curl` which certificate to trust. Leave it out if yours comes from a public authority.
 
 ## Steps
 
-1. Set the variables the steps use, and make an operator key and a tenant
+1. Set the variables the steps use, and make an [operator key](@/docs/glossary.md#operator-key) and a tenant
    key to check with. `key create` runs beside the server. `COOKIE` is a
    session cookie as a browser sends it, with an id no session has:
 
    ```sh
    CONFIG=/etc/vcon-server/vcon-server.toml
-   CA=/usr/local/share/vcon-server/ca.pem
+   export CURL_CA_BUNDLE=/usr/local/share/vcon-server/ca.pem
    URL=https://vcon.example.com:8443
-   TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG | jq -r 'select(.name == "acme") | .id')
-   KEY_OPS=$(sudo -u vcon vcon-server key create --operator --label origin-ops --config $CONFIG | jq -r .token)
-   KEY_READ=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --label origin-read --config $CONFIG | jq -r .token)
+   TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG \
+     | jq -r 'select(.name == "acme") | .id')
+   KEY_OPS=$(sudo -u vcon vcon-server key create --operator \
+     --label origin-ops --config $CONFIG | jq -r .token)
+   KEY_READ=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read \
+     --label origin-read --config $CONFIG | jq -r .token)
    COOKIE=__Host-vcs_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
    ```
 
@@ -102,7 +70,7 @@ them. CI runs every command on this page against a live server, after
    request by session, whatever it carries:
 
    ```sh
-   curl -sS --cacert $CA "$URL/session" -H "Cookie: $COOKIE" -H 'Sec-Fetch-Site: same-origin'; echo
+   curl -sS "$URL/session" -H "Cookie: $COOKIE" -H 'Sec-Fetch-Site: same-origin'; echo
    ```
 
    ```text
@@ -121,21 +89,17 @@ them. CI runs every command on this page against a live server, after
    <!-- docs-test: only systemd -->
    ```sh
    sudo systemctl restart vcon-server
-   timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+   timeout 30 sh -c 'until curl -s -o /dev/null https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
    ```
 
    ```text
    answering
    ```
 
-   Or, without systemd, stop it and start it again. `vcon-server stop` is
-   since 0.6.1; with 0.6.0 or earlier, stop the server with
-   `sudo kill -TERM "$(pidof vcon-server)"` and wait until
-   `pidof vcon-server` prints nothing.
+   Or, without systemd, stop it and start it again:
 
    <!-- docs-test: only no-systemd -->
    ```sh
-   # since 0.6.1
    sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
    ```
 
@@ -160,8 +124,8 @@ Its cookie names no session, so the answer is `401`, with the header that
 removes the cookie from the browser:
 
 ```sh
-curl -sS --cacert $CA "$URL/session" -H "Cookie: $COOKIE" -H 'Sec-Fetch-Site: same-origin'; echo
-curl -sS -o /dev/null -D - --cacert $CA "$URL/session" -H "Cookie: $COOKIE" -H 'Sec-Fetch-Site: same-origin' | grep -i '^set-cookie' | tr -d '\r'
+curl -sS "$URL/session" -H "Cookie: $COOKIE" -H 'Sec-Fetch-Site: same-origin'; echo
+curl -sS -o /dev/null -D - "$URL/session" -H "Cookie: $COOKIE" -H 'Sec-Fetch-Site: same-origin' | grep -i '^set-cookie' | tr -d '\r'
 ```
 
 ```text
@@ -173,8 +137,8 @@ The same request from another site, or from a script that sets no
 `Sec-Fetch-Site`, is refused before the cookie is looked at:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA "$URL/session" -H "Cookie: $COOKIE" -H 'Sec-Fetch-Site: cross-site'
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA "$URL/session" -H "Cookie: $COOKIE"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/session" -H "Cookie: $COOKIE" -H 'Sec-Fetch-Site: cross-site'
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/session" -H "Cookie: $COOKIE"
 ```
 
 ```text
@@ -187,8 +151,8 @@ listener's own passes, and the answer is again that of a cookie with no
 session:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA -X POST "$URL/session/logout" -H "Cookie: $COOKIE" -H 'Origin: https://other.example.net'
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA -X POST "$URL/session/logout" -H "Cookie: $COOKIE" -H "Origin: $URL"
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST "$URL/session/logout" -H "Cookie: $COOKIE" -H 'Origin: https://other.example.net'
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST "$URL/session/logout" -H "Cookie: $COOKIE" -H "Origin: $URL"
 ```
 
 ```text
@@ -200,8 +164,8 @@ A key and the cookie together are refused on every route, with a valid key
 too. The key alone still works:
 
 ```sh
-curl -sS --cacert $CA "$URL/key" -H "Authorization: Bearer $KEY_READ" -H "Cookie: $COOKIE"; echo
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA "$URL/key" -H "Authorization: Bearer $KEY_READ"
+curl -sS "$URL/key" -H "Authorization: Bearer $KEY_READ" -H "Cookie: $COOKIE"; echo
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/key" -H "Authorization: Bearer $KEY_READ"
 ```
 
 ```text
@@ -212,7 +176,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA "$URL/key" -H "Authorizat
 The cookie alone opens no route that takes a key:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA "$URL/vcons" -H "Cookie: $COOKIE" -H "Origin: $URL"
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" -H "Cookie: $COOKIE" -H "Origin: $URL"
 ```
 
 ```text
@@ -224,7 +188,7 @@ Each refusal above is counted in the admin
 record for each status and minute:
 
 ```sh
-curl -sS --cacert $CA "$URL/admin/audit?limit=1000" -H "Authorization: Bearer $KEY_OPS" \
+curl -sS "$URL/admin/audit?limit=1000" -H "Authorization: Bearer $KEY_OPS" \
   | jq -c 'select(.action == "auth_failed" and .actor == "" and .status != 401) | {action, status}' | sort -u
 ```
 
@@ -273,19 +237,17 @@ Restart, under systemd:
 <!-- docs-test: only systemd -->
 ```sh
 sudo systemctl restart vcon-server
-timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+timeout 30 sh -c 'until curl -s -o /dev/null https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
 ```
 
 ```text
 answering
 ```
 
-Or, without systemd, with `vcon-server stop` (since 0.6.1; with 0.6.0 or
-earlier, as in step 3):
+Or, without systemd:
 
 <!-- docs-test: only no-systemd -->
 ```sh
-# since 0.6.1
 sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
 ```
 
@@ -304,12 +266,38 @@ sudo -u vcon vcon-server serve --config /etc/vcon-server/vcon-server.toml
 ```
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA "$URL/session" -H "Cookie: $COOKIE" -H 'Sec-Fetch-Site: same-origin'
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/session" -H "Cookie: $COOKIE" -H 'Sec-Fetch-Site: same-origin'
 ```
 
 ```text
 403
 ```
+
+## What a request by session must carry
+
+| Request | Cookie `__Host-vcs_session` | Where it comes from | CSRF token |
+|---|---|---|---|
+| `GET /session` | yes | `Sec-Fetch-Site: same-origin`; `Origin`, when sent, equal to the public origin | none: the answer hands it to the page |
+| `POST /session/logout` | yes | `Origin` equal to the public origin | `X-CSRF-Token` |
+
+- **The cookie** is `Secure`, `HttpOnly` and `SameSite=Strict`, with
+  `Path=/` and no domain. The `__Host-` prefix has the browser refuse it
+  from any other host and from plain HTTP.
+- **No key:** a request that carries both an `Authorization` header and
+  the cookie is refused with
+  [`key-and-session`](@/problems/key-and-session.md) on every route of the
+  server. A script uses a key; a browser uses a session.
+- **The routes that take a key take no session yet.** A request with the
+  cookie alone is `401` on them, as any request with no key is.
+- **The limits:** a session ends when it has not been seen for 15 minutes,
+  and 8 hours after it started whatever was seen. A [tenant](@/docs/glossary.md#tenant)'s administrator
+  may set shorter limits for the tenant, `session.idle_seconds` and
+  `session.absolute_seconds`
+  ([administer a tenant with a key](@/docs/tenant-administration.md)); a
+  session takes the limits as they are when it starts.
+- **Ended at once:** a grant or removal of a role, or the deactivation of
+  the user, ends every session of that user. A change of a tenant's [role
+  cap](@/docs/glossary.md#role), or the removal of the tenant, ends every session in the tenant.
 
 ## When a step fails
 
@@ -335,9 +323,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA "$URL/session" -H "Cookie
   operator listener a host name of its own.
 - **`` unknown field `public_origin`, expected one of ... ``:** the line is
   under a `[table]`, whose keys the message lists. Move it above the first
-  table, or, for the operator listener's, into `[operator]`. Release 0.4.3
-  and earlier do not have the key at all: [upgrade](@/docs/upgrading.md) to
-  0.4.4 or later.
+  table, or, for the operator listener's, into `[operator]`.
 - **The key seems to be ignored:** the line is under `[operator]`, where it
   is the operator listener's origin. Move it above the first table.
 - **`duplicate key`:** the line is there twice. Take one out.
@@ -351,4 +337,10 @@ for id in $(sudo -u vcon vcon-server key list --config $CONFIG \
   | jq -r 'select(.label == "origin-ops" or .label == "origin-read") | .id'); do
   sudo -u vcon vcon-server key revoke "$id" --config $CONFIG
 done
+unset CURL_CA_BUNDLE
 ```
+
+## Next
+
+- [Add users and memberships](@/docs/users-and-memberships.md): the other half of the preparation.
+- [Use keys and scopes](@/docs/keys-and-scopes.md): what works today.

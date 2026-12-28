@@ -1199,8 +1199,8 @@ fn two_rolled_back_tenants_are_counted_body() {
     );
 }
 
-// An anchor line cut by a crash or a failed write (TLA+ finding 1): the
-// next line is written after the last whole one, never onto the cut one.
+// An anchor line cut by a crash or a failed write (the model's FixTornTail):
+// the next line is written after the last whole one, never onto the cut one.
 
 /// Ticks one line into a new anchor file, appends `cut` to it as a crash
 /// part way through a line leaves it, ticks again and answers the file's
@@ -1367,8 +1367,8 @@ fn a_long_cut_line_with_no_newline_at_all_is_dropped() {
     );
 }
 
-// A tenant the start cannot read (TLA+ finding 2): refused as unchecked
-// until an open reads it, never served unchecked.
+// A tenant the start cannot read (the model's FixUnreadable): refused as
+// unchecked until an open reads it.
 
 /// Makes tenant `id`'s catalog unreadable, its Store forgotten; answers
 /// the catalog's files as they were, to put back.
@@ -1519,8 +1519,8 @@ fn a_tenant_not_covered_is_whole_without_being_read() {
     );
 }
 
-// A log checkpoint no server checkpoint covers (TLA+ finding 3): the next
-// tick covers it, even when every log is idle by then.
+// A log checkpoint no server checkpoint covers (the model's FixIdleCover):
+// the next tick covers it, even when every log is idle by then.
 
 /// A tenant checkpoint made as a tick makes it, with no server
 /// checkpoint after it: what a crash between the two commits leaves.
@@ -1620,7 +1620,7 @@ fn a_tick_whose_failed_log_keeps_its_entry_makes_no_server_checkpoint() {
 }
 
 // The anchor's newest line against server.sqlite's checkpoint of the same
-// n, when server.sqlite is ahead of the file (TLA+ finding 4).
+// n, when server.sqlite is ahead of the file (the model's FixAnchorChain).
 
 /// An anchor file whose newest line is server checkpoint 1's, and a
 /// server.sqlite one checkpoint ahead of it (the line of 2 never reached
@@ -1764,15 +1764,12 @@ fn the_anchor_files_directory_is_its_parent_or_the_current_one() {
     );
 }
 
-// A tenant ahead of the covered checkpoint that does not hold it (TLA+
-// finding 6): two restores, the first one unseen.
+// A tenant ahead of the covered checkpoint must hold it (the model's
+// FixTenantChain).
 
 #[test]
 fn a_tenant_restored_twice_ahead_without_the_covered_checkpoint_differs() {
-    // TLC's trace, one tenant: (1) records and a checkpoint the crash
-    // leaves uncovered; (2) the catalog put back to the copy before them,
-    // unseen since nothing covered them; (3) a tick checkpoints that copy
-    // and covers it; (4) the catalog put back to the copy of step 1.
+    // The model's trace, one tenant, with two copies put back.
     let f = fixture();
     let id = made(&f, "acme");
     let dir = f.tenants_dir().join(id.to_string());

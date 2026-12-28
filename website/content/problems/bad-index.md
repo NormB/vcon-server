@@ -9,7 +9,7 @@ areas = ["content"]
 
 ## What happened {#when}
 
-Inside a vCon, one part names another by its number: `"parties": [0, 1]` in a recording
+Inside a [vCon](@/docs/glossary.md#vcon), one part names another by its number: `"parties": [0, 1]` in a recording
 means the first and the second entry of `parties`. A number here is not a whole number, or
 there is no entry with it. Nothing was stored.
 

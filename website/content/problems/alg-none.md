@@ -16,8 +16,8 @@ sign_it "$(small 51)" '{"alg": "RS256", "uuid": "01a0c3f2-7b1e-8d4a-9c21-5e7f0a1
 
 ## What happened {#when}
 
-`alg` names the method with which a vCon was signed, and here it is `none`. So it looks like a
-signed vCon, and nobody signed it. The vCon format does not allow that from version 0.5.0 on.
+`alg` names the method with which a [vCon](@/docs/glossary.md#vcon) was signed, and here it is `none`. So it looks like a
+[signed vCon](@/docs/glossary.md#signed-vcon), and nobody signed it. The vCon format does not allow that from version 0.5.0 on.
 Nothing was stored.
 
 ```sh

@@ -9,7 +9,7 @@ areas = ["content"]
 
 ## What happened {#when}
 
-Single words can be taken out of a vCon, for example the number of a bank account. In the
+Single words can be taken out of a [vCon](@/docs/glossary.md#vcon), for example the number of a bank account. In the
 text there is then `__REDACTED_REF_1`, and the list `redacted_strings` says what kind of
 data number 1 was. An entry in this list is not right. Nothing was stored.
 

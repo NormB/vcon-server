@@ -19,7 +19,7 @@ rm large.vcon answer-*
 
 ## What happened {#when}
 
-AI agents were calling tools of the server over MCP, and as many calls as the server runs at the
+AI agents were calling tools of the server over [MCP](@/docs/glossary.md#mcp), and as many calls as the server runs at the
 same time were running already: 100, unless the operator set another number. This one was
 refused at once. It did not run, and it does not wait in a queue.
 
@@ -46,7 +46,7 @@ The refusal comes in the member `error` of the MCP answer. The HTTP answer aroun
 
 1. **Wait a second and call again.** If it is refused again, wait twice as long each time.
 2. **Look for an agent that sends many calls together.** Let it make one after the other.
-   `vcon_list` gives many vCons in one call.
+   `vcon_list` gives many [vCons](@/docs/glossary.md#vcon) in one call.
 3. **If it happens on a normal day,** the operator raises `mcp.concurrent` and restarts the
    server. Each call that runs holds its answer in memory. See
    [the configuration](@/docs/configuration.md).

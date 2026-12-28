@@ -54,7 +54,7 @@ Write the media type of the file, not the end of its name:
 | JSON | `application/json` |
 | PDF | `application/pdf` |
 
-These are the names that the vCon draft uses for recordings. Others, such as `audio/wav`,
+These are the names that the [vCon](@/docs/glossary.md#vcon) draft uses for recordings. Others, such as `audio/wav`,
 are stored with a warning.
 
 ## How to see that it is repaired

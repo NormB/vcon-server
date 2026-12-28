@@ -22,7 +22,7 @@ sudo rm /etc/vcon-server/trusted-keys.jwks
 
 ## What happened {#when}
 
-The operator of this server decided that it takes only vCons that somebody he trusts has signed.
+The operator of this server decided that it takes only [vCons](@/docs/glossary.md#vcon) that somebody he trusts has signed.
 This one has no signature. Nothing was stored.
 
 ```sh
@@ -42,7 +42,7 @@ curl -sS "$URL/vcons" -H "Authorization: Bearer $KEY" -H "Content-Type: applicat
 
 ### 1. The signed file is another one
 
-Many programs write the signed vCon into a second file. A signed vCon begins with `payload` or
+Many programs write the [signed vCon](@/docs/glossary.md#signed-vcon) into a second file. A signed vCon begins with `payload` or
 `signatures`:
 
 ```sh
@@ -55,7 +55,7 @@ jq -c keys signed.vcon
 
 ### 2. The producer does not sign
 
-Switch it on in the producer, or sign before you send. Give the public key or the certificate of
+Switch it on in the [producer](@/docs/glossary.md#producer), or sign before you send. Give the public key or the certificate of
 the signer to the operator of the server: he puts it into the list of keys that he trusts.
 
 ### 3. The server should take unsigned vCons too

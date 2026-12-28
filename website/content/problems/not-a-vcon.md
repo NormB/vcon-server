@@ -10,7 +10,7 @@ no_example = "This page has no example. No request brings this answer in the pre
 
 ## What happened {#when}
 
-The part of the server that reads vCons refused what you sent, for a reason that the server
+The part of the server that reads [vCons](@/docs/glossary.md#vcon) refused what you sent, for a reason that the server
 has no name for. Nothing was stored.
 
 In the present release every reason has a name. This one is there for the time after an

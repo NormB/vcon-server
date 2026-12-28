@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # SPDX-FileCopyrightText: The vcon-server contributors
 """Checks the audit chain model with TLC: the translation is current, the
-model passes with the proposed fixes, the code as written fails on each
-finding, every witness of reachability fails, and every planted bug in a
-copy of the model fails the property it breaks.
+model of the code as written passes, it fails without each rule that a Fix*
+constant stands for, every witness of reachability fails, and every planted
+bug in a copy of the model fails the property it breaks.
 
 Usage: python3 -I docs/formal/check.py --tools <dir> [--only NAME ...] [--list]
 
@@ -46,8 +46,7 @@ BASE = {
     "MaxRestores": "1",
     "MaxFaults": "1",
     "Faults": ALL_FAULTS,
-    # The code as written: feat/audit-chain's F6 holds every fix
-    # (F1, F2, F3, F4 and F6, named as in README.md).
+    # The code as written keeps every rule (README.md names them).
     "FixTornTail": "TRUE",
     "FixUnreadable": "TRUE",
     "FixIdleCover": "TRUE",
@@ -55,13 +54,12 @@ BASE = {
     "FixTenantChain": "TRUE",
 }
 
-# The bounds findings 4 and 6 need: two restores, one tenant.
+# The bounds of FixAnchorChain and FixTenantChain: two restores, one tenant.
 TWO_RESTORES = dict(Faults='{"lost", "torn"}', MaxFaults="2", MaxRestores="2",
                     MaxCrashes="2", MaxAdmin="0", Tenants='{"t1"}')
 
-# The code of 3a, before the four fixes: each finding stays a
-# check, so a change that brings one back is seen.
-AS_3A = {
+# The model without the rules, so a change that drops one is seen.
+NO_RULES = {
     "FixTornTail": "FALSE",
     "FixUnreadable": "FALSE",
     "FixIdleCover": "FALSE",
@@ -94,65 +92,62 @@ RUNS = [
     # Two tenants, two restores, every fault kind.
     run("code-as-written-two-restores-two-tenants", PROPERTIES, "pass",
         dict(MaxRestores="2")),
-    # Finding 6 (found on F4, before F6): kept as a check.
+    # One rule left out.
     run(
-        "f4-two-restores",
+        "without-tenant-chain",
         ["RolledBackNeverServed"],
         "RolledBackNeverServed",
         dict(TWO_RESTORES, FixTenantChain="FALSE"),
-        note="finding 6: a tenant from another branch of its history, ahead of its entry",
+        note="without FixTenantChain",
     ),
-    # 3a, every fault but a torn anchor line, the properties it
-    # kept.
+    # Without the rules, what holds under every fault but a torn line.
     run(
-        "3a-kept",
+        "without-rules-kept",
         ["TypeOK", "NoFalseRefusal", "CrashNeverLooksRolledBack", "ServerRollbackNeverServed"],
         "pass",
-        dict(AS_3A, Faults='{"lost", "cpFail", "srvFail", "unreadable"}'),
-        note="properties 3a kept under every fault but a torn line",
+        dict(NO_RULES, Faults='{"lost", "cpFail", "srvFail", "unreadable"}'),
     ),
     run(
-        "3a-torn-anchor-missed",
+        "without-torn-tail-server",
         ["ServerRollbackNeverServed"],
         "ServerRollbackNeverServed",
-        dict(AS_3A, Faults='{"torn"}'),
-        note="finding 1: a torn line also hides a restored server.sqlite",
+        dict(NO_RULES, Faults='{"torn"}'),
+        note="without FixTornTail",
     ),
-    # 3a, one finding per run.
     run(
-        "3a-torn-anchor",
+        "without-torn-tail",
         ["CrashNeverLooksRolledBack"],
         "CrashNeverLooksRolledBack",
-        dict(AS_3A, Faults='{"torn"}'),
-        note="finding 1: a torn anchor line, then the next append",
+        dict(NO_RULES, Faults='{"torn"}'),
+        note="without FixTornTail",
     ),
     run(
-        "3a-torn-anchor-exact",
+        "without-torn-tail-exact",
         ["AnchorCheckExact"],
         "AnchorCheckExact",
-        dict(AS_3A, Faults='{"torn"}'),
-        note="finding 1 seen as the anchor check's answer",
+        dict(NO_RULES, Faults='{"torn"}'),
+        note="without FixTornTail",
     ),
     run(
-        "3a-unreadable",
+        "without-unreadable",
         ["RolledBackNeverServed"],
         "RolledBackNeverServed",
-        dict(AS_3A, Faults='{"unreadable"}'),
-        note="finding 2: a tenant the start could not read is served",
+        dict(NO_RULES, Faults='{"unreadable"}'),
+        note="without FixUnreadable",
     ),
     run(
-        "3a-idle-cover",
+        "without-idle-cover",
         ["CoveredAfterCleanTick"],
         "CoveredAfterCleanTick",
-        dict(AS_3A, Faults="{}"),
-        note="finding 3: a crash before the server checkpoint, then idle logs",
+        dict(NO_RULES, Faults="{}"),
+        note="without FixIdleCover",
     ),
     run(
-        "3a-anchor-fork",
+        "without-anchor-chain",
         ["AnchorCheckExact"],
         "AnchorCheckExact",
         dict(
-            AS_3A,
+            NO_RULES,
             Faults='{"lost"}',
             MaxFaults="2",
             MaxRestores="2",
@@ -161,21 +156,21 @@ RUNS = [
             MaxAdmin="0",
             **ONE_TENANT,
         ),
-        note="finding 4: server.sqlite from another branch of its history, ahead of the anchor",
+        note="without FixAnchorChain",
     ),
-    # Each fix alone closes its finding.
-    run("fix-torn-alone", ["CrashNeverLooksRolledBack", "AnchorCheckExact"], "pass",
-        dict(AS_3A, Faults='{"torn"}', FixTornTail="TRUE")),
-    run("fix-unreadable-alone", ["RolledBackNeverServed", "NoFalseRefusal"], "pass",
-        dict(AS_3A, Faults='{"unreadable"}', FixUnreadable="TRUE")),
-    run("fix-idle-alone", ["CoveredAfterCleanTick"], "pass",
-        dict(AS_3A, Faults="{}", FixIdleCover="TRUE")),
-    run("fix-anchor-chain-alone", ["AnchorCheckExact", "ServerRollbackNeverServed"], "pass",
-        dict(AS_3A, Faults='{"lost"}', MaxFaults="2", MaxRestores="2", MaxCrashes="2",
+    # Each rule alone holds what it is for.
+    run("rule-torn-tail", ["CrashNeverLooksRolledBack", "AnchorCheckExact"], "pass",
+        dict(NO_RULES, Faults='{"torn"}', FixTornTail="TRUE")),
+    run("rule-unreadable", ["RolledBackNeverServed", "NoFalseRefusal"], "pass",
+        dict(NO_RULES, Faults='{"unreadable"}', FixUnreadable="TRUE")),
+    run("rule-idle-cover", ["CoveredAfterCleanTick"], "pass",
+        dict(NO_RULES, Faults="{}", FixIdleCover="TRUE")),
+    run("rule-anchor-chain", ["AnchorCheckExact", "ServerRollbackNeverServed"], "pass",
+        dict(NO_RULES, Faults='{"lost"}', MaxFaults="2", MaxRestores="2", MaxCrashes="2",
              MaxAdmin="0", FixAnchorChain="TRUE", **ONE_TENANT)),
 ]
 
-# Witnesses: in the fixed model each must be violated, so the passing run
+# Witnesses: in the model of the code each must be violated, so the passing run
 # is not passing because nothing happens.
 WITNESSES = [
     "NeverRefusesATenant",
@@ -187,7 +182,7 @@ WITNESSES = [
 for w in WITNESSES:
     RUNS.append(run("witness-" + w, [w], w))
 
-# Planted bugs, each in a copy of the model with every fix on. (old, new):
+# Planted bugs, each in a copy of the model with every rule on. (old, new):
 # old must occur exactly once in the model.
 PLANTED = [
     (
@@ -446,9 +441,9 @@ def one(tools, r, workers):
     )
     ok = got == r["expect"]
     print(f"{'ok  ' if ok else 'FAIL'} {r['name']}: expected {r['expect']}, got {got} ({detail})")
-    # A finding's counterexample is printed every run; another run's only
-    # when it is not what was expected.
-    if got == "error" or (not ok) or r["note"].startswith("finding"):
+    # The counterexample of a run without a rule is printed every time;
+    # another run's only when it is not what was expected.
+    if got == "error" or (not ok) or r["note"].startswith("without"):
         body = text[text.find("Error:"):] if "Error:" in text else text[-4000:]
         print(body[:30000])
     return ok

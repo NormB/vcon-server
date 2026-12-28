@@ -1,6 +1,6 @@
 +++
 title = "Use a server from another machine"
-description = "Store, read, list, check and compare vCons on a vcon-server from another machine with the program vcon-client: its settings, each command, how a stopped run goes on, what verify proves, and the exit codes."
+description = "Store a folder of vCon files on your server from any Linux machine with one command, go on after an error, read them back, and compare your files with the server's."
 weight = 19
 
 [extra]
@@ -8,54 +8,46 @@ group = "how-to"
 recording_law = true
 +++
 
-`vcon-client` is one small program. It stores vCons on a running vcon-server,
-reads them back, lists them, checks them before they are sent, and compares
-your files with what the server holds. The machine it runs on needs no server,
-no data directory and no locked memory. It is a [Rust library](#the-library)
-too.
+`vcon-client` is a small program for the machine that has the vCon files. This command stores a
+whole folder of them on your server:
 
-It is for this vcon-server, `github.com/NormB/vcon-server`. It does not work
-with the Conserver, the vcon-server of
-[vcon-dev](https://github.com/vcon-dev/vcon-server), whose API differs. It has
-no command that administers a server, replaces a vCon or deletes one.
+<!-- page-test: skip shown again below, as a step -->
+```sh
+vcon-client --client ~/.config/vcon-client/client.toml store calls
+```
 
-The program is new in release 0.6.6. A test runs the commands of this page,
-from top to bottom, against a server.
+It tries again when the network fails, and goes on after a file that the server refuses. The same
+program reads vCons back, lists them, checks them before you send them, and compares your files
+with what the server has. The machine needs no server and no special rights.
+
+It works with this server only, and not with the [Conserver](@/docs/glossary.md#conserver), which has another API. It has
+no command that deletes or replaces a vCon.
 
 ## Before you start
 
-- A running server that this machine reaches by the name in its certificate.
+- **The program.** [Install the client](@/docs/install.md#install-the-client) on this machine. You
+  also need `jq` for the examples.
+- **A server that this machine reaches** by the name in its certificate.
   [Getting started](@/docs/getting-started.md) sets one up.
-- Linux or another Unix, and the program. From 0.7.2 each release has it for
-  Linux on x86_64 and aarch64, as a Debian package and as an archive:
-  [install the client](@/docs/install.md#install-the-client). Or build it with
-  Rust 1.99 or later from a checkout of the tag `v0.6.6` or later of
-  [the repository](https://github.com/NormB/vcon-server), and put
-  `target/release/vcon-client` on your `PATH`:
-
-  <!-- page-test: skip the test has the program already -->
-  ```sh
-  cargo build --release --locked -p vcon-client
-  ```
-
-- A tenant key with the `write` scope to store, and with `read` to read, list
-  and compare. On the server's host, with the tenant's id in `$TENANT`:
+- **A key** with the [scopes](@/docs/glossary.md#scope) `write`, to store, and `read`, to read and compare. Make it on the
+  server's host:
 
   <!-- page-test: skip runs on the server's host -->
   ```sh
+  CONFIG=/etc/vcon-server/vcon-server.toml
+  TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG \
+    | jq -r 'select(.name == "acme") | .id')
   sudo -u vcon vcon-server key create --tenant "$TENANT" --scope write --scope read \
-    --label client-1 --config /etc/vcon-server/vcon-server.toml | jq -r .token
+    --label client-1 --config $CONFIG | jq -r .token
   ```
 
-- The file of the certificate authority, when this machine does not trust it
-  already: for the certificate of getting started,
-  `/usr/local/share/vcon-server/ca.pem`, copied from the server.
-- `jq`, for the examples below.
+- **The server's certificate file,** if this machine does not trust it already. Copy
+  `/usr/local/share/vcon-server/ca.pem` from the server to the same place here.
 
 ## Say where the server is
 
-Put the token in a file that only you can read. Make the file first, then
-paste the token into it with an editor:
+Put the key into a file that only you can read. Make the file first, and then paste the key into
+it with an editor:
 
 ```sh
 install -d -m 0700 ~/.config/vcon-client
@@ -63,10 +55,8 @@ touch ~/.config/vcon-client/client.token
 chmod 600 ~/.config/vcon-client/client.token
 ```
 
-Then write the client file. It is the file that
-[`vcon-server tui`](@/docs/tui.md) and
-[`vcon-server mcp`](@/docs/command-line.md#mcp-for-an-ai-agent) read, so one file
-serves all three:
+Then write the client file. It says where the server is, where the key is, and which certificate
+to trust:
 
 ```sh
 cat > ~/.config/vcon-client/client.toml <<EOF
@@ -76,58 +66,29 @@ ca = "/usr/local/share/vcon-server/ca.pem"
 EOF
 ```
 
-The address is `https`, also for a server on this machine: `http://` is always
-refused, before the key is read. Any local program can take the port while the
-server is down, and a container or an SSH tunnel makes "the same machine"
-uncertain.
-
-Leave `ca` out to trust the authorities of the system. For a server
-whose certificate the system does not trust, `ca` names the file of its
-certificate authority, such as the `ca.pem` of getting started.
-`tls_profile = "approved"` leaves out the two algorithms no NIST standard
-approves ([the coming default](@/docs/post-quantum-tls.md#the-coming-default)),
-and `tls_profile = "cnsa2"` connects to a server with the
-[CNSA 2.0 profile](@/docs/cnsa2-tls.md). Since release 0.7.1,
-`allow_classical_tls = false` refuses a server without a post-quantum key
-exchange
-([refuse a classical key exchange](@/docs/post-quantum-tls.md#refuse-a-classical-key-exchange)).
-
-Each setting is an option too, which wins over the file: `--url`,
-`--key-file`, `--ca`, `--tls-profile`, and `--no-classical-tls` or
-`--allow-classical-tls`. `--key-fd 3` reads the key from an
-open file descriptor, for a key in a secret store. No option takes the key
-itself: other users could see it in the list of processes. A key file that
-other users can read is refused, as the server refuses its own.
-
-## Check a vCon before you send it
-
-`check` needs no network and no key. It holds each file to
-[the rules of the server](@/docs/storing-vcons.md#what-is-checked), and refuses
-in the server's words:
-
-```sh
-mkdir calls
-cat > calls/one.vcon <<'EOF'
-{"vcon": "0.5.0", "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
- "created_at": "2026-10-23T00:00:00Z", "parties": [{"tel": "tel:+12025550142"}]}
-EOF
-vcon-client check calls/one.vcon | jq -c '{result, form, syntax}'
-```
-
-```text
-{"result":"ok","form":"unsigned","syntax":"0.5.0"}
-```
-
-The rules are those of the program's own release; an older or a newer server can
-have others. `check` cannot know what only the server knows: whether the uuid is taken, the
-tenant's settings, and the keys the server trusts. When the server or the
-tenant is set to take more, say so with `--supports <extension>`,
-`--allow unversioned` or `--allow unlisted-members`.
+The address starts with `https`, also
+for a server on this machine: `http://` is always refused. Leave out the line `ca` if the
+certificate comes from a public authority. The terminal program
+[`vcon-server tui`](@/docs/tui.md) and
+[`vcon-server mcp`](@/docs/command-line.md#mcp-for-an-ai-agent) read the same file.
+[More settings](#settings) are below.
 
 ## Store a folder
 
+Make a folder with two small vCons, or use your own files:
+
 ```sh
+mkdir calls
+cat > calls/one.vcon <<'END'
+{"vcon": "0.5.0", "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
+ "created_at": "2026-10-23T00:00:00Z", "parties": [{"tel": "tel:+12025550142"}]}
+END
 sed 's/bc46/bc47/' calls/one.vcon > calls/two.vcon
+```
+
+Store them. `--journal` keeps a list of what the server has confirmed:
+
+```sh
 vcon-client --client ~/.config/vcon-client/client.toml \
   store calls --journal calls.journal 2> report.json | jq -r .result
 jq -c '{result, stored, refused}' report.json
@@ -139,22 +100,18 @@ stored
 {"result":"ok","stored":2,"refused":0}
 ```
 
-`store` takes files, folders, and `-` for standard input. Of a folder it takes
-the files that end in `.vcon`, `.json`, `.vcon.gz` or `.json.gz` and do not
-start with a dot. It does not enter subfolders, and counts the other entries
-as `ignored`. A vCon that the server refuses, or that is `damaged` on the
-server's disk, does not stop the others.
+There is one line for each vCon, on standard output. The last line of standard error is the
+report. Each is a JSON object. Every command answers this way, but `get`, which writes the vCon
+itself.
 
-**Output.** Results go to standard output, one JSON object a line. The last
-line of standard error is the report, one JSON object. So it is for every
-command, but `get`, whose standard output is the vCon itself.
+Of a folder, `store` takes the files that end in `.vcon`, `.json`, `.vcon.gz` or `.json.gz`. It
+does not go into subfolders, and it counts everything else as `ignored`. You can also name files,
+or `-` for standard input. A vCon that the server refuses does not stop the others.
 
 ## Go on after an error
 
-Run the same command again. The report of a `store` that did not do everything
-holds it, with its options, as `run_again`. Nothing is stored twice: the server
-answers the same bytes with the version it has, also when the first answer was
-lost on the way.
+Run the same command again. Nothing is stored twice, also when the first answer was lost on the
+way. The report holds the command for you, as `run_again`:
 
 ```sh
 vcon-client --client ~/.config/vcon-client/client.toml \
@@ -166,20 +123,16 @@ in-journal
 in-journal
 ```
 
-The journal saves the second sending. It is a text file with a line for each
-vCon the server has confirmed: the SHA-256 of its bytes, its uuid, its
-version and the name of its file. Like the file of the key, it must be closed
-to other users. A file whose bytes are there is skipped, whatever its name; a
-changed file is sent. Without `--journal`, a second run sends every file again, and is
-just as right. A journal belongs to one server and one tenant, and one run at
-a time can use it.
+The journal says what is done, so the second run sends only the rest. It is a text file with the
+SHA-256, the uuid, the version and the file name of each vCon. A file that you change is sent
+again. Without a journal, a second run sends every file, and the result is the same. Use one
+journal for each server and tenant, and one run at a time.
 
-While the server is busy or does not answer, each request is repeated for up
-to 60 seconds after its first failure (`--retry-for`), and `Retry-After` is
-kept to. If the server asks to wait past that bound, the run ends at once and
-says for how long. One try takes up to 60 seconds itself (`--timeout`). When it
-begins to repeat, the client says so in one line on standard error, with the
-reason. If the address is wrong, stop it with Ctrl-C.
+While the server is busy or does not answer, the program tries each request again for up to 60
+seconds. `--retry-for` sets another time. It waits as long as the server's `Retry-After` says. If
+the server asks for more than those 60 seconds, the program ends at once and says how long to
+wait. One try takes 60 seconds at most (`--timeout`). When it begins to repeat, the program says
+so and why, in one line on standard error. If the address is wrong, stop it with Ctrl-C.
 
 ## List and read
 
@@ -196,17 +149,40 @@ cmp copy.vcon calls/one.vcon && echo the same bytes
 the same bytes
 ```
 
-`list` goes through every page, newest first. `--since` and `--until` bound
+If your tenant holds other vCons, they are in the list too. `list` goes through every page,
+newest first. `--since` and `--until` bound
 the time a vCon was first stored; `--max` stops early, and `--cursor` goes on
 with the `next` of that run's report. `get` never writes over a file, and
 makes one that only you can read. Without `--out`, a terminal is sent only
 plain text: a gzipped vCon needs `--out` or a program that reads it.
 `get --masked` reads the [masked view](@/docs/http-api.md#masked-view). For a tenant that requires
 [consent](@/docs/http-api.md#reading-under-consent), give `--purpose` with `get`
-and, since 0.7.3, with `list`, which then names only the vCons whose consent
-record lists that purpose.
+and, since 0.7.3, with `list`, which then names only the vCons whose [consent
+record](@/docs/glossary.md#consent-record) lists that purpose.
+
+## Check a vCon before you send it
+
+`check` needs no network and no key. It holds each file to
+[the rules of the server](@/docs/storing-vcons.md#what-is-checked), and answers in the server's
+words:
+
+```sh
+vcon-client check calls/one.vcon | jq -c '{result, form, syntax}'
+```
+
+```text
+{"result":"ok","form":"unsigned","syntax":"0.5.0"}
+```
+
+The rules are those of the program's own release; an older or a newer server can
+have others. `check` cannot know what only the server knows: whether the uuid is taken, the
+tenant's settings, and the keys the server trusts. When the server or the
+tenant is set to take more, say so with `--supports <extension>`,
+`--allow unversioned` or `--allow unlisted-members`.
 
 ## Compare
+
+Does the server still have exactly what you sent? `verify` compares byte for byte:
 
 ```sh
 vcon-client --client ~/.config/vcon-client/client.toml \
@@ -237,9 +213,23 @@ same
 | `unreadable` | Your file could not be read. |
 
 A signature is not verified, and nothing is decrypted. For a signed or an
-encrypted vCon, `not_checked` in the line says so: equal bytes hold the same
+[encrypted vCon](@/docs/glossary.md#encrypted-vcon), `not_checked` in the line says so: equal bytes hold the same
 signature, whoever made it. So the client does not look at a `crit` parameter
 either; the server does, where it checks signatures or has the tenant's key.
+
+## Settings
+
+Each setting is a line of the client file or an option, and the option wins:
+
+| Client file | Option | Meaning |
+|---|---|---|
+| `url` | `--url` | The address, with `https://` |
+| `key_file` | `--key-file`, or `--key-fd 3` to read the key from an open file descriptor | The file with the key. A file that other users can read is refused |
+| `ca` | `--ca` | The certificate authority to trust, in place of those of the system |
+| `tls_profile` | `--tls-profile` | `approved` leaves out two algorithms that [no NIST standard approves](@/docs/post-quantum-tls.md#the-coming-default). `cnsa2` is for a server with the [CNSA 2.0 profile](@/docs/cnsa2-tls.md) |
+| `allow_classical_tls` | `--no-classical-tls`, `--allow-classical-tls` | `false` refuses a server [without a post-quantum key exchange](@/docs/post-quantum-tls.md#refuse-a-classical-key-exchange) (since 0.7.1) |
+
+No option takes the key itself, because other users can see the command line.
 
 ## Exit codes
 
@@ -288,3 +278,8 @@ The crate `vcon-client` does the same for a Rust program, and needs no async
 runtime. Its README has an example, and `cargo doc -p vcon-client --open` shows
 the rest. For other languages, start from the [client examples](@/docs/clients.md) or the
 [OpenAPI description](@/docs/http-api.md#basics).
+
+## Next
+
+- [Send vCons from a program](@/docs/producers.md): the same with your own code.
+- [Look through the vCons in a terminal](@/docs/tui.md), with the same client file.

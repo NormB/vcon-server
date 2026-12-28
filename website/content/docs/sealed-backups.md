@@ -1,26 +1,27 @@
 +++
 title = "Seal backups to a custodian"
-description = "Make backups that the server cannot open: a custodian's key on another machine, sealed backups, checking one without a private key, a restore, and the rehearsal that shows the key works."
+description = "Make backups that a thief cannot open, not even with the server's own keys: a key that a second person keeps, how to check a backup without it, and how to rehearse the restore."
 weight = 25
 
 [extra]
 group = "how-to"
 +++
 
-Since 0.7.0, `vcon-server backup` can seal a backup to a public key. Only
-the holder of the private key, the custodian, can open it. The server
-cannot, and neither can someone who has the backup and the master key.
+Somebody who takes over the server can read its [master key](@/docs/glossary.md#master-key), and with it every plain backup. A
+**sealed** backup is closed with the public key of another person, the custodian. The matching private key is
+never on the server, so neither the server nor the thief can open it.
+
+**Do you need it?** Yes, if backups lie where others can reach them, or if one stolen machine must not open
+years of old backups. If nobody but you can reach the backups, a [plain backup](@/docs/backup-and-restore.md) is
+less work: no second person, and no second key that can be lost.
 
 **Losing every private seal key loses every backup sealed to them.** No one
 can recover it: not the server, not the master key, not the project. So
 this page makes two keys, and has each custodian open a backup before the
 first one is relied on.
 
-A plain backup is described on
-[back up and restore](@/docs/backup-and-restore.md). The bytes of a sealed
-one are on [the sealed backup format](@/docs/sealed-backup-format.md).
-CI runs the commands of this page against a live server, after
-[getting started](@/docs/getting-started.md).
+The commands need release 0.7.0 or later. The bytes of a sealed backup are on
+[the sealed backup format](@/docs/sealed-backup-format.md).
 
 ## Who holds what
 
@@ -42,10 +43,10 @@ lost key, not against a dishonest custodian: each can open the seal alone.
   `vcon-server` program. It needs no configuration and no network.
   On this page, `/srv/custodian-a` and `/srv/custodian-b` stand for those
   machines.
-- Room on the disk of the data directory for a copy of every tenant's
-  catalog and `server.sqlite`, and of the largest catalog twice. They stay in
+- Room on the disk of the data directory for a copy of every [tenant](@/docs/glossary.md#tenant)'s
+  [catalog](@/docs/glossary.md#catalog) and `server.sqlite`, and of the largest catalog twice. They stay in
   `backup-scratch` there until the backup ends, and `backup` stops before the
-  first copy when the room is not there (since 0.7.0).
+  first copy when the room is not there.
 - Backup storage. `/backup/sealed` stands for it here. A store that the
   server can add to and cannot overwrite also stops a server that was taken
   over from deleting old backups.
@@ -58,7 +59,7 @@ sudo install -d -m 0700 -o vcon -g vcon /backup /backup/sealed
 
 ## Make a key for each custodian
 
-Each custodian runs this, since 0.7.0, on their own machine. At a terminal,
+Each custodian runs this on their own machine. At a terminal,
 `keygen` makes a passphrase of 24 characters and shows it once: write it
 down, and keep it apart from the file.
 
@@ -67,8 +68,7 @@ down, and keep it apart from the file.
 vcon-server backup keygen --out /srv/custodian-a/seal.key
 ```
 
-Without a terminal, name a file that holds the passphrase, on one line
-(since 0.7.0):
+Without a terminal, name a file that holds the passphrase, on one line:
 
 ```sh
 for who in a b; do
@@ -92,8 +92,7 @@ place.
 
 The signature shows which server made a backup, and that nothing was
 changed since. Keep the key outside the data directory, in a directory the
-service account can write: the server keeps its journal of backups there
-(since 0.7.0).
+service account can write: the server keeps its journal of backups there.
 
 ```sh
 sudo install -d -m 0700 -o vcon -g vcon /var/lib/vcon-server-backup
@@ -138,6 +137,9 @@ The id pins the key: a file that holds another one is refused. With
 `require_sealed`, a backup that would not be sealed is refused too. `backup`
 reads the configuration on each run, so the server need not restart.
 
+If you have the [nightly job](@/docs/backup-and-restore.md#back-up-every-night) of the plain backup, change its
+script now: to the `backup` command of the next section, and to `backup verify` in place of `check`.
+
 ## Make a sealed backup
 
 Name a directory, and the backup gets a name with its time and number:
@@ -175,7 +177,7 @@ sudo -u vcon vcon-server backup - --config $CONFIG 2>last.json | aws s3 cp - s3:
 
 ## Check a backup without a private key
 
-Anyone with the server's public key can run this, since 0.7.0, on any
+Anyone with the server's public key can run this on any
 machine, after each backup and before an old one is deleted:
 
 ```sh
@@ -199,7 +201,7 @@ names the master key or the transit key that the backup needs. Keep that
 key for as long as the backup. For a backup of `backup seal` it is null:
 the server does not know what is in the files.
 
-A missing byte is found (since 0.7.0), and so is a changed one:
+A missing byte is found, and so is a changed one:
 
 <!-- docs-test: exit 1 -->
 ```sh
@@ -216,8 +218,8 @@ Do this before the first backup is relied on, then every three months, and
 after any change of a key. It takes two people, so that no machine ever has
 both keys.
 
-**1. Each custodian** opens a copy of the backup on their own machine, with
-`vcon-server` from 0.7.0. Nothing is written:
+**1. Each custodian** opens a copy of the backup on their own machine.
+Nothing is written:
 
 ```sh
 sudo install -m 0600 -o "$(id -un)" "$SEALED" /srv/custodian-a/backup.sealed
@@ -236,7 +238,7 @@ done
 
 **2. One custodian** restores it to a new directory. It needs no
 configuration and no master key, and what it writes is still encrypted
-under the master key (since 0.7.0):
+under the master key:
 
 ```sh
 vcon-server restore /srv/custodian-a/backup.sealed /srv/custodian-a/restored --key /srv/custodian-a/seal.key \
@@ -262,7 +264,7 @@ sudo -u vcon vcon-server check --restored /srv/rehearsal --config $CONFIG \
 {"problems":0}
 ```
 
-`--restored` takes only the root key from the configuration. Everything else
+`--restored` takes only the [root key](@/docs/glossary.md#root-key) from the configuration. Everything else
 comes from the directory: a live bucket or database cannot stand in for the
 backup.
 
@@ -286,7 +288,7 @@ backup goes on with the numbers, and says `"history":"log-behind"`.
 
 What this page promises holds only for backups that exist sealed and
 nowhere else. Once a sealed backup is made and rehearsed, seal the old
-plain ones (since 0.7.0) or destroy them:
+plain ones or destroy them:
 
 ```sh
 sudo -u vcon mkdir -p /backup/old-plain && echo example | sudo -u vcon tee /backup/old-plain/file >/dev/null
@@ -302,7 +304,7 @@ sudo rm -rf /backup/old-plain
 the root key it was made under: write down which one, and keep it. For a
 [catalog in PostgreSQL](@/docs/postgres-catalog.md), give it the program
 that dumps the database: it seals the dump only if the program ends without
-a failure (since 0.7.0).
+a failure.
 
 <!-- docs-test: skip it needs the PostgreSQL catalog -->
 ```sh
@@ -355,7 +357,8 @@ read it. It erases nothing.
 - **`something follows the end of the backup`:** some tape tools fill the
   last block with zeros. Read the backup back with its real length.
 
-## See also
+## Next
 
+- [Back up and restore](@/docs/backup-and-restore.md): the plain backup, and the restore.
 - [Security](@/docs/security.md#sealed-backups): what each threat gets.
 - [Command line](@/docs/command-line.md#sealed-backups): every flag.

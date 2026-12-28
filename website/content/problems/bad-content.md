@@ -9,7 +9,7 @@ areas = ["content"]
 
 ## What happened {#when}
 
-A recording, a text or a file can be inside the vCon, in `body`, or outside, at a `url`.
+A recording, a text or a file can be inside the [vCon](@/docs/glossary.md#vcon), in `body`, or outside, at a `url`.
 Each way needs something beside it, and here it is missing or does not fit. Nothing was
 stored.
 

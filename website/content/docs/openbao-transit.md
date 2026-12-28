@@ -1,47 +1,44 @@
 +++
 title = "Keep the root key in OpenBao or Vault"
-description = "Move the root of the key hierarchy from the master key file to a key in the transit engine of OpenBao or HashiCorp Vault: the key, policy and token on the service's side, the configuration, the move with rekey master --to-backend, the check, the way back to a master key file, and what each refusal means."
+description = "Let a service for secrets guard the key that opens everything: move it out of the file on the server into OpenBao or HashiCorp Vault, check it, back it up, and move it back."
 weight = 26
 
 [extra]
 group = "how-to"
 +++
 
-Since 0.6.2, the root of the key hierarchy can be held by a key in the
-transit secrets engine of [OpenBao](https://openbao.org/) or
-[HashiCorp Vault](https://developer.hashicorp.com/vault). The key never
-leaves the service. The server keeps a random root key wrapped by it, in
-`registry.key` in the data directory, and each tenant key wrapped under a
-key of its own that the service wraps. A copy of the data directory, or a
-backup made after the move, then opens only with that service's key and
-the `registry.key` in it. **`vcon-server backup` of 0.6.2, 0.6.3 and 0.6.4
-left `registry.key` out**, so a backup one of them made after the move does
-not open: [repair it](#repair-a-backup-made-by-0-6-2-to-0-6-4).
+Everything the server stores opens with one key, and by default that [master key](@/docs/glossary.md#master-key) is a
+file on the server. Whoever gets that file and the data, or a backup, can read all of it.
 
-The service is asked to unwrap a key when the server starts, when a command
-opens the data, when a tenant is made or rotated, and when a tenant's Store
-opens; storing and reading a vCon asks nothing of it. The service must
-answer at each of those moments: with it down or sealed, the server does
-not start, and a request that needs a tenant's Store opened fails. The
-table on the [security page](@/docs/security.md#what-each-theft-gives)
-says what the move changes for a stolen disk or backup.
+If you run [OpenBao](https://openbao.org/) or [HashiCorp Vault](https://developer.hashicorp.com/vault), the key can be
+there instead. It never leaves the service. The server asks the service each time it must open something:
 
-This page uses OpenBao, the `openbao-transit` backend and the `bao`
-command. With Vault, use the `vault-transit` backend, its table
-`[key_wrap.vault-transit]`, and the `vault` command in place of `bao`,
-with `VAULT_ADDR`, `VAULT_CACERT` and `VAULT_TOKEN` in place of
-`BAO_ADDR`, `BAO_CACERT` and `BAO_TOKEN`. CI runs every command on this
-page with OpenBao 2.7.4, after [getting started](@/docs/getting-started.md),
-and the server's own tests run the backend against OpenBao 2.7.4 and
-Vault 2.2.2. This release keeps a root in a key backend only with the
-catalogs in the data directory: with the
-[catalogs in PostgreSQL](@/docs/postgres-catalog.md) it is refused.
+```text
+$ vcon-server rekey master --to-backend openbao-transit | jq -c '{backend, key, moved}'
+{"backend":"openbao-transit","key":"openbao-transit:transit/vcon-server","moved":true}
+```
+
+| Question | Master key in a file | Key in OpenBao or Vault |
+|---|---|---|
+| What does a thief of the disk or a backup need? | the file too, and it may be on the same disk | a token of the service too. You can revoke it, and the service can log each use |
+| What if the service does not answer? | no matter | the server does not start, and opens no [tenant](@/docs/glossary.md#tenant) that is closed |
+| What do you have to guard? | a copy of the file | the service and its own backup. **If its key is lost, so is everything here** |
+
+**Use it if you run such a service already** and look after it well. Do not set one up only for vcon-server: a copy of
+the master key file in a safe is simpler.
+
+The service is asked when the server starts, when a command opens the data, when a tenant is made, and when a tenant is
+opened or gets a new key. To store or read a [vCon](@/docs/glossary.md#vcon) asks nothing of it. The page on security has
+a table of [what each theft gives](@/docs/security.md#what-each-theft-gives).
+
+The commands on this page are for OpenBao. **With Vault,** write `vault-transit` for `openbao-transit`, `vault` for `bao`,
+and `VAULT_ADDR`, `VAULT_CACERT` and `VAULT_TOKEN` for the three `BAO_` variables. The page is tested with OpenBao 2.7.4,
+and the server with OpenBao 2.7.4 and Vault 2.2.2. This works only with the [catalogs](@/docs/glossary.md#catalog) in the
+data directory: with the [catalogs in PostgreSQL](@/docs/postgres-catalog.md) it is refused.
 
 ## Before you start
 
-- **A running server**, set up as [getting started](@/docs/getting-started.md)
-  leaves it: its configuration in `/etc/vcon-server/vcon-server.toml`,
-  and the `MONITOR` key that page made.
+- **The server** from [getting started](@/docs/getting-started.md), and the shell variable `$MONITOR` of that page.
 - **An OpenBao or Vault server** that this host reaches over TLS, unsealed,
   with the file of the certificate authority that signed its certificate.
   Plain HTTP is refused unless the table sets `allow_http = true`, and
@@ -65,8 +62,7 @@ catalogs in the data directory: with the
 
 ## A development server, for this page's test only
 
-CI runs this page with a development server of OpenBao on the server's
-host. A development server keeps everything in memory and loses its keys
+To try this page without a service of your own, start a development server of OpenBao. A development server keeps everything in memory and loses its keys
 when it stops: never keep data under one. With a server of your own, skip
 to [make the key and the token](#make-the-key-and-the-token).
 
@@ -124,7 +120,8 @@ to what it is for with the engine's associated data, which needs an AEAD
 key.
 
 ```sh
-bao write -format=json -f transit/keys/vcon-server type=aes256-gcm96 | jq -c '.data | {name, type}'
+bao write -format=json -f transit/keys/vcon-server type=aes256-gcm96 \
+  | jq -c '.data | {name, type}'
 ```
 
 ```text
@@ -244,7 +241,8 @@ the second command waits until it answers:
 ```sh
 sudo systemctl start vcon-server
 timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
-curl -sS --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health -H "Authorization: Bearer $MONITOR"
+curl -sS --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health \
+  -H "Authorization: Bearer $MONITOR"
 ```
 
 ```text
@@ -255,14 +253,14 @@ answering
 ## Back up after the move
 
 A backup made before the move opens only under the old master key. Make a
-new one, since 0.6.5. It names the service's key, and the versions of that
+new one. It names the service's key, and the versions of that
 key, that the copy needs to open:
 
 ```sh
-# since 0.6.5
 sudo install -d -m 0700 -o vcon -g vcon /backup/vcon-server
 BACKUP=/backup/vcon-server/data-$(date -u +%Y%m%dT%H%M%SZ)
-sudo -u vcon vcon-server backup "$BACKUP" --config $CONFIG | jq -c '{backend, key, key_versions, not_copied}'
+sudo -u vcon vcon-server backup "$BACKUP" --config $CONFIG \
+  | jq -c '{backend, key, key_versions, not_copied}'
 ```
 
 ```text
@@ -277,7 +275,8 @@ open it:
 ```sh
 sudo sed "s|^data_dir = .*|data_dir = \"$BACKUP\"|" $CONFIG \
   | sudo install -m 0400 -o vcon -g vcon /dev/stdin /etc/vcon-server/backup-check.toml
-sudo -u vcon vcon-server check --config /etc/vcon-server/backup-check.toml | jq -c 'select(.name == null) | {problems}'
+sudo -u vcon vcon-server check --config /etc/vcon-server/backup-check.toml \
+  | jq -c 'select(.name == null) | {problems}'
 ```
 
 ```text
@@ -329,7 +328,7 @@ A backup opens with the key version that wrapped its root, for as long as
 the service decrypts with that version. **`rekey master` does not protect
 older backups:** it gives the live data a new root, and an older backup
 keeps its own `registry.key`. Neither does rotating the service's key,
-which keeps every older version. So a vCon purged or erased since is still
+which keeps every older version. So a vCon [purged](@/docs/glossary.md#purge) or erased since is still
 in the backups made before, readable for whoever may decrypt.
 
 What each choice costs:
@@ -345,7 +344,7 @@ has expired and is destroyed.** Only then trim or delete it.
 To close the backups earlier, destroy them. Where a copy may be out of reach, take
 the key away from them instead:
 
-1. **List the backups first**, and the key each needs. Since 0.6.5 `backup`
+1. **List the backups first**, and the key each needs. `backup`
    prints it, in `key` and `key_versions`: keep that line with the backup.
    For an older backup, read the version in its `registry.key`. It needs
    that one, `v1` here, and may need every version up to the newest at the
@@ -372,40 +371,10 @@ Every backup under the old key is then unreadable for good, for you as
 well. That is the aim when you destroy data, and the loss of every such
 backup when it is a mistake: nothing brings a deleted key or a trimmed
 version back, and a key made again under the same name is another key, which
-opens none of them. Each backup made since 0.6.5 names every version it
+opens none of them. Each backup names every version it
 needs. Raising `min_decryption_version` stops decryption too, but
 whoever administers the key can lower it again, so it destroys nothing; it
 stops the live server as well while its keys are under an older version.
-
-## Repair a backup made by 0.6.2 to 0.6.4
-
-`vcon-server backup` of 0.6.2, 0.6.3 and 0.6.4 left `registry.key` out of
-the copy, exited 0 and did not say so. Such a backup does not open, and
-`check` with a configuration that names it, as above, says
-`registry.key is missing`. A copy made with `tar`, `cp` or a filesystem
-snapshot holds the file.
-
-The file adds no secret in clear to the backup, but with it the backup
-opens for whoever may decrypt with the service's key: see
-[who may open a backup](#who-may-open-a-backup). Copy it on the host, as
-root, straight into the backup. Do not send it by mail or a ticket, and
-leave no other copy behind. Keep it mode 0600: a file that other users may
-read is refused.
-
-The file is still in the data directory the backup was made of, and does
-not change until the root key moves again. **Copy it into each such backup
-now, before the next `rekey master`:** that command replaces or removes the
-file, and a backup made before it then cannot be repaired. `$BACKUP` is the
-backup's directory:
-
-```sh
-sudo install -m 0600 -o vcon -g vcon /var/lib/vcon-server/registry.key "$BACKUP/registry.key"
-```
-
-Check the backup, as above. With the wrong `registry.key`, `check` says
-that the master key is not the one `server.sqlite` was made under. With no
-copy of the file left anywhere, the backup cannot be opened: make a new
-backup of the running server.
 
 ## Destroy the old master key
 
@@ -433,6 +402,36 @@ decrypts. This release has no command that wraps every key again under the
 newest version, so do not raise the key's `min_decryption_version` or trim
 its versions: the keys still under an older version would no longer
 unwrap, and the data under them would not open.
+
+## Repair a backup made by 0.6.2 to 0.6.4
+
+A backup that `vcon-server backup` of 0.6.2, 0.6.3 or 0.6.4 made needs one
+more file, `registry.key`, to open: `check` with a configuration that names
+the backup, as above, says
+`registry.key is missing`. A copy made with `tar`, `cp` or a filesystem
+snapshot holds the file.
+
+The file adds no secret in clear to the backup, but with it the backup
+opens for whoever may decrypt with the service's key: see
+[who may open a backup](#who-may-open-a-backup). Copy it on the host, as
+root, straight into the backup. Do not send it by mail or a ticket, and
+leave no other copy behind. Keep it mode 0600: a file that other users may
+read is refused.
+
+The file is still in the data directory the backup was made of, and does
+not change until the root key moves again. **Copy it into each such backup
+now, before the next `rekey master`:** that command replaces or removes the
+file, and a backup made before it then cannot be repaired. `$BACKUP` is the
+backup's directory:
+
+```sh
+sudo install -m 0600 -o vcon -g vcon /var/lib/vcon-server/registry.key "$BACKUP/registry.key"
+```
+
+Check the backup, as above. With the wrong `registry.key`, `check` says
+that the master key is not the one `server.sqlite` was made under. With no
+copy of the file left anywhere, the backup cannot be opened: make a new
+backup of the running server.
 
 ## Move back to a master key file
 
@@ -498,7 +497,7 @@ for a start or any other command.
   on the service; without the key, the data opens only from a backup made
   before the move, with its master key file.
 - **`the registry cannot be opened: reading /var/lib/vcon-server/registry.key failed: registry.key /var/lib/vcon-server/registry.key: other users may read or change the file (mode <mode>); ...`:**
-  since 0.6.5 the file is held to the rule of a secret file, in the data
+  the file is held to the rule of a secret file, in the data
   directory and in a copy. Run
   `sudo chmod 600 /var/lib/vcon-server/registry.key`.
 - **`the key backend refused: key_wrap.openbao-transit.token_file /etc/vcon-server/bao.token: other users may read or change the file (mode <mode>); ...`:**
@@ -510,8 +509,6 @@ for a start or any other command.
   [copy the file into it](#repair-a-backup-made-by-0-6-2-to-0-6-4). If the
   root was never moved, or a move stopped part way, put `master_key` back,
   take the `backend` line out, and [move the root](#move-the-root).
-  Releases 0.6.2 to 0.6.4 say `server.sqlite is under the master key file
-  and there is no registry.key` in both cases.
 - **`the registry cannot be opened: the registry's root key is wrapped by the key backend openbao-transit (registry.key), not by the master key file`:**
   the root was moved, and the configuration still names the master key
   file. [Point the configuration at the backend](#point-the-configuration-at-the-backend).
@@ -523,3 +520,9 @@ for a start or any other command.
 - **`the key is wrapped under the key backend key <reference>, not under this backend's key`:**
   the table names another key, mount or kind than the one the root was
   moved to. Name that key again.
+
+## Next
+
+- [Back up and restore](@/docs/backup-and-restore.md): the restore, with the key in the service.
+- [Revoke and rotate keys](@/docs/rotate-keys.md): new keys for the tenants.
+- [Security](@/docs/security.md#what-each-theft-gives): what each theft gives, with and without the service.

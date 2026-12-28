@@ -18,8 +18,8 @@ settings '{"consent_required": null}'
 
 ## What happened {#when}
 
-The people agreed that this vCon is read without their names, numbers and words: the consent
-record has the scope `summary`. Your request asked for more. Nothing was given out.
+The people agreed that this [vCon](@/docs/glossary.md#vcon) is read without their names, numbers and words: the [consent
+record](@/docs/glossary.md#consent-record) has the scope `summary`. Your request asked for more. Nothing was given out.
 
 ```sh
 curl -sS "$URL/vcons/01a0c3f2-7b1e-8d4a-9c21-5e7f0a1b2c66" -H "Authorization: Bearer $KEY" -H "Purpose: support" | jq .

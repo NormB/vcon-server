@@ -1,37 +1,43 @@
 +++
 title = "Store sipnab's calls"
-description = "Store each call sipnab captures as a vCon: sipnab's Debian package, a key that may only write, a capture rule that writes each call to a spool, the forwarder that posts the spool to vcon-server, a test call with SIPp, the stored vCon read back, and a key replaced without a gap."
-weight = 49
+description = "Store every phone call on a line as a vCon: sipnab watches the SIP traffic and sends each finished call to the server, with a key that may only write."
+weight = 15
 
 [extra]
 group = "how-to"
 recording_law = true
 +++
 
-[sipnab](https://github.com/NormB/sipnab) captures SIP and RTP, and writes
-each call it sees as a vCon: an observer's record of the call, with its
-parties as the SIP messages named them, its SIP messages and its timing.
-It writes each container to a spool directory, and its forwarder, a second
-process, posts each one to a store, byte for byte. This page makes
-vcon-server that store: a key that may only write, sipnab's capture and its
-forwarder as two systemd services, a test call, and the stored vCon read
-back.
+[sipnab](https://github.com/NormB/sipnab) watches phone traffic (SIP and RTP) and writes each
+call as a [vCon](@/docs/glossary.md#vcon). This page sends those vCons to your server, so that each call is stored
+a few seconds after it ends.
 
-CI runs every command on this page against a live server, after
-[getting started](@/docs/getting-started.md) under systemd, in a Debian 13
-container, with sipnab 0.5.286 and SIPp 3.7.3 on the server's host, and
-checks each answer.
+```text
+phones ⇄ SIP server          sipnab                         vcon-server
+              │                 │                               │
+              └── its traffic ──► 1. capture: a file per call   │
+                                │ 2. forwarder: sends each file ─► stores it
+```
+
+sipnab only listens. The phones and the SIP server do not change. The vCon says who called whom
+and when, and holds the SIP messages.
+
+You set up two services: the capture, which writes each call to a directory, and the forwarder,
+which sends the files. If the server is down, the files wait. At the end you make a test call and
+read it back.
 
 ## Before you start
 
 - A running server, set up as in [getting started](@/docs/getting-started.md),
-  with the tenant `acme`, and the certificate's copy for clients at
+  with the [tenant](@/docs/glossary.md#tenant) `acme`, and the certificate's copy for clients at
   `/usr/local/share/vcon-server/ca.pem`.
 - A Debian or Ubuntu host with systemd that sees the SIP traffic: the SIP
   server's own host, or one on a mirror port. Here it is the server's host
   and the calls are on its loopback interface. On another host, copy
   `ca.pem` there, and let it reach port 8443 of the server.
 - One shell for every step: later steps use variables that earlier steps set.
+
+This page uses sipnab 0.6.3 and, for the test call, SIPp 3.7.3 on Debian 13.
 
 ```sh
 URL=https://vcon.example.com:8443
@@ -42,34 +48,26 @@ TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG | jq -r 'select(.
 
 ## Install sipnab
 
-Download sipnab's Debian package for the host's CPU from its GitHub
-release, and check it against the SHA-256 that GitHub shows for the asset.
-The `-noaudio` package needs only libpcap, and carries the vCon export and
-the forwarder (the `vcon` feature); the other package adds sound for the
-terminal UI:
+Download sipnab's Debian package for this machine and the checksums of its release, and compare
+them. The `-noaudio` package is the right one for a server. The other one can also play sound:
 
 ```sh
-SIPNAB_RELEASE=0.5.286
-case "$(dpkg --print-architecture)" in
-  amd64) SIPNAB_ARCH=amd64
-    SIPNAB_SHA256=34250c6d45a010d488544920d2093542aef81b26dd0377abe5aa1b092cbf9b0f ;;
-  arm64) SIPNAB_ARCH=arm64
-    SIPNAB_SHA256=1d65f580d7b78d66320a0d776edce370db862a60b25eb886c56057d0c76b6c6e ;;
-esac
-curl -fsSL --retry 5 --retry-all-errors -o sipnab.deb \
-  "https://github.com/NormB/sipnab/releases/download/v$SIPNAB_RELEASE/sipnab_${SIPNAB_RELEASE}_$SIPNAB_ARCH-noaudio.deb"
-printf '%s  %s\n' "$SIPNAB_SHA256" sipnab.deb | sha256sum -c
+VERSION=0.6.3
+DEB=sipnab_${VERSION}_$(dpkg --print-architecture)-noaudio.deb
+curl -fsSLO https://github.com/NormB/sipnab/releases/download/v$VERSION/$DEB
+curl -fsSLO https://github.com/NormB/sipnab/releases/download/v$VERSION/SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
 
 ```text
-sipnab.deb: OK
+sipnab_<version>_<cpu>-noaudio.deb: OK
 ```
 
 Install it. The package makes the account `sipnab` and installs the unit
 `sipnab.service`, stopped:
 
 ```sh
-sudo apt-get install -y -qq ./sipnab.deb >/dev/null
+sudo apt-get install -y -qq "./$DEB" >/dev/null
 ```
 
 `sipnab --version` lists `vcon` among the features:
@@ -80,13 +78,13 @@ sipnab --version | head -n 1 | grep -o -w vcon
 ```
 
 ```text
-sipnab 0.5.286 (v0.5.286 5c30930a) features: <features>
+sipnab 0.6.3 (v0.6.3 <commit>) features: <features>
 vcon
 ```
 
 ## Make a key that may only write
 
-The forwarder only stores vCons, so its key has the one scope `write`: it
+The forwarder only stores vCons, so its key has the one [scope](@/docs/glossary.md#scope) `write`: it
 may store a vCon and replace one, set and revoke a vCon's
 [consent record](@/docs/http-api.md#reading-under-consent) and renew a vCon,
 and is refused every read, list and delete. Like every new key, it expires in 90 days (see
@@ -358,9 +356,8 @@ delivered
 
 ## When a step fails
 
-- **`sipnab.deb: FAILED`:** the download is not the release's package.
-  Download it again; a second failure means the file was changed, so do not
-  install it.
+- **`FAILED` after the download:** the file is not the one of the release. Download it again. If it
+  fails again, do not install it.
 - **`systemctl is-active sipnab-forward` answers `failed`, and
   `sudo journalctl -u sipnab-forward` names `401` or `403`:** the server
   refused the key in the auth file: it is revoked, expired, mistyped, or
@@ -380,7 +377,16 @@ delivered
 
 ## Clean up
 
+The two services stay, and go on storing calls. Delete the files of this page:
+
 ```sh
-rm -f sipnab.deb sipnab.toml stored.vcon
-unset SIPNAB_RELEASE SIPNAB_ARCH SIPNAB_SHA256 SENT READER OLD_ID KEY_ID
+rm -f "$DEB" SHA256SUMS.txt sipnab.toml stored.vcon
+unset VERSION DEB SENT READER OLD_ID KEY_ID
 ```
+
+## Next
+
+- [Which law applies when you record calls](@/docs/recording-law.md): read it before you store real
+  calls.
+- [Find the calls in which a word was said](@/docs/search-text.md).
+- [Back up the server](@/docs/backup-and-restore.md).

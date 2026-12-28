@@ -36,10 +36,10 @@ clock. CI runs two server processes on one database on PostgreSQL 18.
 tenants into PostgreSQL, and `catalog move --to local` (since 0.6.2) moves
 them back; a tenant with packed versions does not move.
 
-Left: moving packed versions; a server that notices that it lost its lock on
-the database, as after a failover, and says that it is not ready; and tests in
-CI that cut the connection to PostgreSQL at each step of a write and fail over
-from a primary to a standby, with every acknowledged write read back once.
+Left: moving packed versions; a readiness answer that follows the state of the
+server's connections to the database; and tests in CI that cut the connection
+to PostgreSQL at each step of a write and fail over from a primary to a
+standby, with every acknowledged write read back once.
 
 Evidence:
 
@@ -139,8 +139,9 @@ the assurance case. No reviewer from outside the project has read the
 envelope format, the key hierarchy, key rotation or purge.
 
 Left: a specification of the envelope format and the key hierarchy, with
-test vectors that a second implementation checks in CI; the review itself;
-and its report, published with each finding fixed or tracked.
+test vectors that a second implementation checks in CI; and the review
+itself. What it finds is fixed in a release before the project says that
+the review is done.
 
 Evidence:
 

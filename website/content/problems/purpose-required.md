@@ -18,8 +18,8 @@ settings '{"consent_required": null}'
 
 ## What happened {#when}
 
-In this tenant, people agreed that their conversations are used for certain purposes. So each
-request that reads vCons has to say what it is for, in the header `Purpose`. This one does not,
+In this [tenant](@/docs/glossary.md#tenant), people agreed that their conversations are used for certain purposes. So each
+request that reads [vCons](@/docs/glossary.md#vcon) has to say what it is for, in the header `Purpose`. This one does not,
 or the server cannot read what it says. Nothing was given out.
 
 ```sh

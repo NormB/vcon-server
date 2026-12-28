@@ -984,10 +984,8 @@ impl PgCatalog {
     /// step of: an open catalog holds the keys it was opened with.
     ///
     /// Every data key must be wrapped under the tenant key `wrapped`
-    /// already. That is counted with the lock row held: a server that went
-    /// on after its lock connection was lost may have stored a version
-    /// since the last rewrap, and that version could never be read once the
-    /// old tenant key is gone.
+    /// already. That is counted with the lock row held, so none is stored
+    /// between the count and the move.
     ///
     /// # Errors
     ///

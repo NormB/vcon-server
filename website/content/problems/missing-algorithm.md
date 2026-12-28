@@ -16,7 +16,7 @@ sign_it "$(small 52)" '{"alg": "RS256", "uuid": "01a0c3f2-7b1e-8d4a-9c21-5e7f0a1
 
 ## What happened {#when}
 
-A signed or an encrypted vCon has to name the method with which it was made. This one does not,
+A signed or an [encrypted vCon](@/docs/glossary.md#encrypted-vcon) has to name the method with which it was made. This one does not,
 so nobody could check or open it later. Nothing was stored.
 
 ```sh

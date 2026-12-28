@@ -1426,11 +1426,7 @@ mod tests {
 
     // The rest of a refused body is read and dropped, within
     // ConnectionLimits::drain_bytes and drain_time, so a client still
-    // writing it is not cut off: the server closed with the body unread,
-    // the kernel answered the unread bytes with a reset, and the client's
-    // writes failed before it read the answer (packet capture of
-    // 2026-12-01: answer, close_notify, FIN, then RST, in 5 of 5 slow 1 MB
-    // refusals).
+    // writing it reads the answer.
 
     /// Sends `request`'s head, then `size` body bytes in 16 KiB writes with
     /// `pause` between them. Panics naming `what` when a write fails.

@@ -1,33 +1,29 @@
 +++
 title = "Get a Let's Encrypt certificate"
-description = "Replace the self-signed certificate with a free, publicly trusted one from Let's Encrypt, by HTTP-01 or DNS-01 with certbot, and renew it automatically with a hook that installs it for the server and restarts it."
+description = "Give the server a free certificate that every client trusts, from Let's Encrypt with certbot, and have it renewed by itself."
 weight = 39
 
 [extra]
 group = "how-to"
 +++
 
-Every request to vcon-server travels over TLS, so every client has to trust
-the server's certificate. A certificate from
-[Let's Encrypt](https://letsencrypt.org/) is free and is trusted by every
-system's default roots. Clients then need no CA file: no `--cacert` for
-`curl`, and no `ca` in the files that
-[`vcon-server tui`](@/docs/tui.md) and [`vcon-server mcp`](@/docs/mcp.md)
-read.
+Getting started made a certificate that only your own machines trust, because you told them to. With one from
+[Let's Encrypt](https://letsencrypt.org/), which is free, every client trusts the server at once: no
+`--cacert` for `curl`, and no `ca` in the client files of [`vcon-client`](@/docs/vcon-client.md),
+[`vcon-server tui`](@/docs/tui.md) and [`vcon-server mcp`](@/docs/connect-mcp.md).
 
-This page gets one with [certbot](https://certbot.eff.org/) and keeps it
-renewed. A Let's Encrypt certificate is valid for 90 days at most (64 days
-for one issued from 10 February 2027, as
-[Let's Encrypt announced](https://letsencrypt.org/2026/10/07/64-day-certs)),
-and certbot renews it before then. The server reads its certificate
-[at start only](@/docs/getting-started.md#get-a-certificate), so a deploy
-hook installs each new certificate for the server and restarts it.
+[certbot](https://certbot.eff.org/) gets the certificate. Let's Encrypt first wants to see that the name is
+yours. There are two ways to show it, and you need one:
 
-CI runs this page after [getting started](@/docs/getting-started.md), once
-by HTTP-01 and once by DNS-01, in a Debian 13 container under systemd. There
-[Pebble](https://github.com/letsencrypt/pebble), Let's Encrypt's test
-server, answers in Let's Encrypt's place, so the certificate CI gets names
-Pebble as its issuer.
+| Your server | Way | What happens |
+|---|---|---|
+| can be reached from the internet on port 80, and nothing else uses that port | [HTTP-01](#by-http-01) | certbot answers on port 80 for a moment |
+| cannot be reached from the internet, or port 80 is not free for this | [DNS-01](#by-dns-01) | certbot writes a record into your DNS |
+
+A certificate is valid for 90 days at most (64 days for one issued from 10 February 2027, as
+[Let's Encrypt announced](https://letsencrypt.org/2026/10/07/64-day-certs)). certbot renews it before then. The
+server reads its certificate when it starts, so a small script, the deploy hook, puts each new one in place and
+restarts the server.
 
 ## Before you start
 
@@ -38,14 +34,11 @@ Pebble as its issuer.
   if it has one) gives this host's public address. This page uses
   `vcon.example.com`. Write your own name wherever it appears. A name that
   only `/etc/hosts` or a private DNS knows cannot get one.
-- **One way for Let's Encrypt to check that you control the name:**
-  - **HTTP-01:** TCP port 80 on this host reachable from the internet while
-    certbot runs, with nothing else listening on it. The server keeps its
-    own port, such as 8443; certbot listens on port 80 only for the check.
-  - **DNS-01:** a DNS server for the name's zone that takes updates (RFC
-    2136) with a TSIG key, or a DNS provider that certbot has a plugin for.
-    Nothing has to reach this host. Use it for a server the internet cannot
-    reach.
+- **For HTTP-01:** TCP port 80 on this host, reachable from the internet while
+  certbot runs. The server keeps its own port, such as 8443.
+- **For DNS-01:** a DNS provider that certbot has a plugin for, or a DNS server for the
+  name's zone that takes signed updates (RFC 2136, with a TSIG key). Nothing has to
+  reach this host.
 - **An email address**, for Let's Encrypt's notices about your account.
 - One shell for the steps, as root or with `sudo`, as in getting started.
 
@@ -217,9 +210,11 @@ These files will be updated when the certificate renews.
 ## Check that it works
 
 The hook has already installed the certificate and restarted the server.
-Wait until it answers, with no CA file:
+Wait until it answers, with no CA file. If an earlier page set `CURL_CA_BUNDLE`, `curl` still looks only there, so
+take it back first:
 
 ```sh
+unset CURL_CA_BUNDLE
 timeout 30 sh -c 'until curl -s -o /dev/null https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
 curl -sS https://vcon.example.com:8443/health -H "Authorization: Bearer $MONITOR"
 ```
@@ -291,7 +286,7 @@ answering
 ```
 
 A restart drops the connections open at that moment. Clients that retry, as
-a producer should, carry on. To renew at a quieter time, change the timer's
+a [producer](@/docs/glossary.md#producer) should, carry on. To renew at a quieter time, change the timer's
 schedule with `systemctl edit certbot.timer`.
 
 ## When it does not work
@@ -309,3 +304,8 @@ schedule with `systemctl edit certbot.timer`.
 | `too many certificates`, and a time to retry after | The weekly limit for this name is used up | Wait as the message says; try changes with `--dry-run` first |
 | The server does not start after the hook | The journal says why: see [getting started](@/docs/getting-started.md#when-it-does-not-start) | `journalctl -u vcon-server`; check that `/etc/vcon-server/cert.pem` and `key.pem` belong to `vcon` |
 | A client says `no certificate this client trusts signed it` | The client still names the old CA file | Remove `--cacert`, or `ca` from its client file |
+
+## Next
+
+- [Use a server from another machine](@/docs/vcon-client.md): now without a certificate file.
+- [Operations](@/docs/operations.md): what to look at once a week, the certificate's end among it.

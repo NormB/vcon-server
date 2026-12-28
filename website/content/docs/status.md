@@ -698,12 +698,11 @@ directory under `clients/` needs a row.
   later one can write the second and still go back to 0.6.3. A directory
   that takes no more files is answered 507 `directory-full`. See
   [directory full](@/docs/troubleshooting.md#directory-full).
-- **The host's OpenSSL configuration is not read** (since 0.6.4): the
-  OpenSSL compiled in for SQLCipher, 4.0.4, takes no `openssl.cnf` and no
-  provider of the host. See [keys](@/docs/security.md#keys).
+- **SQLCipher's OpenSSL is compiled in** (4.0.4 since 0.6.4). It takes its
+  settings from the server alone. See [keys](@/docs/security.md#keys).
 - **A backup under OpenBao or Vault opens** (since 0.6.5): `backup` copies
-  `registry.key`, which releases 0.6.2 to 0.6.4 leave out, opens the copy
-  before it reports success, and names the key the copy needs. See
+  `registry.key`, opens the copy before it reports success, and names the key
+  the copy needs. See
   [repair a backup](@/docs/openbao-transit.md#repair-a-backup-made-by-0-6-2-to-0-6-4).
 - **Object files spread over 256 directories** (since 0.6.5): a new object
   file is written in the directory below its tenant's `objects/` named by
