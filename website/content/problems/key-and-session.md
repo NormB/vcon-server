@@ -4,12 +4,51 @@ template = "problem.html"
 [extra]
 status = 400
 problem_title = "The request carries both a key and a session cookie"
+areas = ["access"]
 +++
 
-## When
+## What happened {#when}
 
-The request has an `Authorization` header and a cookie named `__Host-vcs_session`. A script signs its requests with a key, and a browser with a session; a request with both is refused on every route of the API, `/health` and `/mcp` included (the console's own files and its report route read neither, and answer as they would without them), before the key or the cookie is read, so a valid key and a live session are refused too. Nothing was read or changed. Each refusal is counted in the admin audit log as `auth_failed` with status 400 and no actor.
+The request had two proofs of who sends it: a key in the header `Authorization`,
+and the cookie of a browser session. The server takes one of them, and does not
+choose. Nothing was read or changed.
 
-## What to do
+```sh
+curl -sS "$URL/key" -H "Authorization: Bearer $KEY" -H "Cookie: __Host-vcs_session=x" | jq .
+```
 
-Send one of the two. A script or a command-line client sends the key and no `Cookie` header: check that the HTTP client does not share a cookie store with a browser session of the same host. A page signed in by session sends the cookie and no `Authorization` header. See [sessions](@/docs/session-origin.md).
+```text
+{
+  "status": 400,
+  "title": "The request carries both a key and a session cookie",
+  "type": "https://vcon-server.com/problems/key-and-session"
+}
+```
+
+## What to do {#what-to-do}
+
+- **In a script or a program:** send the key and no cookie. The usual cause is an
+  HTTP client that keeps cookies of the same host, for example `curl` with
+  `--cookie` or a client that shares the cookies of a browser. Turn that off.
+- **In a web page:** the browser sends the cookie by itself. Do not add an
+  `Authorization` header.
+
+## How to see that it is repaired
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/key" -H "Authorization: Bearer $KEY"
+```
+
+```text
+200
+```
+
+## Can I send the request again?
+
+Yes, with one of the two. Each refusal is counted in the audit log of the
+operators.
+
+## Related
+
+- [Sessions](@/docs/session-origin.md)
+- [`unauthorized`](@/problems/unauthorized.md)

@@ -427,7 +427,7 @@ mod rekey_tests {
         let read = store
             .to_erase(by, found.uuid, first, request, &|_| true)
             .expect("reads");
-        let rewritten = store.rewrite(read, None, 1 << 20).expect("rewrites");
+        let rewritten = store.rewrite(read, None, 1 << 20);
 
         std::thread::scope(|s| {
             let (done, ended) = std::sync::mpsc::channel();

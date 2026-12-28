@@ -4,20 +4,78 @@ template = "problem.html"
 [extra]
 status = 422
 problem_title = "An audio recording does not name its codec and sampling rate"
+areas = ["content"]
+needs = "a tenant that asks for the technical data of each recording, <code>voice_metadata = require</code>"
+before = '''
+settings '{"voice_metadata": "require"}'
+'''
+after = '''
+settings '{"voice_metadata": null}'
+'''
 +++
 
-## When
+## What happened {#when}
 
-The tenant's setting `voice_metadata` is `require`, and the vCon being stored has a dialog that:
+Your tenant has the rule that each audio recording says how it was recorded: with which codec,
+and with how many samples a second. A program that later turns it into text needs this. One
+recording does not say it. Nothing was stored.
 
-- has `type` `recording`;
-- has a `mediatype` (or, where there is none, a `mimetype`) that starts with `audio/`;
-- has no `voice_signal` object with a `codec` that is a string with something other than spaces in it and a `sampling_rate_hz` that is a positive whole number.
+```sh
+cat > call.vcon <<EOF
+{
+  "vcon": "0.5.0",
+  "uuid": "01a0c3f2-7b1e-8d4a-9c21-5e7f0a1b2c5d",
+  "created_at": "2026-12-27T12:00:00Z",
+  "parties": [{"tel": "+15555550100"}],
+  "sessions": [{"start": "2026-12-27T12:00:00Z", "parties": [0], "dialog": [0]}],
+  "dialog": [{"type": "recording", "start": "2026-12-27T12:00:00Z", "parties": [0], "mediatype": "audio/ogg",
+              "url": "https://files.example.com/call.ogg", "content_hash": "sha512-$(printf 'the recording' | openssl dgst -sha512 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')"}]
+}
+EOF
+curl -sS "$URL/vcons" -H "Authorization: Bearer $KEY" -H "Content-Type: application/vcon" --data-binary @call.vcon | jq .
+```
 
-A vCon of 0.5.0 is also refused when a dialog has `voice_signal` and the vCon's `extensions` does not list `voice_signal`: core-05 (section 4.1.3) requires a vCon to list each extension whose parameters it uses.
+```text
+{
+  "status": 422,
+  "title": "An audio recording does not name its codec and sampling rate",
+  "type": "https://vcon-server.com/problems/voice-unspecified"
+}
+```
 
-A signed vCon is checked on the vCon it signs. An encrypted vCon is checked on the vCon inside when the server's operator gave the tenant a decryption key (`[decryption]`) and `encrypted_vcons` is not `refuse`. Without such a key the server cannot read it: it is refused with [`encrypted-refused`](@/problems/encrypted-refused.md) instead, unless the tenant's `encrypted_vcons` is `accept`. Nothing is stored, and the refusal is recorded in the audit log.
+## What to do {#what-to-do}
 
-## What to do
+1. Get the two values from the program that records, or from the file. `ffprobe call.ogg` prints
+   them, for example `Audio: opus, 48000 Hz`.
 
-Give each audio recording the codec and sampling rate it was recorded with, as `voice_signal`, such as `{"codec": "opus", "sampling_rate_hz": 48000}`, and send the vCon again; the convention is in [voice signal and speaker](@/docs/voice-signal.md). To store recordings without them, ask the tenant's administrator to set `voice_metadata` to `off`; see [administer a tenant with a key](@/docs/tenant-administration.md).
+2. Write them into the dialog as `voice_signal`. This is an extension, so its name has to be in
+   `extensions` too:
+
+   ```sh
+   jq '.extensions = ["voice_signal"] | .dialog[0].voice_signal = {"codec": "opus", "sampling_rate_hz": 48000}' call.vcon > repaired.vcon
+   ```
+
+`codec` is text, and `sampling_rate_hz` a whole number above 0. Do this for each entry of
+`dialog` with the type `recording` whose `mediatype` begins with `audio/`.
+
+If your tenant does not need the rule, its administrator turns it off: `"voice_metadata":
+"off"`, with `PUT /tenant/settings`.
+
+## How to see that it is repaired
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" -H "Authorization: Bearer $KEY" -H "Content-Type: application/vcon" --data-binary @repaired.vcon
+```
+
+```text
+201
+```
+
+## Can I send the request again?
+
+Yes, with the two values.
+
+## Related
+
+- [Voice signal and speaker](@/docs/voice-signal.md)
+- [`bad-dialog`](@/problems/bad-dialog.md)

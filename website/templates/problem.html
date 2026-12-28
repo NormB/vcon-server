@@ -19,7 +19,16 @@
       <dt>Status</dt><dd>{{ page.extra.status }}</dd>
       <dt>Title</dt><dd>{{ page.extra.problem_title }}</dd>
     </dl>
+    {# What stands around the example of the page, from its front matter;
+       scripts/docs_test.py says what each member is for. #}
+    {% if page.content is containing(pat="<pre") %}
+    <p class="example-note">The commands use <code>$URL</code>, <code>$KEY</code> and three more variables: <a href="{{ get_url(path='@/problems/_index.md') }}#commands">set them first</a>.
+    {%- if page.extra.needs %} The example needs {{ page.extra.needs | safe }}.{% endif %}</p>
+    {% endif %}
     {{ <prose html={page.content} /> }}
+    {% if page.extra.no_example %}
+    <p class="example-note">{{ page.extra.no_example }}</p>
+    {% endif %}
     {{ <edit_link repo={config.extra.repo} path={page.relative_path} /> }}
   </article>
 </div>

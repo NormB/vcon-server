@@ -4,23 +4,94 @@ template = "problem.html"
 [extra]
 status = 422
 problem_title = "The tenant's key does not open the encrypted vCon"
+areas = ["signed"]
+needs = "a server that has a key of the tenant, and a file <code>encrypted.vcon</code> for another key"
+before = '''
+sudo install -d -m 700 -o vcon -g vcon /etc/vcon-server/decryption
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out tenant.pem 2>/dev/null
+sudo install -m 600 -o vcon -g vcon tenant.pem "/etc/vcon-server/decryption/$TENANT.pem"
+try_with '\n[decryption]\nkey_dir = "/etc/vcon-server/decryption"\n'
+random() { head -c "$1" /dev/urandom | b64u; }
+jq -n --arg p "$(printf '{"alg":"RSA-OAEP","enc":"A256CBC-HS512"}' | b64u)" --arg k "$(random 256)" --arg i "$(random 16)" --arg c "$(random 64)" --arg t "$(random 32)" \
+  '{unprotected: {uuid: "01a0c3f2-7b1e-8d4a-9c21-5e7f0a1b2c5b"}, protected: $p, recipients: [{encrypted_key: $k}], iv: $i, ciphertext: $c, tag: $t}' > encrypted.vcon
+'''
+after = '''
+put_back
+sudo rm -r /etc/vcon-server/decryption
+'''
 +++
 
-## When
+## What happened {#when}
 
-The vCon being stored is encrypted, the server's operator gave its tenant a decryption key in [`[decryption]`](@/docs/configuration.md#encrypted-vcons-a-tenant-s-key-opens), and the tenant's setting `encrypted_vcons` is not `refuse`, so the server opens the vCon to check the vCon inside. It did not open. The answer's `detail` says why:
+The operator gave the server a private key of your tenant, so that it can open encrypted vCons
+and check them. This one does not open with it. Nothing was stored.
 
-- the body is not a JWE in the JSON serialization;
-- its `crit` names an extension that is not known here: a reader must know every one it names, and the server knows none (since 0.7.1);
-- its `crit` is not as RFC 7516 says: it is outside the protected header, empty or not a list of names, or it names one twice, a parameter the standards define, or one that no header has (since 0.7.1);
-- it has more than 64 recipients, or its `crit` more than 16 names: since 0.7.4 `detail` says how many there are and how many are taken;
-- no recipient is one this key opens: the vCon was encrypted for other keys, or with a key management algorithm other than `RSA-OAEP` and `RSA-OAEP-256`;
-- its `enc` is not `A256CBC-HS512`;
-- the ciphertext is not authentic under its content key: the tag, the ciphertext, the initialization vector or the protected header was changed;
-- the plaintext is gzip that does not inflate, or inflates past the server's limit.
+```sh
+curl -sS "$URL/vcons" -H "Authorization: Bearer $KEY" -H "Content-Type: application/vcon" --data-binary @encrypted.vcon | jq .
+```
 
-Nothing of the key or of the plaintext is in the answer or the log. A vCon that opens and whose vCon inside breaks a rule is refused with that rule's problem instead, such as [`uuid-mismatch`](@/problems/uuid-mismatch.md) when the `uuid` inside is not the one in the unprotected header, or [`bad-jwe`](@/problems/bad-jwe.md) when the vCon inside is not signed. Nothing is stored, and the refusal is recorded in the audit log.
+```text
+{
+  "detail": "The operator gave the tenant a decryption key, and the encrypted vCon was not opened with it: no recipient is one this key opens.",
+  "status": 422,
+  "title": "The tenant's key does not open the encrypted vCon",
+  "type": "https://vcon-server.com/problems/undecryptable"
+}
+```
 
-## What to do
+## Check these, in this order {#what-to-do}
 
-Leave `crit` out. Encrypt the signed vCon for the tenant's public key, with `RSA-OAEP` or `RSA-OAEP-256` and `A256CBC-HS512`, and send it again unchanged. The tenant's administrator or the server's operator can tell you which public key that is.
+The end of `detail` says which it is.
+
+### 1. "no recipient is one this key opens"
+
+The vCon was encrypted for another key, or in a way that the server does not know. Compare the
+public key that the producer uses with the one that belongs to the key of the server. The
+operator prints it with:
+
+```sh
+sudo openssl pkey -in "/etc/vcon-server/decryption/$TENANT.pem" -pubout | head -n 1
+```
+
+```text
+-----BEGIN PUBLIC KEY-----
+```
+
+If they are the same, look at `alg`: the server takes `RSA-OAEP` and `RSA-OAEP-256`.
+
+### 2. "its enc is not one this reader decrypts"
+
+`enc` has to be `A256CBC-HS512`.
+
+### 3. "the ciphertext is not authentic under its content key"
+
+Something was changed after the vCon was encrypted, or was not copied completely. Send the file
+again as the producer made it.
+
+### 4. "its crit …"
+
+`crit` in a header says "whoever does not know this must refuse me". Leave it out, and encrypt
+again.
+
+### 5. "the plaintext …"
+
+It opens, and what is inside is compressed with `gzip` and broken, or too large after it is
+unpacked.
+
+### 6. It names a number
+
+The vCon has more than 64 recipients, or `crit` more than 16 names. Encrypt it for fewer.
+
+## How to see that it is repaired
+
+The answer is `201`. It can also be the page of another error: the server then opened the vCon,
+and something inside is wrong.
+
+## Can I send the request again?
+
+Yes, when it is encrypted for this key.
+
+## Related
+
+- [Encrypted vCons that a tenant's key opens](@/docs/configuration.md#encrypted-vcons-a-tenant-s-key-opens)
+- [`encrypted-refused`](@/problems/encrypted-refused.md)

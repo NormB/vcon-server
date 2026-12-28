@@ -106,9 +106,9 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 ## The same through vcon-server mcp
 
 An agent that starts its MCP servers as commands runs `vcon-server mcp`. It
-reads a client file that names the server's `/mcp` address, a file holding
-the key, and the certificate to trust. Make them in a directory readable by
-the agent's account only:
+reads a client file that names the server, a file holding the key, and the
+certificate to trust. Make them in a directory readable by the agent's account
+only:
 
 ```sh
 install -d -m 0700 agent
@@ -155,6 +155,9 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
 ```text
 vcon-server: the server refused the key (401)
 ```
+
+If it does not reach the server, the message says why, and
+[the command line](@/docs/command-line.md#mcp-for-an-ai-agent) says what to do.
 
 ## Every request is in the audit log
 

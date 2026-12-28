@@ -63,7 +63,8 @@ recording_law = true
   [storing vCons](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft)).
   A refusal with a type of its own, such as `missing-uuid`,
   `missing-created-at`, `bad-critical` or `unsupported-extension`, has none
-  of the four.
+  of the four. `forbidden` has a `detail` too: which scope, or which kind of
+  key, the request needs.
   A later
   release may add types: handle a type you do not know by the status code
   ([stability](@/docs/stability.md#problem-types-and-open-lists)).
@@ -360,7 +361,10 @@ must be rotated, [`directory-full`](@/problems/directory-full.md) (507),
 [`precondition-required`](@/problems/precondition-required.md)
 (428) and [`precondition-failed`](@/problems/precondition-failed.md) (412),
 [`invalid-body`](@/problems/invalid-body.md) (422), and
-[`gone`](@/problems/gone.md) (410) for a deleted vCon. Erasing a party that
+[`gone`](@/problems/gone.md) (410) for a deleted vCon. Since 0.7.5 an erasure
+that fails is recorded too: [`damaged`](@/problems/damaged.md) (500) when the
+stored vCon cannot be read, and [`internal`](@/problems/internal.md) (500) when
+the storage fails. Erasing a party that
 is already erased writes nothing and answers with the current version.
 No MCP tool erases a party: that is for a person who sends an HTTP request.
 

@@ -2169,7 +2169,8 @@ mod tests {
     #[test]
     fn a_refused_certificate_says_that_a_new_ca_needs_a_new_start() {
         let advice =
-            client::certificate_advice(&rustls::CertificateError::UnknownIssuer).expect("advice");
+            crate::mcp::stdio::certificate_advice(&rustls::CertificateError::UnknownIssuer)
+                .expect("advice");
         let shown = text(&shown_refusal(ApiError::Untrusted(advice.to_owned())));
         assert!(
             shown

@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "vcon-server",
-    "version": "0.7.4",
+    "version": "0.7.5",
     "description": "Stores vCons encrypted at rest and returns them to authorized readers. Every route needs a bearer key, but for the console's files and the two session routes, which need a session's cookie; errors are RFC 9457 problem documents.",
     "license": {
       "name": "MIT OR Apache-2.0",
@@ -7747,7 +7747,7 @@
           },
           "detail": {
             "type": "string",
-            "description": "encrypted-refused: why the encrypted vCon is refused, naming the checks that cannot run on it and the setting that stores it unchecked; with rule: what the rule requires, in a sentence; purpose-required, of a list or a search: where the purpose goes"
+            "description": "encrypted-refused: why the encrypted vCon is refused, naming the checks that cannot run on it and the setting that stores it unchecked; with rule: what the rule requires, in a sentence; purpose-required, of a list or a search: where the purpose goes; forbidden: the scope the request needs, and whether a tenant's or an operator's key can hold it; invalid-arguments, of an MCP tool: which argument is missing or has the wrong form, and those the tool takes"
           },
           "purposes": {
             "type": "array",

@@ -480,7 +480,7 @@ The test suite plays the erasure and this rotation end to end
   `GET` of the vCon answers in `ETag`.
 - **`503` [`unavailable`](@/problems/unavailable.md) with `Retry-After`:** the
   tenant's catalog was busy or, since 0.7.4, there was no room for the vCon.
-  Since 0.8.0 it also says that 16 erasures of the tenant were running, or one
+  Since 0.7.5 it also says that 16 erasures of the tenant were running, or one
   for each CPU on a server with more. Nothing was erased: send the request again
   after that many seconds.
 - **No answer, since your client stopped waiting:** since 0.7.4 the server still

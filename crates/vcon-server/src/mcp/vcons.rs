@@ -188,7 +188,7 @@ fn search<'a>(server: &'a Server, caller: Caller, mut args: JsonObject) -> Runni
             Some(_) => return Err(Outcome::Arguments),
         };
         let at = opened(server, caller, Scope::Read).await?;
-        let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
+        let tenant = at.tenant;
         let asked = asked(server, tenant, purpose.as_deref()).await?;
         let body = Value::Object(args);
         let budget = Some(server.app.mcp.response_bytes);
@@ -236,11 +236,12 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
             }
             None => vcon::rules::Allow::default(),
         };
-        let (mut found, signer) = api::read_vcon(&server.app, body.clone(), None, allow)
-            .await
-            .map_err(Outcome::Refused)?;
+        let (mut found, signer) =
+            api::read_vcon(&server.app, caller.tenant, body.clone(), None, allow)
+                .await
+                .map_err(Outcome::Refused)?;
         let at = opened(server, caller, Scope::Write).await?;
-        let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
+        let tenant = at.tenant;
         let limits = server
             .app
             .tenant_limits(tenant)
@@ -296,8 +297,8 @@ pub(super) struct ReplaceArgs {
 fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> {
     Box::pin(async move {
         let args: ReplaceArgs = arguments(args)?;
-        let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Arguments)?;
-        let current = VersionId::parse(&args.version).ok_or(Outcome::Arguments)?;
+        let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Malformed("uuid"))?;
+        let current = VersionId::parse(&args.version).ok_or(Outcome::Malformed("version"))?;
         let body = axum::body::Bytes::from(args.vcon);
         let allow = match caller.tenant {
             Some(tenant) => {
@@ -310,14 +311,15 @@ fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<
             }
             None => vcon::rules::Allow::default(),
         };
-        let (mut found, signer) = api::read_vcon(&server.app, body.clone(), None, allow)
-            .await
-            .map_err(Outcome::Refused)?;
+        let (mut found, signer) =
+            api::read_vcon(&server.app, caller.tenant, body.clone(), None, allow)
+                .await
+                .map_err(Outcome::Refused)?;
         if found.uuid != uuid {
             return Err(Outcome::Refused(Problem::PathUuidMismatch));
         }
         let at = opened(server, caller, Scope::Write).await?;
-        let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
+        let tenant = at.tenant;
         let limits = server
             .app
             .tenant_limits(tenant)
@@ -377,12 +379,12 @@ pub(super) struct UuidArgs {
 fn delete<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> {
     Box::pin(async move {
         let args: UuidArgs = arguments(args)?;
-        let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Arguments)?;
+        let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Malformed("uuid"))?;
         let at = opened(server, caller, Scope::Delete).await?;
         // The tenant's own period, else the server's, read now, as
         // DELETE /vcons/{uuid} reads it; unread, nothing is deleted.
         let tenants = server.app.tenants.clone();
-        let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
+        let tenant = at.tenant;
         let retention = api::blocking(move || tenants.retention(tenant))
             .await
             .map_err(|_| Outcome::Refused(Problem::Unavailable))?
@@ -415,7 +417,7 @@ pub(super) struct GetArgs {
 fn get<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> {
     Box::pin(async move {
         let args: GetArgs = arguments(args)?;
-        let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Arguments)?;
+        let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Malformed("uuid"))?;
         // A purpose that is not one token is wrong whether or not the
         // tenant requires consent, as a Purpose header is.
         let purpose = args
@@ -430,7 +432,7 @@ fn get<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> 
         // purpose, or one its record does not allow, as GET /vcons/{uuid}
         // refuses it; the tool returns the whole vCon, so the full view's
         // rule applies. A refusal is recorded as the read it was.
-        let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
+        let tenant = at.tenant;
         if consent_required(server, tenant).await? {
             api::purpose::decide(&at.store, uuid, purpose, crate::consent::View::Full)
                 .await
@@ -500,7 +502,7 @@ fn list<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a>
         });
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
         let at = opened(server, caller, Scope::Read).await?;
-        let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
+        let tenant = at.tenant;
         let asked = asked(server, tenant, args.purpose.as_deref()).await?;
         api::blocking(move || {
             let listing = at

@@ -139,7 +139,7 @@ fn tenant_id(text: &str) -> Result<TenantId, Outcome> {
 
 /// A retention period as text, null for the server default.
 fn period(text: Option<&str>) -> Result<Option<Retention>, Outcome> {
-    text.map(|t| Retention::parse(t).ok_or(Outcome::Arguments))
+    text.map(|t| Retention::parse(t).ok_or(Outcome::Malformed("retention")))
         .transpose()
 }
 
@@ -158,10 +158,10 @@ fn rows_page(
     room: usize,
 ) -> Result<Value, Outcome> {
     let start = cursor
-        .map(|c| c.parse::<usize>().map_err(|_| Outcome::Arguments))
+        .map(|c| c.parse::<usize>().map_err(|_| Outcome::Malformed("cursor")))
         .transpose()?
         .unwrap_or(0);
-    let rows = rows.get(start..).ok_or(Outcome::Arguments)?;
+    let rows = rows.get(start..).ok_or(Outcome::Malformed("cursor"))?;
     let page = |n: usize| {
         json!({
             key: rows[..n],
@@ -248,7 +248,7 @@ fn tenant_retention<'a>(server: &'a Server, caller: Caller, args: JsonObject) ->
         let retention = match &args.retention {
             Value::Null => None,
             Value::String(text) => period(Some(text))?,
-            _ => return Err(Outcome::Arguments),
+            _ => return Err(Outcome::Malformed("retention")),
         };
         let id = tenant_id(&args.id)?;
         let tenants = server.app.tenants.clone();

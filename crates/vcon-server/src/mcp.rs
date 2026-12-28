@@ -12,6 +12,7 @@ pub mod budget;
 pub mod fence;
 mod gate;
 mod legal;
+mod misfit;
 pub mod stdio;
 mod vcons;
 
@@ -27,7 +28,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use rmcp::handler::server::common::schema_for_type;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, Extensions, Implementation,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ErrorCode, Extensions, Implementation,
     JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
     ToolAnnotations,
 };
@@ -51,6 +52,33 @@ const INSTRUCTIONS: &str = "vcon-server stores vCons, encrypted at rest, and \
 keeps an audit log of every action. Its tools act only within the tenant of \
 the API key that calls them, and only within that key's scopes; each call is \
 recorded in the audit log.";
+
+/// [`INSTRUCTIONS`], and which of the tools that write are served, so that an
+/// agent does not look for one the operator left out.
+fn instructions(specs: &[Spec]) -> String {
+    let writing: Vec<&str> = specs
+        .iter()
+        .filter(|spec| !spec.read_only())
+        .map(|spec| &*spec.tool.name)
+        .collect();
+    let served = if writing.is_empty() {
+        "No tool that writes is served; the operator of the server can name some in \
+         mcp.write_tools."
+            .to_owned()
+    } else if writing.len() == WRITE_TOOLS.len() {
+        format!(
+            "Each tool that writes is served: {}.",
+            misfit::listed(writing)
+        )
+    } else {
+        format!(
+            "Of the tools that write, only {} can be called; the operator of the server can name \
+             others in mcp.write_tools.",
+            misfit::listed(writing)
+        )
+    };
+    format!("{INSTRUCTIONS} {served}")
+}
 
 /// The limits from configuration that the MCP server applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,9 +195,12 @@ pub(crate) fn tool<A: rmcp::schemars::JsonSchema + 'static>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub(crate) enum Outcome {
-    /// Its arguments do not fit its type, or a value in them names nothing
-    /// the tool can read; the gate records invalid-arguments.
+    /// Its arguments do not fit its type; the gate records
+    /// invalid-arguments.
     Arguments,
+    /// The text of the argument with this name is none the tool can read;
+    /// the gate records invalid-arguments.
+    Malformed(&'static str),
     /// The tool refused before the layer it calls saw the call; the gate
     /// records the problem, and the result carries it.
     Refused(Problem),
@@ -182,6 +213,7 @@ impl std::fmt::Display for Outcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Outcome::Arguments => f.write_str("the arguments do not fit the tool"),
+            Outcome::Malformed(name) => write!(f, "the argument {name} has the wrong form"),
             Outcome::Refused(problem) => write!(f, "refused: {}", problem.name().1),
             Outcome::Answered(problem) => write!(f, "answered: {}", problem.name().1),
         }
@@ -248,6 +280,8 @@ pub(crate) fn tools() -> Vec<Spec> {
 pub(crate) struct Opened {
     pub(crate) store: Arc<crate::store::Store>,
     pub(crate) who: crate::store::Caller,
+    /// The caller's tenant.
+    pub(crate) tenant: TenantId,
     /// The storage quota the tenant's writes are held to.
     pub(crate) quota: crate::limits::Quota,
 }
@@ -266,8 +300,8 @@ pub(crate) async fn opened(
     caller: Caller,
     scope: access::Scope,
 ) -> Result<Opened, Outcome> {
-    let tenant =
-        access::tenant_for(&caller, scope).map_err(|_| Outcome::Refused(Problem::Forbidden))?;
+    let tenant = access::tenant_for(&caller, scope)
+        .map_err(|_| Outcome::Refused(Problem::Forbidden(Some(scope))))?;
     let tenants = server.app.tenants.clone();
     let store = api::blocking(move || tenants.store(tenant))
         .await
@@ -282,6 +316,7 @@ pub(crate) async fn opened(
     Ok(Opened {
         store,
         who: crate::store::Caller { key: caller.key },
+        tenant,
         quota,
     })
 }
@@ -309,7 +344,7 @@ pub(crate) async fn stored_page<T: Send + 'static>(
         .read_stored(tenant, read)
         .await
         .map_err(Outcome::Answered)?;
-    let turn = app.bodies.turn().await;
+    let turn = app.bodies.turn(Some(tenant)).await;
     api::blocking(move || {
         let _held = (place, turn);
         page(&found)
@@ -333,7 +368,7 @@ pub(crate) fn text_result(
             .parse::<usize>()
             .ok()
             .filter(|&at| at <= text.len() && text.is_char_boundary(at))
-            .ok_or(Outcome::Arguments)?,
+            .ok_or(Outcome::Malformed("cursor"))?,
     };
     let build = |piece: &str, next: Option<usize>| {
         let mut result = head.clone();
@@ -356,6 +391,7 @@ pub(crate) fn text_result(
 pub(crate) fn router_with(app: Arc<App>, specs: Vec<Spec>) -> Router {
     let server = Server {
         app: app.clone(),
+        instructions: instructions(&specs).into(),
         specs: Arc::new(specs),
         gate: Arc::new(gate::Gate::new(app.mcp)),
     };
@@ -385,6 +421,7 @@ pub(crate) fn router_with(app: Arc<App>, specs: Vec<Spec>) -> Router {
 pub(crate) struct Server {
     pub(crate) app: Arc<App>,
     specs: Arc<Vec<Spec>>,
+    instructions: Arc<str>,
     gate: Arc<gate::Gate>,
 }
 
@@ -415,10 +452,13 @@ fn room_of(extensions: &Extensions) -> Option<Arc<Place>> {
         .cloned()
 }
 
-/// Whether `caller` may call the tool, by the scope rule.
-fn allows(caller: &Caller, tool: &Tool) -> bool {
-    scope(&tool.name, tool.annotations.as_ref())
-        .is_some_and(|scope| access::require(caller, scope).is_ok())
+/// Whether `caller` may call the tool, by the scope rule; the refusal that
+/// names the scope when it may not.
+fn allowed(caller: &Caller, tool: &Tool) -> Result<(), Problem> {
+    match scope(&tool.name, tool.annotations.as_ref()) {
+        Some(scope) if access::require(caller, scope).is_ok() => Ok(()),
+        needed => Err(Problem::Forbidden(needed)),
+    }
 }
 
 impl Server {
@@ -427,6 +467,20 @@ impl Server {
     async fn recorded(&self, caller: Caller, action: Action, problem: Problem) -> ErrorData {
         let entry = refusal(caller, action, problem);
         gate::refused(self.app.refuse(caller.tenant, entry, problem).await, None)
+    }
+
+    /// Records invalid-arguments in the caller's log and returns it with
+    /// `detail`, or audit-failed when the record cannot be written.
+    async fn unfit(&self, caller: Caller, action: Action, detail: String) -> ErrorData {
+        let mut error = self
+            .recorded(caller, action, Problem::InvalidArguments)
+            .await;
+        if error.code == ErrorCode::INVALID_PARAMS
+            && let Some(data) = &mut error.data
+        {
+            data["detail"] = detail.into();
+        }
+        error
     }
 
     /// The document of a tool's refusal. A list or a search refused for want
@@ -482,7 +536,7 @@ impl ServerHandler for Server {
         let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build());
         // rmcp's default names rmcp itself; the server names itself.
         info.server_info = Implementation::new("vcon-server", env!("CARGO_PKG_VERSION"));
-        info.instructions = Some(INSTRUCTIONS.to_owned());
+        info.instructions = Some(self.instructions.to_string());
         info
     }
 
@@ -496,7 +550,7 @@ impl ServerHandler for Server {
         let mut tools: Vec<Tool> = self
             .specs
             .iter()
-            .filter(|spec| caller.is_some_and(|caller| allows(&caller, &spec.tool)))
+            .filter(|spec| caller.is_some_and(|caller| allowed(&caller, &spec.tool).is_ok()))
             .map(|spec| spec.tool.clone())
             .collect();
         tools.sort_by(|a, b| a.name.cmp(&b.name));
@@ -535,8 +589,8 @@ impl ServerHandler for Server {
         let Some(spec) = spec else {
             return Err(self.recorded(caller, action, Problem::UnknownTool).await);
         };
-        if !allows(&caller, &spec.tool) {
-            return Err(self.recorded(caller, action, Problem::Forbidden).await);
+        if let Err(refused) = allowed(&caller, &spec.tool) {
+            return Err(self.recorded(caller, action, refused).await);
         }
         // The tool runs in its own task, so a panic in it is answered and
         // recorded as internal instead of leaving the request unanswered. It
@@ -547,6 +601,7 @@ impl ServerHandler for Server {
             self.clone(),
             request.arguments.unwrap_or_default(),
         );
+        let misfit = misfit::Misfit::of(&spec.tool, &arguments);
         let held = (slot, room_of(&context.extensions));
         let ran = tokio::spawn(async move {
             let _held = held;
@@ -561,9 +616,10 @@ impl ServerHandler for Server {
         };
         match ran {
             Ok(value) => Ok(CallToolResult::structured(value).into()),
-            Err(Outcome::Arguments) => Err(self
-                .recorded(caller, action, Problem::InvalidArguments)
-                .await),
+            Err(Outcome::Arguments) => Err(self.unfit(caller, action, misfit.detail(None)).await),
+            Err(Outcome::Malformed(name)) => {
+                Err(self.unfit(caller, action, misfit.detail(Some(name))).await)
+            }
             Err(Outcome::Refused(problem)) => {
                 let entry = refusal(caller, action, problem);
                 let problem = self.app.refuse(caller.tenant, entry, problem).await;

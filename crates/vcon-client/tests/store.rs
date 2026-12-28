@@ -9,7 +9,7 @@ use std::io::Write;
 use std::process::Stdio;
 
 use common::{Server, answer, folder, program, run, uuid, vcon, vcon_with};
-use serde_json::json;
+use serde_json::{Value, json};
 use vcon_client::{Client, Error, Filter};
 
 const BUSY: &str = r#"{"type":"https://vcon-server.com/problems/unavailable","title":"The service cannot answer now","status":503}"#;
@@ -216,6 +216,62 @@ fn a_wait_longer_than_the_bound_ends_the_run_at_once_and_is_told() {
         "the time is told: {message}"
     );
     assert_eq!(front.connections(), 1, "it was not asked again");
+}
+
+/// The lines of standard error before the report, and the report.
+fn told(command: &mut std::process::Command) -> (Vec<String>, Value) {
+    let output = command.output().expect("it runs");
+    let mut lines: Vec<String> = String::from_utf8(output.stderr)
+        .expect("text")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let report = lines.pop().expect("a report");
+    (lines, serde_json::from_str(&report).expect("JSON"))
+}
+
+#[test]
+fn a_run_says_once_that_it_repeats_a_request_and_ends_with_the_report() {
+    let server = Server::start();
+    std::fs::write(server.path("1.vcon"), vcon(1)).expect("written");
+    let bad = answer("502 Bad Gateway", "", "<html>");
+    let front = server.behind(vec![bad.clone(), bad]);
+    let (lines, report) = told(
+        server
+            .program()
+            .args(["--url", &front.url(), "store"])
+            .arg(server.path("1.vcon")),
+    );
+    assert_eq!(report["result"], "ok", "stored by the third try: {report}");
+    assert_eq!(
+        lines,
+        ["vcon-client: the server is too busy (502); trying again for up to 60 s (--retry-for)"],
+        "one line for two repeats"
+    );
+
+    // Nothing listens on the client's end of a connection, and nothing else
+    // can take its port.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let held = std::net::TcpStream::connect(listener.local_addr().expect("its address"))
+        .expect("a connection");
+    let closed = format!(
+        "https://localhost:{}",
+        held.local_addr().expect("its end").port()
+    );
+    for (seconds, count) in [("1", 1), ("0", 0)] {
+        let (lines, report) =
+            told(
+                server
+                    .program()
+                    .args(["--url", &closed, "--retry-for", seconds, "list"]),
+            );
+        assert_eq!(report["result"], "error", "nobody answers: {report}");
+        assert_eq!(lines.len(), count, "--retry-for {seconds}: {lines:?}");
+        assert!(
+            lines.iter().all(|line| line.contains("Connection refused")),
+            "with the reason: {lines:?}"
+        );
+    }
 }
 
 #[test]

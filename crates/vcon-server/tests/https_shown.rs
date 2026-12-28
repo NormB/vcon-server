@@ -46,6 +46,14 @@ const PASSAGES: &[(&str, &str)] = &[
     ("session-origin.md", "`http://`, an upper-case letter"),
     ("tui.md", "| `url` starts with `http://`"),
     (
+        "bad-chain.md",
+        "`http://` and the path of a file are not taken",
+    ),
+    (
+        "bad-content.md",
+        "`http://` and the path of a file are not taken",
+    ),
+    (
         "vcon-client.md",
         "for a server on this machine: `http://` is always",
     ),

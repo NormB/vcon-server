@@ -94,7 +94,7 @@ pub(super) fn specs() -> Vec<Spec> {
 fn restore<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> {
     Box::pin(async move {
         let args: UuidArgs = arguments(args)?;
-        let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Arguments)?;
+        let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Malformed("uuid"))?;
         let at = opened(server, caller, Scope::Legal).await?;
         let version = api::blocking(move || at.store.restore(&at.who, uuid))
             .await
@@ -111,7 +111,7 @@ async fn set_hold(
     on: bool,
 ) -> Result<serde_json::Value, Outcome> {
     let args: UuidArgs = arguments(args)?;
-    let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Arguments)?;
+    let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Malformed("uuid"))?;
     let at = opened(server, caller, Scope::Legal).await?;
     api::blocking(move || at.store.set_hold(&at.who, uuid, on))
         .await
@@ -145,15 +145,15 @@ pub(super) struct GetArgs {
 fn get<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> {
     Box::pin(async move {
         let args: GetArgs = arguments(args)?;
-        let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Arguments)?;
+        let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Malformed("uuid"))?;
         let version = args
             .version
             .as_deref()
-            .map(|v| VersionId::parse(v).ok_or(Outcome::Arguments))
+            .map(|v| VersionId::parse(v).ok_or(Outcome::Malformed("version")))
             .transpose()?;
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
         let at = opened(server, caller, Scope::Legal).await?;
-        let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
+        let tenant = at.tenant;
         let inflated = server.app.limits.inflated;
         super::stored_page(
             server,
@@ -193,11 +193,11 @@ pub(super) struct VersionsArgs {
 fn versions<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> {
     Box::pin(async move {
         let args: VersionsArgs = arguments(args)?;
-        let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Arguments)?;
+        let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Malformed("uuid"))?;
         let start = args
             .cursor
             .as_deref()
-            .map(|c| c.parse::<usize>().map_err(|_| Outcome::Arguments))
+            .map(|c| c.parse::<usize>().map_err(|_| Outcome::Malformed("cursor")))
             .transpose()?
             .unwrap_or(0);
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
@@ -210,7 +210,7 @@ fn versions<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running
             // The rendering GET /legal/vcons/{uuid}/versions answers.
             let rows = api::versions_json(&kept)
                 .ok_or(Outcome::Answered(Problem::Store(StoreError::Damaged)))?;
-            let rows = rows.get(start..).ok_or(Outcome::Arguments)?;
+            let rows = rows.get(start..).ok_or(Outcome::Malformed("cursor"))?;
             let page = |n: usize| {
                 json!({
                     "uuid": uuid.to_string(),

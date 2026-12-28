@@ -78,7 +78,8 @@ impl Scope {
         1 << self as u16
     }
 
-    fn name(self) -> &'static str {
+    /// The scope's name, as a key's scopes are written.
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Scope::Write => "write",
             Scope::Read => "read",

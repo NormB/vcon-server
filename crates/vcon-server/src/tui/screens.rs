@@ -288,8 +288,9 @@ impl Screen {
             Screen::NotConnected => shown_refusal(no_answer()),
             Screen::RefusedKey => shown_refusal(ApiError::Status(401, None)),
             Screen::RefusedCertificate => {
-                let advice = client::certificate_advice(&rustls::CertificateError::UnknownIssuer)
-                    .expect("advice for a certificate no trusted authority signed");
+                let advice =
+                    crate::mcp::stdio::certificate_advice(&rustls::CertificateError::UnknownIssuer)
+                        .expect("advice for a certificate no trusted authority signed");
                 shown_refusal(ApiError::Untrusted(advice.to_owned()))
             }
             Screen::OperatorKey => shown_key(None, &[]),

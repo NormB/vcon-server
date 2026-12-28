@@ -4,14 +4,85 @@ template = "problem.html"
 [extra]
 status = 422
 problem_title = "extensions does not list what the vCon uses"
+areas = ["content"]
 +++
 
-## When
+## What happened {#when}
 
-In a vCon of either version, `extensions` is not an array of strings (rule `4.1.3-type`). In a vCon of 0.5.0 also: a name in `critical` is not also in `extensions` (rule `4.1.3-critical-subset`); the vCon uses a value only an extension can define, such as a dialog `type` or `disposition`, an event `type`, a session reference `type` or an `encoding` the draft does not have, and `extensions` names no extension (rule `4.1.3-present`); it has a member no draft defines and `extensions` names no extension (rule `4.1.3-members`); a member no draft defines has an upper-case letter in its name, as a camel case name or a defined name but for case has (rule `2.5-member-name`); or a name in `extensions` or `critical` is not a token, or two names in `extensions` are the same but for case (rule `4.1.3-names`).
+The vCon has a member or a value that the format does not define. That is allowed: it is an
+extension. But the vCon has to say so, in the list `extensions`, so that a reader knows
+that there is something it may not understand. Nothing was stored.
 
-The answer names the rule that is broken in `rule`, the draft that states it in `draft`, the place in the vCon as a JSON Pointer in `pointer`, and what the rule requires in `detail`. What is checked, by draft, is on [storing vCons](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft).
+```sh
+printf '%s' '{"vcon": "0.5.0", "uuid": "01a0c3f2-7b1e-8d4a-9c21-5e7f0a1b2c3a", "created_at": "2026-12-27T12:00:00Z", "parties": [{"tel": "+15555550100", "customer_id": "4417"}]}' > call.vcon
+curl -sS "$URL/vcons" -H "Authorization: Bearer $KEY" -H "Content-Type: application/vcon" --data-binary @call.vcon | jq .
+```
 
-## What to do
+```text
+{
+  "detail": "extensions names an extension when an object of the vCon has a member no draft defines, at any level. Stricter reading: the member could be of any extension, so extensions must list one; which it is cannot be told.",
+  "draft": "draft-ietf-vcon-vcon-core-05",
+  "pointer": "/parties/0",
+  "rule": "4.1.3-members",
+  "status": 422,
+  "title": "extensions does not list what the vCon uses",
+  "type": "https://vcon-server.com/problems/bad-extensions"
+}
+```
 
-List in `extensions` the name of every extension the vCon uses, and in `critical` only names that `extensions` has. Name an extension's members in snake case, with no upper-case letter. A tenant whose producers cannot yet list the extensions whose members they write sets `unlisted_members` to `accept`, which stores a vCon that breaks `4.1.3-members` or `2.5-member-name` with a warning; a value only an extension defines (`4.1.3-present`) is still refused unless `extensions` lists one; see [members no draft defines](@/docs/storing-vcons.md#members-no-draft-defines).
+## Check these, in this order {#what-to-do}
+
+### 1. The name is a mistake
+
+`pointer` says in which object it is, and not the name, because no error repeats your data.
+An empty `pointer` means the vCon itself. Print the names in that object:
+
+```sh
+jq -c '.parties[0] | keys' call.vcon
+```
+
+```text
+["customer_id","tel"]
+```
+
+Capital letters count: `Name` and `mediaType` are not members of the format.
+
+### 2. The member is your own
+
+Give your extension a name and list it:
+
+```sh
+jq '.extensions = ["example_crm"]' call.vcon | curl -sS -o /dev/null -w '%{http_code}\n' "$URL/vcons" -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/vcon" --data-binary @-
+```
+
+```text
+201
+```
+
+### 3. The rule is another one
+
+| Rule | What is wrong | Repair |
+|---|---|---|
+| `2.5-member-name` | a member of your own has a capital letter, such as `customerId` | `customer_id` |
+| `4.1.3-present` | a `type`, a `disposition` or an `encoding` is not one of the format, such as `"type": "fax"` | list the extension that defines it, or use a value of the format |
+| `4.1.3-type` | `extensions` is not a list of texts | `["example_crm"]` |
+| `4.1.3-critical-subset` | a name is in `critical` and not in `extensions` | put it into both |
+| `4.1.3-names` | a name has a space, or is there twice with other capital letters | one word, such as `example_crm`, once |
+
+### 4. You cannot change the program
+
+A tenant can take members that are not listed, with a warning. Set `unlisted_members` to
+`accept`: see
+[members no draft defines](@/docs/storing-vcons.md#members-no-draft-defines). This helps
+for `4.1.3-members` and `2.5-member-name` only.
+
+## Can I send the request again?
+
+Yes, when the list is right.
+
+## Related
+
+- [`unsupported-extension`](@/problems/unsupported-extension.md): the extension is listed,
+  and marked as one that each reader must understand.
+- [`not-in-version`](@/problems/not-in-version.md)

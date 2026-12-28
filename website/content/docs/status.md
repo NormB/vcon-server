@@ -7,7 +7,7 @@ weight = 79
 group = "project"
 +++
 
-vcon-server 0.7.4 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.7.5 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases).
 [The 1.0 checklist](@/docs/production-checklist.md) lists the work planned

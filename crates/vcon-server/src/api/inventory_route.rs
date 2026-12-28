@@ -64,7 +64,7 @@ pub(super) async fn inventory(State(app): State<Arc<App>>, headers: HeaderMap) -
     .await;
     match (read, counted) {
         (_, false) => Problem::AuditFailed.into_response(),
-        (None, true) => Problem::Forbidden.into_response(),
+        (None, true) => Problem::Forbidden(Some(Scope::Inventory)).into_response(),
         (Some(Err(_)), true) => Problem::Unavailable.into_response(),
         (Some(Ok(document)), true) => json_answer(StatusCode::OK, &document),
     }

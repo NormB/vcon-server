@@ -365,6 +365,38 @@ async fn the_handshake_names_vcon_server_and_offers_tools_only() {
     }
 }
 
+/// An agent learns at the handshake which tools that write it can call, and
+/// who can offer it more, so it does not try names.
+#[tokio::test]
+async fn the_instructions_say_which_tools_that_write_are_served() {
+    use crate::mcp::WriteTools;
+    let two = ["vcon_store".to_owned(), "vcon_delete".to_owned()];
+    for (writing, says) in [
+        (
+            WriteTools::NONE,
+            "No tool that writes is served; the operator of the server can name some in \
+             mcp.write_tools.",
+        ),
+        (
+            WriteTools::named(&two).expect("two tools"),
+            "Of the tools that write, only vcon_delete and vcon_store can be called; the \
+             operator of the server can name others in mcp.write_tools.",
+        ),
+        (
+            WriteTools::ALL,
+            "Each tool that writes is served: admin_key_create, admin_key_revoke, \
+             admin_tenant_create, admin_tenant_remove, admin_tenant_retention, legal_hold, \
+             legal_release, legal_restore, vcon_delete, vcon_replace and vcon_store.",
+        ),
+    ] {
+        let s = server_writing(writing).await;
+        let token = s.key(&[Scope::Read]);
+        let a = s.post(Some(&token), &initialize("2025-11-25"), &[]).await;
+        let told = a.body["result"]["instructions"].as_str().expect("text");
+        assert!(told.ends_with(says), "{told}");
+    }
+}
+
 #[tokio::test]
 async fn server_discover_names_vcon_server() {
     let s = server().await;
@@ -1110,13 +1142,16 @@ mod gate {
         let read = s.key(&[Scope::Read]);
         let operator = s.operator();
         let everything = s.key(&[Scope::Read, Scope::Write, Scope::Delete, Scope::Legal]);
-        for (token, tool, action) in [
-            (&read, "vcon_change", "replace"),
-            (&read, "vcon_erase", "delete"),
-            (&read, "legal_probe", "legal_read"),
-            (&read, "admin_probe", "tenant_list"),
-            (&everything, "admin_probe", "tenant_list"),
-            (&everything, "vcon_unhinted", "read"),
+        let tenants = |scope| json!(format!("This needs a tenant's key with the scope {scope}."));
+        let operators = json!("This needs an operator's key with the scope admin.");
+        for (token, tool, action, detail) in [
+            (&read, "vcon_change", "replace", tenants("write")),
+            (&read, "vcon_erase", "delete", tenants("delete")),
+            (&read, "legal_probe", "legal_read", tenants("legal")),
+            (&read, "admin_probe", "tenant_list", operators.clone()),
+            (&everything, "admin_probe", "tenant_list", operators),
+            // No scope allows a tool without hints, so none is named.
+            (&everything, "vcon_unhinted", "read", Value::Null),
         ] {
             let before = logged(&s, action, 403).len();
             let a = s.post(Some(token), &call(tool, json!({})), &[]).await;
@@ -1124,6 +1159,7 @@ mod gate {
             assert_eq!(code, -32001, "{tool}");
             assert_eq!(data["type"], problem("forbidden"), "{tool}");
             assert_eq!(data["status"], 403, "{tool}");
+            assert_eq!(data["detail"], detail, "{tool}: the scope it needs");
             assert_eq!(logged(&s, action, 403).len(), before + 1, "{tool}");
         }
         // An operator key holds no vCon scope, and is recorded in the admin
@@ -1154,7 +1190,7 @@ mod gate {
     async fn arguments_that_do_not_fit_are_refused_and_recorded() {
         let s = gate_server(mcp::Limits::DEFAULT).await;
         let token = s.key(&[Scope::Read]);
-        for arguments in [json!({"token": "vcs_x"}), json!({"extra": 1})] {
+        for arguments in [json!({"token": "vcs_x"}), json!({"vcs_x": 1})] {
             let a = s
                 .post(Some(&token), &call("vcon_probe", arguments.clone()), &[])
                 .await;
@@ -1162,8 +1198,16 @@ mod gate {
             assert_eq!(code, -32602, "{arguments}");
             assert_eq!(data["type"], problem("invalid-arguments"), "{arguments}");
             assert_eq!(data["status"], 422);
+            assert_eq!(
+                data["detail"],
+                "An argument has a name that the tool does not take. The tool takes no arguments.",
+                "{arguments}"
+            );
             let text = a.body.to_string();
-            assert!(!text.contains("vcs_x"), "a value is never repeated: {text}");
+            assert!(
+                !text.contains("vcs_x"),
+                "neither a value nor a name is repeated: {text}"
+            );
         }
         assert_eq!(logged(&s, "read", 422).len(), 2);
     }
@@ -1908,6 +1952,11 @@ mod read {
             a.body["error"]["data"]["type"],
             named("invalid-arguments"),
             "a uuid not in RFC 9562 text form is refused as invalid-arguments"
+        );
+        assert_eq!(
+            a.body["error"]["data"]["detail"],
+            "uuid has the wrong form. The tool takes cursor, max_bytes, purpose and uuid.",
+            "it is told which argument"
         );
     }
 
@@ -3926,7 +3975,7 @@ mod site_page {
             Problem::RateLimited,
             Problem::AtCapacity,
             Problem::UnknownTool,
-            Problem::Forbidden,
+            Problem::Forbidden(Some(Scope::Read)),
             Problem::InvalidArguments,
         ];
         assert_eq!(rows.len(), order.len(), "{rows:?}");
@@ -4048,12 +4097,17 @@ mod traits {
             "Display of Outcome::Arguments"
         );
         assert_eq!(
-            crate::mcp::Outcome::Refused(crate::api::Problem::Forbidden).to_string(),
+            crate::mcp::Outcome::Malformed("uuid").to_string(),
+            "the argument uuid has the wrong form",
+            "Display of Outcome::Malformed"
+        );
+        assert_eq!(
+            crate::mcp::Outcome::Refused(crate::api::Problem::Forbidden(None)).to_string(),
             "refused: The key does not allow this",
             "Display of Outcome::Refused"
         );
         assert_eq!(
-            crate::mcp::Outcome::Answered(crate::api::Problem::Forbidden).to_string(),
+            crate::mcp::Outcome::Answered(crate::api::Problem::Forbidden(None)).to_string(),
             "answered: The key does not allow this",
             "Display of Outcome::Answered"
         );

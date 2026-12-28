@@ -138,8 +138,32 @@ fn ml_dsa_87() -> WebPkiSupportedAlgorithms {
 const NEEDS_ML_KEM: &str = "allow_classical_tls = false (--no-classical-tls) offers only TLS 1.3 \
      and a post-quantum key exchange with ML-KEM (FIPS 203): X25519MLKEM768 or SecP256r1MLKEM768";
 
-/// `error` as a message, with the setting that refused the peer when a
-/// classical key exchange is not allowed and that is what the peer lacks.
+/// What to do about a certificate that is refused, when a user can do it.
+fn certificate_advice(error: &rustls::CertificateError) -> Option<&'static str> {
+    use rustls::CertificateError as Refused;
+    match error {
+        // The second: a trusted certificate has the authority's name and did
+        // not sign this one, as after the server got a new authority.
+        Refused::UnknownIssuer | Refused::BadSignature => Some(
+            "no certificate that this client trusts signed it; give the server's current \
+             authority with --ca FILE, or as ca in the client file",
+        ),
+        Refused::NotValidForName | Refused::NotValidForNameContext { .. } => {
+            Some("give a name that the certificate holds in the url")
+        }
+        Refused::Expired | Refused::ExpiredContext { .. } => {
+            Some("renew the server's certificate, or correct this machine's clock")
+        }
+        Refused::NotValidYet | Refused::NotValidYetContext { .. } => {
+            Some("correct this machine's clock, or wait for the certificate's start")
+        }
+        _ => None,
+    }
+}
+
+/// `error` as a message, with what to do about a certificate that is refused,
+/// or with the setting that refused the peer when a classical key exchange is
+/// not allowed and that is what the peer lacks.
 pub(crate) fn describe(error: &rustls::Error, allow_classical: bool) -> String {
     use rustls::{AlertDescription as Alert, Error as Tls, PeerMisbehaved as Misbehaved};
     let refused = matches!(
@@ -150,10 +174,14 @@ pub(crate) fn describe(error: &rustls::Error, allow_classical: bool) -> String {
                 Alert::HandshakeFailure | Alert::ProtocolVersion | Alert::InsufficientSecurity
             )
     );
-    if refused && !allow_classical {
-        format!("{error}: {NEEDS_ML_KEM}")
-    } else {
-        error.to_string()
+    let more = match error {
+        Tls::InvalidCertificate(refused) => certificate_advice(refused),
+        _ if refused && !allow_classical => Some(NEEDS_ML_KEM),
+        _ => None,
+    };
+    match more {
+        Some(more) => format!("{error}: {more}"),
+        None => error.to_string(),
     }
 }
 
@@ -177,6 +205,48 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The page of the client looks for the first words, and so may scripts.
+    #[test]
+    fn a_refused_certificate_is_told_with_what_to_do() {
+        use rustls::CertificateError as Refused;
+        use rustls::pki_types::UnixTime;
+        let at =
+            |days: u64| UnixTime::since_unix_epoch(std::time::Duration::from_secs(days * 86_400));
+        for (error, says, advice) in [
+            (Refused::UnknownIssuer, "UnknownIssuer: ", "--ca FILE"),
+            (Refused::BadSignature, "BadSignature: ", "--ca FILE"),
+            (
+                Refused::ExpiredContext {
+                    time: at(2),
+                    not_after: at(1),
+                },
+                "certificate expired: ",
+                "renew the server's certificate",
+            ),
+            (
+                Refused::NotValidYetContext {
+                    time: at(1),
+                    not_before: at(2),
+                },
+                "certificate not valid yet: ",
+                "this machine's clock",
+            ),
+        ] {
+            let told = describe(&rustls::Error::InvalidCertificate(error), true);
+            assert!(
+                told.starts_with(&format!("invalid peer certificate: {says}"))
+                    && told.contains(advice),
+                "{told}"
+            );
+        }
+        let revoked = rustls::Error::InvalidCertificate(Refused::Revoked);
+        assert_eq!(
+            describe(&revoked, true),
+            revoked.to_string(),
+            "one that a user can do nothing about is told as it is"
+        );
     }
 
     #[test]

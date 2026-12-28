@@ -42,6 +42,19 @@ An HTML comment on the line before a block changes how it runs:
 
 Markers combine with ";", such as `only systemd; exit 1`.
 
+A problem page (website/content/problems/, named `problems/<type>.md` here)
+shows the answer of the API that its type is for, and each example is made to
+happen. Four members of its front matter's [extra] serve that:
+
+    needs = "..."      the state the example needs that a server set up as the
+                       pages say does not have. The page shows it above the
+                       example.
+    before = '''...''' the commands that make that state, run before the
+                       page's steps. The page does not show them.
+    after = '''...'''  the commands that take it back, run after them.
+    no_example = "..." why no command of the page brings its answer; such a
+                       page has none, and shows the reason.
+
 A scenario names the pages it runs, in order, where (a container image, a
 container with systemd as its init, or this host), and its tags. The
 container scenarios get the binary under test as /docs-test/vcon-server.
@@ -99,6 +112,7 @@ Usage:
 from __future__ import annotations
 
 import dataclasses
+import glob
 import ipaddress
 import json
 import os
@@ -122,7 +136,10 @@ gh_rate_limit = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gh_rate_limit)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DOCS = os.path.join(ROOT, "website", "content", "docs")
+CONTENT = os.path.join(ROOT, "website", "content")
+DOCS = os.path.join(CONTENT, "docs")
+# How a page of the problem types is named beside those of docs/.
+PROBLEMS = "problems/"
 
 
 class PageError(Exception):
@@ -439,12 +456,55 @@ HOWTO = (
 # docs/upgrading.md installs the binary it names as NEW: the one under test.
 UNDER_TEST = {"NEW": "/docs-test/vcon-server"}
 # The release before this one, which the upgrade scenario upgrades from.
-PREVIOUS = "0.7.3"
+PREVIOUS = "0.7.4"
 
 # The cargo features the release binaries are built with beyond the default
 # ones (scripts/reproducible-build.sh; tests/release_features.rs holds CI's
 # build of them to that script).
 RELEASE_FEATURES = ("postgres", "fleet")
+
+def content_path(name: str) -> str:
+    """The path of a page under website/content: a page of docs/ goes by its
+    file name alone, one of the problem types by `problems/<file name>`."""
+    return name if name.startswith(PROBLEMS) else f"docs/{name}"
+
+
+def page_text(name: str) -> str:
+    with open(os.path.join(CONTENT, content_path(name)), encoding="utf-8") as f:
+        return f.read()
+
+
+def problem_extra(text: str) -> dict:
+    """The [extra] table of a page's front matter."""
+    parts = text.split("+++\n")
+    return tomllib.loads(parts[1]).get("extra", {}) if len(parts) > 2 else {}
+
+
+def around(text: str, blocks: list[Block], name: str) -> list[Block]:
+    """A problem page's steps between those that make the state its example
+    needs and those that take it back (`before` and `after`)."""
+    extra = problem_extra(text)
+    first, last = ([Block("sh", extra[key], f"{name}:{key}")] if key in extra else [] for key in ("before", "after"))
+    return first + blocks + last
+
+
+def page_blocks(name: str) -> list[Block]:
+    text = page_text(name)
+    blocks = parse(text, content_path(name))
+    return around(text, blocks, name) if name.startswith(PROBLEMS) else blocks
+
+
+# The page that lists the problem types. Its steps set what the commands of
+# every problem page use, so it runs before them.
+PROBLEM_INDEX = "problems/_index.md"
+
+
+def problem_pages() -> tuple:
+    """Every problem page with a step to run, by name. None where a script
+    that loads this file stands without the site."""
+    names = (f"{PROBLEMS}{os.path.basename(f)}" for f in sorted(glob.glob(os.path.join(CONTENT, "problems", "*.md"))))
+    return tuple(n for n in names if n != PROBLEM_INDEX and any(b.kind == "sh" and b.skip is None for b in page_blocks(n)))
+
 
 SCENARIOS = [
     # The how-tos, on a Debian and a Fedora with no systemd: the server runs
@@ -468,6 +528,10 @@ SCENARIOS = [
         install_binary=False,
         docker=AS_A_HOST,
     ),
+    # Each answer that a problem page shows, brought about on a server that
+    # getting-started.md set up. Under systemd: some need another
+    # configuration, and a restart.
+    Scenario("problems", "systemd", frozenset({"debian", "apt", "systemd"}), ("getting-started.md", PROBLEM_INDEX, *problem_pages()), image=DOCS_SYSTEMD),
     # Objects in an S3 bucket: RustFS, or MinIO, and the server, each under
     # systemd, in one container, after the server is set up. The RustFS run
     # also exports to a bucket of its own (export-parquet.md), then turns
@@ -855,12 +919,6 @@ def script(steps: list[Block], prelude: str, sets: dict | None = None, units: tu
                 parts.append(start_limit_reset(units))
         parts.append(_step(index[id(s)], s))
     return "".join(parts)
-
-
-def page_blocks(name: str) -> list[Block]:
-    path = os.path.join(DOCS, name)
-    with open(path, encoding="utf-8") as f:
-        return parse(f.read(), f"docs/{name}")
 
 
 PINS_NAME = "scripts/docs-test-pins.txt"
@@ -1567,6 +1625,34 @@ def guides_not_run(texts: dict[str, str], scenarios: list) -> list[str]:
     )
 
 
+def problem_page_problems(name: str, text: str) -> list[str]:
+    """What a problem page lacks. It shows its own answer, printed by a step
+    that runs, or says in `no_example` why no command brings it. A state that
+    is made out of the reader's sight is told in `needs`."""
+    page = f"{PROBLEMS}{name}.md"
+    extra = problem_extra(text)
+    answer = f'"https://vcon-server.com/problems/{name}"'
+    shown = any(b.kind == "sh" and b.skip is None and answer in (b.expect or "") for b in parse(text, page))
+    reason = str(extra.get("no_example", "")).strip()
+    problems = []
+    if shown and reason:
+        problems.append(f"{page}: it has an example, so take `no_example` out")
+    elif not shown and not reason:
+        problems.append(
+            f"{page}: no step that runs prints an answer of the type {answer}; show one, "
+            "or say in `no_example` ([extra]) why no command brings it"
+        )
+    if ("before" in extra or "after" in extra) and not str(extra.get("needs", "")).strip():
+        problems.append(f"{page}: `before` or `after` ([extra]) makes a state the page does not tell; say it in `needs`")
+    return problems
+
+
+def problem_texts() -> dict[str, str]:
+    """The text of every problem page, by the name of its type."""
+    names = sorted(f[:-3] for f in os.listdir(os.path.join(CONTENT, "problems")) if f.endswith(".md") and f != "_index.md")
+    return {name: page_text(f"{PROBLEMS}{name}.md") for name in names}
+
+
 def docs_texts() -> dict[str, str]:
     """The text of every documentation page, by its file name."""
     texts = {}
@@ -1588,6 +1674,8 @@ def lint() -> list[str]:
             f"docs/{name}: a guide no scenario runs; add it to a scenario in scripts/docs_test.py"
             for name in guides_not_run(texts, SCENARIOS)
         ]
+        for name, text in problem_texts().items():
+            problems += problem_page_problems(name, text)
     except OSError as e:
         problems.append(str(e))
     pins: dict = {}
@@ -2026,7 +2114,7 @@ PUSH_SCENARIO_SECONDS = 900
 # gh calls that read GitHub's API, and so need a token; --help and
 # --version read nothing.
 GH_NEEDS_TOKEN = re.compile(r"\bgh\s+(?:attestation\s+verify|api|release)\b")
-DOCS_PREFIX = "website/content/docs/"
+CONTENT_PREFIX = "website/content/"
 # How each reason `needed` gives begins; `affected` takes it off to name
 # what a scenario reads.
 CHANGES = "the push changes "
@@ -2173,14 +2261,14 @@ def needed(changed, scenarios, token: bool, steps=_scenario_steps, test_only=Non
     a file under a crate's src/ compiles only into its tests (None: every
     such file is server source)."""
     paths = [p.strip() for p in changed if p.strip()]
-    pages = [p[len(DOCS_PREFIX) :] for p in paths if p.startswith(DOCS_PREFIX)]
+    changed_pages = {p[len(CONTENT_PREFIX) :] for p in paths if p.startswith(CONTENT_PREFIX)}
     source = next((p for p in paths if _server_source(p, test_only)), None)
     runner = next((p for p in paths if p in RUNNER_FILES), None)
     run, skipped = [], []
     for s in scenarios:
-        page = next((p for p in pages if p in s.pages), None)
+        page = next((content_path(p) for p in s.pages if content_path(p) in changed_pages), None)
         if page is not None:
-            why = f"{CHANGES}docs/{page}, which it runs"
+            why = f"{CHANGES}{page}, which it runs"
         elif source is not None and s.binary:
             why = f"{CHANGES}{source}, which the server under test is built from"
         elif runner is not None:
@@ -2587,7 +2675,7 @@ EXACT_EVENTS = ("push", "workflow_dispatch", "schedule")
 # for a minute and waited longer than that for a runner.
 PULL_REQUEST_JOBS = (
     ("foreground", "foreground-fedora", "systemd"),
-    ("upgrade", "s3", "s3-minio", "openbao", "postgres", "parquet", "sipnab", "container", "release-debian", "release-ubuntu", "release-fedora"),
+    ("problems", "upgrade", "s3", "s3-minio", "openbao", "postgres", "parquet", "sipnab", "container", "release-debian", "release-ubuntu", "release-fedora"),
 )
 # The scenarios of CI's tier 3 (scripts/ci_success.py has the rule), each a
 # job: 4 to 15 min. They failed alone only for their own page's commands, so
@@ -2622,11 +2710,10 @@ def ci_jobs(since: str | None, git: "Git | None" = None) -> list[str]:
     every = [by_name[n] for job in PULL_REQUEST_JOBS for n in job]
 
     def now(page):
-        with open(os.path.join(DOCS, page), encoding="utf-8") as f:
-            return f.read()
+        return page_text(page)
 
     def then(page):
-        return git.show(since, f"website/content/docs/{page}") or ""
+        return git.show(since, f"{CONTENT_PREFIX}{content_path(page)}") or ""
 
     night = [n for n in NIGHT_SCENARIOS if since is None or own_commands(by_name[n], every, now) != own_commands(by_name[n], every, then)]
     return [" ".join(job) for job in PULL_REQUEST_JOBS] + night

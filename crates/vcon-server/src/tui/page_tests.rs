@@ -261,7 +261,7 @@ fn certificate_refusals() -> Vec<String> {
     ]
     .iter()
     .map(|error| {
-        let advice = client::certificate_advice(error).expect("advice for this refusal");
+        let advice = stdio::certificate_advice(error).expect("advice for this refusal");
         said(&refused(ApiError::Untrusted(advice.to_owned())))
     })
     .collect()

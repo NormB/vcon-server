@@ -10,8 +10,8 @@ use serde::Deserialize;
 
 use crate::{Error, Profile};
 
-/// The client file that `vcon-server tui` reads, too: TOML with `url`,
-/// `key_file`, and optionally `ca`, `tls_profile` and `allow_classical_tls`.
+/// The client file that `vcon-server tui` and `vcon-server mcp` read, too:
+/// TOML with `url`, `key_file`, and optionally `ca`, `tls_profile` and `allow_classical_tls`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ClientFile {

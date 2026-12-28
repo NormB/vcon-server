@@ -104,7 +104,7 @@ impl Gate {
 pub(super) fn refused(problem: Problem, retry: Option<Duration>) -> ErrorData {
     let code = match problem {
         Problem::UnknownTool | Problem::InvalidArguments => ErrorCode::INVALID_PARAMS,
-        Problem::Forbidden => ErrorCode(-32001),
+        Problem::Forbidden(_) => ErrorCode(-32001),
         _ => ErrorCode(-32000),
     };
     let mut data = problem.document();
@@ -218,7 +218,7 @@ mod tests {
         for (problem, code) in [
             (Problem::UnknownTool, -32602),
             (Problem::InvalidArguments, -32602),
-            (Problem::Forbidden, -32001),
+            (Problem::Forbidden(Some(Scope::Read)), -32001),
             (Problem::RateLimited, -32000),
             (Problem::AtCapacity, -32000),
             (Problem::AuditFailed, -32000),

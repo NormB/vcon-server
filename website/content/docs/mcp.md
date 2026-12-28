@@ -21,7 +21,8 @@ the HTTP API. Send the API key as `Authorization: Bearer <token>`, as on every
 route. Each request carries one JSON-RPC message and gets one JSON answer;
 there is no session. The server takes protocol versions 2024-11-05 to
 2025-11-25 through `initialize`, and 2026-07-28 through `server/discover`. It
-names itself `vcon-server` with its version.
+names itself `vcon-server` with its version, and its `instructions` say which
+tools that write it serves.
 
 - No key, or a malformed, unknown or revoked one: 401 with
   `WWW-Authenticate: Bearer`.
@@ -74,7 +75,9 @@ scopes they need. `admin_key_create` puts a new key's token into the model's
 context, and `admin_key_revoke` lets the model choose the key.
 
 A tool that is not named is not listed, and a call to it is refused as
-[unknown-tool](@/problems/unknown-tool.md). The HTTP API does not change.
+[unknown-tool](@/problems/unknown-tool.md). The `instructions` that an agent
+gets when it connects say which tools that write are served, and that the
+operator can name others. The HTTP API does not change.
 
 ## Tool calls
 
@@ -93,7 +96,11 @@ this order:
   [problem document](@/problems/_index.md) the HTTP API answers with, its
   status included. A rate-limited one also gives `retry_after_ms`, the wait
   until the key's one-second window ends. A call past either limit is refused
-  at once, never queued.
+  at once, never queued. A `forbidden` one says in `detail` which scope the
+  tool needs.
+- **Arguments.** An `invalid-arguments` refusal says in `detail` which argument is
+  missing or has the wrong form, and which ones the tool takes. It never repeats
+  what was sent, also not the name of an argument that the tool does not know.
 - **Records.** Every refusal is written to the key's audit log under the
   tool's action, or under `mcp` for a tool the server does not have:
   rate-limited and at-capacity are counted, the others recorded one row each.

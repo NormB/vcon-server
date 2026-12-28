@@ -10,15 +10,46 @@
       <h1>{{ section.title }}</h1>
       {% if section.description %}<p class="lead">{{ section.description }}</p>{% endif %}
     </header>
-    {{ <prose html={section.content} /> }}
+    {# The three ways to a page. The first two are built from the front
+       matter: the statuses and areas of the section, the status and areas
+       of each page. #}
+    <p>The answer has a <code>type</code>, such as <code>https://vcon-server.com/problems/unauthorized</code>: open that address. If you do not have it, look <a href="#by-task">by what you were doing</a>, <a href="#by-status">by the status code</a> or <a href="#by-text">by the text</a>. If what you see is not in the lists, see <a href="#if-your-answer-is-not-one-of-these">other answers</a>.</p>
+
+    <h2 id="by-task">By what you were doing</h2>
     <table class="problems" tabindex="0">
-      <thead><tr><th>Status</th><th>Type</th><th>Title</th></tr></thead>
+      <thead><tr><th>You were</th><th>Type</th></tr></thead>
       <tbody>
-      {% for p in section.pages %}
-        <tr><td>{{ p.extra.status }}</td><td><a href="{{ p.permalink }}"><code>{{ p.slug }}</code></a></td><td>{{ p.extra.problem_title }}</td></tr>
+      {% for area in section.extra.areas %}
+        <tr><td>{{ area[1] }}</td><td>
+        {%- for p in section.pages %}{% if p.extra.areas is containing(pat=area[0]) %} <a href="{{ p.permalink }}"><code>{{ p.slug }}</code></a>{% endif %}{% endfor -%}
+        </td></tr>
       {% endfor %}
       </tbody>
     </table>
+
+    <h2 id="by-status">By status code</h2>
+    <table class="problems" tabindex="0">
+      <thead><tr><th>Status</th><th>What it means</th><th>Type</th></tr></thead>
+      <tbody>
+      {% for s in section.extra.statuses %}
+        <tr><td>{{ s[0] }}</td><td>{{ s[1] }}</td><td>
+        {%- for p in section.pages %}{% if p.extra.status == s[0] %} <a href="{{ p.permalink }}"><code>{{ p.slug }}</code></a>{% endif %}{% endfor -%}
+        </td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+
+    <h2 id="by-text">By the text</h2>
+    <p>The text is the <code>title</code> of the answer. The search of this site finds the words of <code>detail</code> too.</p>
+    <table class="problems" tabindex="0">
+      <thead><tr><th>Title</th><th>Status</th><th>Type</th></tr></thead>
+      <tbody>
+      {% for p in section.pages | sort(attribute="extra.problem_title") %}
+        <tr><td>{{ p.extra.problem_title }}</td><td>{{ p.extra.status }}</td><td><a href="{{ p.permalink }}"><code>{{ p.slug }}</code></a></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {{ <prose html={section.content} /> }}
   </article>
 </div>
 {% endblock content %}
