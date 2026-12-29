@@ -34,14 +34,23 @@ fn late_control(c: char) -> bool {
 /// value parses back unchanged.
 #[must_use]
 pub fn escape_json(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if ESCAPED.contains(&c) || late_control(c) {
-            out.push_str(&format!("\\u{:04x}", u32::from(c)));
-        } else {
-            out.push(c);
-        }
+    // No byte under DEL is part of an escaped character. The text is a whole
+    // vCon, for each page of it, so a run without one is copied at once.
+    let plain = |block: &[u8]| block.iter().fold(true, |all, byte| all & (*byte < 0x7f));
+    if text.as_bytes().chunks(64).all(plain) {
+        return text.to_owned();
     }
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    let escaped = |c: char| c >= '\u{7f}' && (late_control(c) || ESCAPED.contains(&c));
+    for (at, found) in text.match_indices(escaped) {
+        out.push_str(&text[copied..at]);
+        for c in found.chars() {
+            out.push_str(&format!("\\u{:04x}", u32::from(c)));
+        }
+        copied = at + found.len();
+    }
+    out.push_str(&text[copied..]);
     out
 }
 
@@ -102,6 +111,43 @@ mod tests {
                 fenced.starts_with(OPEN) && fenced.ends_with(CLOSE),
                 "the fenced text opens with OPEN and closes with CLOSE"
             );
+        }
+    }
+
+    /// Runs are copied whole and long ASCII is not looked at by character:
+    /// each place a character can stand in a block, and each neighbour, gives
+    /// what writing the text character by character gives.
+    #[test]
+    fn a_text_is_escaped_as_if_by_character() {
+        let by_character = |text: &str| -> String {
+            text.chars()
+                .map(|c| match c {
+                    c if ESCAPED.contains(&c) || late_control(c) => {
+                        format!("\\u{:04x}", u32::from(c))
+                    }
+                    c => c.to_string(),
+                })
+                .collect()
+        };
+        let others = ['~', '\u{a0}', '\u{e9}', '\u{2027}', '\u{202f}', '\u{1f600}'];
+        for c in ESCAPED
+            .into_iter()
+            .chain(['\u{7f}', '\u{80}', '\u{9f}'])
+            .chain(others)
+        {
+            for before in 0..=66 {
+                let text = format!("{}{c}{c}b{c}", "a".repeat(before));
+                assert_eq!(
+                    escape_json(&text),
+                    by_character(&text),
+                    "{:04x} after {before}",
+                    u32::from(c)
+                );
+            }
+        }
+        for plain in [0, 1, 63, 64, 65, 200] {
+            let text = "~".repeat(plain);
+            assert_eq!(escape_json(&text), text, "{plain} bytes, none escaped");
         }
     }
 
