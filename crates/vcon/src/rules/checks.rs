@@ -20,6 +20,7 @@ use time::format_description::well_known::Rfc3339;
 
 use super::{Found, Location, Vcon};
 use crate::identity::parse_uuid_text;
+use crate::jose;
 use crate::write::{Digests, is_did, is_hash_algorithm, is_https, is_mediatype};
 
 // The JSON values.
@@ -1144,10 +1145,7 @@ pub(super) fn encodings(vcon: &Vcon<'_>) -> Found {
 /// Base64url as section 2 of RFC 7515 defines it: the URL-safe alphabet
 /// and no padding.
 fn is_base64url(text: &str) -> bool {
-    text.len() % 4 != 1
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    text.len() % 4 != 1 && jose::only_digits(text.as_bytes(), b'-', b'_')
 }
 
 /// A `body` under the encoding `base64url` is a base64url string, and

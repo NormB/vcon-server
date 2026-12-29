@@ -1459,6 +1459,12 @@ impl CatalogTx for LocalTx<'_> {
         after: Option<(i64, Uuid)>,
         rows: i64,
     ) -> Result<Vec<LiveClock>, StoreError> {
+        // The step starts where the last one ended, by the index. The first
+        // starts at the lowest place there is: no uuid is empty.
+        let (after_at, after_uuid) = match &after {
+            Some((at, uuid)) => (*at, uuid.as_bytes().as_slice()),
+            None => (i64::MIN, [].as_slice()),
+        };
         let mut found = self
             .conn
             .prepare_cached(
@@ -1467,21 +1473,13 @@ impl CatalogTx for LocalTx<'_> {
                  WHERE c.deleted_at IS NULL AND c.hold = 0
                    AND c.stored_at <= ?1 AND v.stored_at <= ?1
                    AND (c.renewed_at IS NULL OR c.renewed_at <= ?1)
-                   AND (?2 IS NULL OR c.stored_at > ?2 OR (c.stored_at = ?2 AND c.uuid > ?3))
+                   AND (c.stored_at, c.uuid) > (?2, ?3)
                  ORDER BY c.stored_at, c.uuid
                  LIMIT ?4",
             )
             .map_err(io)?;
         found
-            .query_map(
-                params![
-                    by,
-                    after.map(|(at, _)| at),
-                    after.map(|(_, uuid)| uuid.as_bytes().to_vec()),
-                    rows,
-                ],
-                live_clock_of,
-            )
+            .query_map(params![by, after_at, after_uuid, rows], live_clock_of)
             .map_err(io)?
             .map(|row| row.map_err(io))
             .collect()

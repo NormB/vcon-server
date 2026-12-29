@@ -281,6 +281,46 @@ fn a_sweep_that_has_expired_what_is_due_finds_nothing_more() {
     assert_eq!(records, 2, "one record each");
 }
 
+/// vCons of one store time are told apart by uuid, so a page that ends
+/// between them loses none; and each page is found by the index where the
+/// last one ended, not from the oldest vCon again.
+#[test]
+fn a_page_goes_on_between_vcons_of_one_time_by_the_index() {
+    let f = fixture();
+    for n in 0..5 {
+        stored(&f, n);
+    }
+    let setting = live(1, START - Duration::days(10));
+    f.clock.set(START + Duration::days(3));
+    let report = f
+        .store
+        .expire_pages(setting, 2, true, &never)
+        .expect("a step");
+    assert_eq!(report, ExpireReport { expired: 5 }, "all five, two a page");
+
+    let conn = f.store.conn();
+    let sql = crate::catalog::testing::prepared(&conn)
+        .into_values()
+        .find(|sql| sql.contains("ORDER BY c.stored_at, c.uuid"))
+        .expect("the statement of a page");
+    let mut statement = conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+        .expect("a statement");
+    let mut rows = statement.raw_query();
+    let mut plan = Vec::new();
+    while let Some(row) = rows.next().expect("a row") {
+        plan.push(row.get::<_, String>(3).expect("its text"));
+    }
+    assert!(
+        plan[0].contains("vcon_listed ((stored_at,uuid)>(?,?) AND stored_at<?)"),
+        "both ends by the index: {plan:?}"
+    );
+    assert!(
+        !plan.iter().any(|step| step.contains("TEMP")),
+        "nothing is sorted: {plan:?}"
+    );
+}
+
 #[test]
 fn a_step_reaches_every_vcon_across_pages() {
     let f = fixture();

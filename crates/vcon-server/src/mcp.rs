@@ -326,8 +326,8 @@ pub(crate) async fn opened(
 pub(crate) fn vcon_text(stored: &crate::store::Stored, limit: u64) -> Result<String, Outcome> {
     let damaged = || Outcome::Answered(Problem::Store(StoreError::Damaged));
     let text = api::inflated(stored, limit).map_err(Outcome::Answered)?;
-    let text = String::from_utf8(text).map_err(|_| damaged())?;
-    Ok(fence::escape_json(&text))
+    let text = std::str::from_utf8(&text).map_err(|_| damaged())?;
+    Ok(fence::escape_json(text))
 }
 
 /// A result made of a stored vCon of `tenant`: `read` reads it once there is

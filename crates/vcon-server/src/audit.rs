@@ -7,7 +7,6 @@
 use std::io::{self, Write};
 
 use rusqlite::{Connection, params};
-use serde_json::json;
 
 use crate::catalog::Cached;
 pub use chain::Log;
@@ -780,66 +779,88 @@ fn lines(log: &Connection, after: i64, limit: i64, out: &mut dyn Write) -> Resul
         // A record that answers no request has no status to show.
         let status = row.get::<_, Option<u16>>(6)?;
         let leaf = row.get::<_, Option<Vec<u8>>>(9)?;
-        let mut record = json!({
-            "seq": row.get::<_, i64>(0)?,
-            "at": row.get::<_, String>(1)?,
-            "actor": row.get::<_, String>(2)?,
-            "action": row.get::<_, String>(3)?,
-            "target": row.get::<_, Option<String>>(4)?,
-            "version": row.get::<_, Option<String>>(5)?,
-            "status": status,
-            "count": row.get::<_, i64>(7)?,
-            "n": row.get::<_, Option<i64>>(8)?,
-            "leaf": leaf.as_deref().map(chain::hex),
-            "counted": row.get::<_, bool>(10)?,
-            "closes": row.get::<_, Option<i64>>(11)?,
-        });
-        add_detail(
-            &mut record,
-            row.get::<_, Option<String>>(12)?,
-            row.get::<_, Option<String>>(13)?,
-            row.get::<_, Option<String>>(14)?,
-            row.get::<_, Option<String>>(15)?,
-            row.get::<_, Option<String>>(16)?,
-        );
-        writeln!(out, "{record}").map_err(AuditError::Write)?;
+        let record = Line {
+            seq: row.get(0)?,
+            at: row.get(1)?,
+            actor: row.get(2)?,
+            action: row.get(3)?,
+            target: row.get(4)?,
+            version: row.get(5)?,
+            status: status.map(i64::from),
+            count: row.get(7)?,
+            n: row.get(8)?,
+            leaf: leaf.as_deref().map(chain::hex),
+            counted: row.get(10)?,
+            closes: row.get(11)?,
+            purpose: row.get(12)?,
+            signer: LineSigner::of(row.get(13)?, row.get(14)?, row.get(15)?),
+            fingerprint: row.get(16)?,
+        };
+        record.write(out)?;
     }
     Ok(())
 }
 
-/// Adds to an exported record the members it has only when they have a
-/// value: `purpose`, `signer`, an object of `alg` and `kid` and, when
-/// checking was on, `check`, and `fingerprint`, the keyed fingerprint of
-/// the party an erasure erased. A record with none is left as it is, so
-/// every record written before they existed is exported byte for byte as
-/// it was. A signer column that is NULL while its partner is not reads as
-/// empty text, so a row that was changed is shown, not hidden, and its
-/// leaf then fails.
-pub(crate) fn add_detail(
-    record: &mut serde_json::Value,
-    purpose: Option<String>,
-    kid: Option<String>,
-    alg: Option<String>,
+/// A record as an export writes it, its members in the order of their names.
+/// It has `purpose`, `signer` and `fingerprint`, the keyed fingerprint of the
+/// party an erasure erased, only when they have a value, so every record
+/// written before they existed is exported byte for byte as it was.
+#[derive(serde::Serialize)]
+pub(crate) struct Line {
+    pub(crate) action: String,
+    pub(crate) actor: String,
+    pub(crate) at: String,
+    pub(crate) closes: Option<i64>,
+    pub(crate) count: i64,
+    pub(crate) counted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) fingerprint: Option<String>,
+    pub(crate) leaf: Option<String>,
+    pub(crate) n: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) purpose: Option<String>,
+    pub(crate) seq: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) signer: Option<LineSigner>,
+    pub(crate) status: Option<i64>,
+    pub(crate) target: Option<String>,
+    pub(crate) version: Option<String>,
+}
+
+impl Line {
+    /// Writes the record as one line of JSON.
+    pub(crate) fn write(&self, out: &mut dyn Write) -> Result<(), AuditError> {
+        serde_json::to_writer(&mut *out, self)
+            .map_err(io::Error::from)
+            .and_then(|()| out.write_all(b"\n"))
+            .map_err(AuditError::Write)
+    }
+}
+
+/// The `signer` of a [`Line`]: `alg` and `kid` and, when checking was on,
+/// `check`.
+#[derive(serde::Serialize)]
+pub(crate) struct LineSigner {
+    alg: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     check: Option<String>,
-    fingerprint: Option<String>,
-) {
-    let Some(object) = record.as_object_mut() else {
-        return;
-    };
-    if let Some(fingerprint) = fingerprint {
-        object.insert("fingerprint".to_owned(), fingerprint.into());
-    }
-    if let Some(purpose) = purpose {
-        object.insert("purpose".to_owned(), purpose.into());
-    }
-    if kid.is_some() || alg.is_some() || check.is_some() {
-        let mut signer = serde_json::Map::new();
-        signer.insert("alg".to_owned(), alg.unwrap_or_default().into());
-        signer.insert("kid".to_owned(), kid.unwrap_or_default().into());
-        if let Some(check) = check {
-            signer.insert("check".to_owned(), check.into());
-        }
-        object.insert("signer".to_owned(), signer.into());
+    kid: String,
+}
+
+impl LineSigner {
+    /// The signer of a record's three columns. One that is NULL while its
+    /// partner is not reads as empty text, so a row that was changed is
+    /// shown, not hidden, and its leaf then fails.
+    pub(crate) fn of(
+        kid: Option<String>,
+        alg: Option<String>,
+        check: Option<String>,
+    ) -> Option<LineSigner> {
+        (kid.is_some() || alg.is_some() || check.is_some()).then(|| LineSigner {
+            alg: alg.unwrap_or_default(),
+            check,
+            kid: kid.unwrap_or_default(),
+        })
     }
 }
 
@@ -971,6 +992,63 @@ mod tests {
         let key = Key::generate().expect("key");
         let conn = catalog::open(&dir.path().join("catalog.sqlite"), &key, SCHEMA).expect("opens");
         Log { _dir: dir, conn }
+    }
+
+    /// A line has the bytes it had when it was written from a tree of values,
+    /// whose members are in the order of their names, with each member that is
+    /// left out when it has no value and without them.
+    #[test]
+    fn a_line_is_written_as_the_tree_of_its_values_was() {
+        let text = |t: &str| Some(t.to_owned());
+        let line = |detail: bool, check: Option<String>| Line {
+            action: "read".to_owned(),
+            actor: "a \"key\"\n\u{e9}".to_owned(),
+            at: "2026-10-23T12:34:00Z".to_owned(),
+            closes: detail.then_some(3),
+            count: i64::MAX,
+            counted: detail,
+            fingerprint: text("fp").filter(|_| detail),
+            leaf: detail.then(|| chain::hex(&[0x0f, 0xa0])),
+            n: detail.then_some(7),
+            purpose: text("support").filter(|_| detail),
+            seq: 1,
+            signer: LineSigner::of(text("kid").filter(|_| detail), None, check),
+            status: detail.then_some(200),
+            target: text("t").filter(|_| detail),
+            version: None,
+        };
+        let bare = json!({"seq": 1, "at": "2026-10-23T12:34:00Z", "actor": "a \"key\"\n\u{e9}",
+            "action": "read", "target": null, "version": null, "status": null, "count": i64::MAX,
+            "n": null, "leaf": null, "counted": false, "closes": null});
+        let mut full = bare.clone();
+        for (name, value) in [
+            ("target", json!("t")),
+            ("status", json!(200)),
+            ("n", json!(7)),
+            ("leaf", json!("0fa0")),
+            ("counted", json!(true)),
+            ("closes", json!(3)),
+            ("fingerprint", json!("fp")),
+            ("purpose", json!("support")),
+            (
+                "signer",
+                json!({"alg": "", "kid": "kid", "check": "verified"}),
+            ),
+        ] {
+            full[name] = value;
+        }
+        for (line, tree) in [
+            (line(false, None), bare),
+            (line(true, text("verified")), full),
+        ] {
+            let mut out = Vec::new();
+            line.write(&mut out).expect("written to memory");
+            assert_eq!(
+                String::from_utf8(out).expect("UTF-8"),
+                format!("{tree}\n"),
+                "the same bytes"
+            );
+        }
     }
 
     fn read_by(key: KeyId, status: u16) -> Entry {

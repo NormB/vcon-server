@@ -144,11 +144,8 @@ pub(crate) fn json(text: &str) -> Option<Value> {
 /// leading byte order mark is dropped, as a browser's text decoder drops it.
 fn decoded(value: Option<&Value>) -> Option<Map<String, Value>> {
     let text = value?.as_str()?;
-    if text.is_empty()
-        || !text
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
+    // The decoder refuses every other byte that is not of the alphabet.
+    if text.is_empty() || text.as_bytes().contains(&b'=') {
         return None;
     }
     let bytes = FORGIVING.decode(text).ok()?;
@@ -405,7 +402,12 @@ fn played_within(dialog: &Map<String, Value>, limit: u64) -> Option<&'static str
         })?;
     // The size format.js counts: three bytes for each four characters
     // (UTF-16 code units) of the body without its padding.
-    let characters = body.trim_end_matches('=').encode_utf16().count() as u64;
+    let body = body.trim_end_matches('=');
+    let characters = if body.is_ascii() {
+        body.len()
+    } else {
+        body.encode_utf16().count()
+    } as u64;
     (characters * 3 / 4 <= limit).then_some(played)
 }
 
@@ -441,8 +443,12 @@ fn as_js_number<S: Serializer>(value: &f64, to: S) -> Result<S::Ok, S::Error> {
 /// replaced, and a leading byte order mark dropped.
 #[must_use]
 pub fn text_of(body: &[u8]) -> String {
-    let text = String::from_utf8_lossy(body);
-    text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned()
+    text_in(body).into_owned()
+}
+
+/// [`text_of`], which copies the body only when it is not UTF-8.
+pub(crate) fn text_in(body: &[u8]) -> Cow<'_, str> {
+    String::from_utf8_lossy(body.strip_prefix("\u{feff}".as_bytes()).unwrap_or(body))
 }
 
 /// What a vCon body holds, without any name, subject, full number or
@@ -1099,6 +1105,42 @@ mod tests {
         for (name, body, wanted) in cases {
             let made = serde_json::to_value(summary(&body)).expect("a summary is JSON");
             assert_eq!(made, wanted, "the case {name}");
+        }
+    }
+
+    /// A payload is of the base64url alphabet alone: padding and every other
+    /// byte are refused, wherever they stand.
+    #[test]
+    fn a_payload_holds_no_character_outside_the_alphabet() {
+        // {"a":1}, then with a space so that it ends in two digits.
+        for payload in ["eyJhIjoxfQ", "eyJhIjoxfSA"] {
+            let read = |text: String| decoded(Some(&Value::String(text))).is_some();
+            assert!(read(payload.to_owned()), "{payload} is read");
+            for c in (0..=0xff_u8).map(char::from) {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    continue;
+                }
+                for at in 0..=payload.len() {
+                    let (start, end) = payload.split_at(at);
+                    assert!(!read(format!("{start}{c}{end}")), "{c:?} at {at}");
+                    assert!(!read(format!("{start}{c}{c}{end}")), "two {c:?} at {at}");
+                }
+            }
+        }
+        assert!(decoded(Some(&json!(""))).is_none(), "empty");
+    }
+
+    #[test]
+    fn a_body_is_read_as_a_browser_reads_it() {
+        for (body, text) in [
+            (b"{}".as_slice(), "{}"),
+            (b"\xef\xbb\xbf{}", "{}"),
+            (b"\xef\xbb\xbf\xef\xbb\xbf{}", "\u{feff}{}"),
+            (b"\xef\xbb\xbf\xff{}", "\u{fffd}{}"),
+            (b"\xef\xbb", "\u{fffd}"),
+            (b"", ""),
+        ] {
+            assert_eq!(text_of(body), text, "{body:?}");
         }
     }
 

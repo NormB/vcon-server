@@ -2084,33 +2084,32 @@ impl<'a> PgTx<'a> {
                 (None, None) => None,
                 _ => return Err(damaged()),
             };
-            let mut record = serde_json::json!({
-                "seq": row.try_get::<_, i64>(0).map_err(get)?,
-                "at": row.try_get::<_, String>(1).map_err(get)?,
-                "actor": row.try_get::<_, String>(2).map_err(get)?,
-                "action": row.try_get::<_, String>(3).map_err(get)?,
-                "target": target,
-                "version": row.try_get::<_, Option<String>>(6).map_err(get)?,
-                "status": row.try_get::<_, Option<i64>>(7).map_err(get)?,
-                "count": row.try_get::<_, i64>(8).map_err(get)?,
-                "n": row.try_get::<_, Option<i64>>(10).map_err(get)?,
-                "leaf": row
+            let record = audit::Line {
+                seq: row.try_get(0).map_err(get)?,
+                at: row.try_get(1).map_err(get)?,
+                actor: row.try_get(2).map_err(get)?,
+                action: row.try_get(3).map_err(get)?,
+                target,
+                version: row.try_get(6).map_err(get)?,
+                status: row.try_get(7).map_err(get)?,
+                count: row.try_get(8).map_err(get)?,
+                n: row.try_get(10).map_err(get)?,
+                leaf: row
                     .try_get::<_, Option<Vec<u8>>>(11)
                     .map_err(get)?
                     .as_deref()
                     .map(audit::chain::hex),
-                "counted": row.try_get::<_, bool>(12).map_err(get)?,
-                "closes": row.try_get::<_, Option<i64>>(13).map_err(get)?,
-            });
-            audit::add_detail(
-                &mut record,
-                row.try_get::<_, Option<String>>(14).map_err(get)?,
-                row.try_get::<_, Option<String>>(15).map_err(get)?,
-                row.try_get::<_, Option<String>>(16).map_err(get)?,
-                row.try_get::<_, Option<String>>(17).map_err(get)?,
-                row.try_get::<_, Option<String>>(18).map_err(get)?,
-            );
-            writeln!(out, "{record}").map_err(AuditError::Write)?;
+                counted: row.try_get(12).map_err(get)?,
+                closes: row.try_get(13).map_err(get)?,
+                purpose: row.try_get(14).map_err(get)?,
+                signer: audit::LineSigner::of(
+                    row.try_get(15).map_err(get)?,
+                    row.try_get(16).map_err(get)?,
+                    row.try_get(17).map_err(get)?,
+                ),
+                fingerprint: row.try_get(18).map_err(get)?,
+            };
+            record.write(out)?;
         }
         Ok(())
     }
@@ -3608,10 +3607,12 @@ impl CatalogTx for PgTx<'_> {
         after: Option<(i64, Uuid)>,
         rows: i64,
     ) -> Result<Vec<LiveClock>, StoreError> {
-        let after_at = after.map(|(at, _)| at);
-        let after_mac = after
-            .map(|(_, uuid)| self.uuid_mac(uuid).map(|mac| mac.to_vec()))
-            .transpose()?;
+        // The step starts where the last one ended, by the index. The first
+        // starts at the lowest place there is: no HMAC is empty.
+        let (after_at, after_mac) = match after {
+            Some((at, uuid)) => (at, self.uuid_mac(uuid)?.to_vec()),
+            None => (i64::MIN, Vec::new()),
+        };
         let found = self.query(
             "SELECT c.uuid_sealed, c.uuid_mac, c.hold <> 0, v.stored_at, c.renewed_at, c.stored_at
              FROM vcon.vcon c
@@ -3619,8 +3620,7 @@ impl CatalogTx for PgTx<'_> {
              WHERE c.tenant = $1 AND c.deleted_at IS NULL AND c.hold = 0
                AND c.stored_at <= $2 AND v.stored_at <= $2
                AND (c.renewed_at IS NULL OR c.renewed_at <= $2)
-               AND ($3::bigint IS NULL OR c.stored_at > $3
-                    OR (c.stored_at = $3 AND c.uuid_mac > $4))
+               AND (c.stored_at, c.uuid_mac) > ($3, $4)
              ORDER BY c.stored_at, c.uuid_mac
              LIMIT $5",
             &[

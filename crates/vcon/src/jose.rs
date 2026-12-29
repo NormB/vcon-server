@@ -376,6 +376,17 @@ fn is_base64(value: &Value) -> bool {
     encodes_octets(digits, b'+', b'/')
 }
 
+/// Whether every byte of `text` is a base64 digit, with `d62` and `d63` for
+/// the values 62 and 63. A recording's body is megabytes of them: within a
+/// block no byte ends the loop early, so the compiler tests many at once.
+pub(crate) fn only_digits(text: &[u8], d62: u8, d63: u8) -> bool {
+    text.chunks(64).all(|block| {
+        block.iter().fold(true, |all, &byte| {
+            all & (byte.is_ascii_alphanumeric() | (byte == d62) | (byte == d63))
+        })
+    })
+}
+
 /// Whether `digits` are base64 digits, with `d62` and `d63` for the values
 /// 62 and 63, that encode one octet or more and leave no bit over: what
 /// the base64 crate's decoders take, without the decoded copy.
@@ -399,8 +410,7 @@ fn encodes_octets(digits: &[u8], d62: u8, d63: u8) -> bool {
         3 => 0b11,
         _ => return false,
     };
-    rest.iter().all(|&digit| value(digit).is_some())
-        && value(last).is_some_and(|last| last & unused == 0)
+    only_digits(rest, d62, d63) && value(last).is_some_and(|last| last & unused == 0)
 }
 
 /// The parameters RFC 7515 (section 4.1) defines for a JWS: `crit` must
@@ -1471,6 +1481,25 @@ mod tests {
                 STANDARD.decode(&text).is_ok_and(|octets| !octets.is_empty()),
                 "base64 {}", text
             );
+        }
+
+        /// The digits are tested a block at a time: one byte that is none,
+        /// wherever it stands in a text of any length, is found, as it is by
+        /// looking at each byte in turn.
+        #[test]
+        fn one_byte_that_is_no_digit_is_found(
+            mut text in proptest::collection::vec(proptest::sample::select(&b"AZaz09-_"[..]), 1..200),
+            at in any::<proptest::sample::Index>(),
+            byte in any::<u8>(),
+        ) {
+            let at = at.index(text.len());
+            text[at] = byte;
+            for (d62, d63) in [(b'-', b'_'), (b'+', b'/')] {
+                let each = text.iter().all(|&b| {
+                    b.is_ascii_alphanumeric() || b == d62 || b == d63
+                });
+                prop_assert_eq!(only_digits(&text, d62, d63), each, "{:?}", text);
+            }
         }
 
         #[test]
