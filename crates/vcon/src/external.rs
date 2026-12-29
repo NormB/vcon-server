@@ -489,4 +489,47 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn an_analysis_of_0_4_0_may_leave_its_type_out() {
+        let file = b"text";
+        let vcon = object(json!({
+            "analysis": [{"url": "https://e.com/a", "content_hash": ContentHash::sha512(file).as_str()}],
+        }));
+        let found = references(&vcon, Version::V0_4_0);
+        assert_eq!(
+            found[0].check(file, None),
+            Ok(Vec::new()),
+            "only core-05 asks for it"
+        );
+    }
+
+    #[test]
+    fn a_channel_of_nobody_is_no_fault_in_a_recording_of_two_channels() {
+        let file = wav(2);
+        for parties in [json!([0, null]), json!([[0, 1], 1])] {
+            assert_eq!(
+                recording(&file, &parties, Version::V0_5_0).check(&file, None),
+                Ok(Vec::new()),
+                "the form of a recording of several channels: {parties}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_links_to_a_prior_vcon_are_those_of_the_version() {
+        let link = |name: &str| json!({"url": format!("https://e.com/{name}")});
+        let names = ["redacted", "amended", "redacted_from", "amended_from"];
+        let vcon = object(names.iter().map(|name| (*name, link(name))).collect());
+        for (version, expected) in [
+            (Version::V0_4_0, ["/redacted/url", "/amended/url"]),
+            (Version::V0_5_0, ["/redacted_from/url", "/amended_from/url"]),
+        ] {
+            let found: Vec<String> = references(&vcon, version)
+                .iter()
+                .map(|reference| reference.at().to_string())
+                .collect();
+            assert_eq!(found, expected, "the files a vCon of {version} refers to");
+        }
+    }
 }

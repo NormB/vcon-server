@@ -531,3 +531,171 @@ fn a_vcon_with_no_vcon_member_is_refused_unless_the_caller_allows_it() {
         taken.warnings
     );
 }
+
+/// The advice of chapter 6 of core-05, on the headers and the media type,
+/// that `body` is given: each with its place.
+fn advice(body: &[u8], content_type: Option<&str>) -> Vec<String> {
+    inspect(body, content_type, &LIMITS, &BTreeSet::new())
+        .expect("a vCon that is taken")
+        .warnings
+        .iter()
+        .filter(|warning| warning.rule.starts_with("6."))
+        .map(|warning| format!("{} {}", warning.rule, warning.at))
+        .collect()
+}
+
+/// An unsigned vCon that names `version`.
+fn versioned(version: &str) -> Value {
+    let mut vcon = unsigned();
+    vcon["vcon"] = json!(version);
+    vcon
+}
+
+#[test]
+fn a_signature_is_advised_of_what_core_05_asks_and_it_leaves_out() {
+    const ALG: &str = "6.2.2-should-protected-alg /signatures/0/protected";
+    let good = json!({
+        "protected": b64(br#"{"alg":"RS256"}"#),
+        "header": {"x5c": ["Yw=="], "uuid": ID},
+        "signature": "cw",
+    });
+    let es256 = json!({
+        "protected": b64(br#"{"alg":"ES256"}"#),
+        "header": {"x5c": ["Yw=="]},
+        "signature": "cw",
+    });
+    let cases: [(&str, Value, &[&str]); 6] = [
+        ("0.5.0", json!([good]), &[]),
+        ("0.5.0", json!([signature(Some(ID))]), &[ALG]),
+        (
+            "0.5.0",
+            json!([es256]),
+            &[
+                "6.2.2-should-rs256 /signatures/0/header/alg",
+                "6.2.2-should-uuid /signatures/0/header/uuid",
+            ],
+        ),
+        (
+            "0.5.0",
+            json!([good, es256, es256]),
+            &[
+                "6.2.2-should-rs256 /signatures/1/header/alg",
+                "6.2.2-should-uuid /signatures/1/header/uuid",
+            ],
+        ),
+        ("0.4.0", json!([good]), &[]),
+        ("0.4.0", json!([es256]), &[]),
+    ];
+    for (version, signatures, expected) in cases {
+        let payload = b64(versioned(version).to_string().as_bytes());
+        let body = json!({"payload": payload, "signatures": signatures}).to_string();
+        assert_eq!(
+            advice(body.as_bytes(), None),
+            expected,
+            "each advice once, at its first place, and none for 0.4.0: {version}, {signatures}"
+        );
+    }
+}
+
+#[test]
+fn an_encrypted_vcon_is_advised_of_what_core_05_asks_and_it_leaves_out() {
+    const CTY: &str = "6.3.1-should-cty /unprotected/cty";
+    let with = |unprotected: Value| {
+        let mut jwe = encrypted();
+        for (name, value) in unprotected.as_object().expect("an object") {
+            jwe["unprotected"][name] = value.clone();
+        }
+        jwe
+    };
+    let vcon = json!({"cty": "application/vcon"});
+    let mut protected = encrypted();
+    protected["protected"] = json!(b64(br#"{"cty":"application/vcon"}"#));
+    let mut others = with(vcon.clone());
+    others["recipients"] = json!([
+        {"header": {"alg": "RSA-OAEP"}, "encrypted_key": "aw"},
+        {"header": {"alg": "RSA-OAEP-256"}, "encrypted_key": "aw"},
+        {"header": {"alg": "ECDH-ES"}, "encrypted_key": "aw"},
+    ]);
+    let mut shared = with(json!({"cty": "application/vcon", "alg": "RSA-OAEP"}));
+    shared["recipients"] = json!([{"encrypted_key": "aw"}]);
+    let cases: [(Value, &[&str]); 8] = [
+        (with(vcon), &[]),
+        (with(json!({"cty": "application/vcon+gzip"})), &[]),
+        (protected, &[]),
+        (shared, &[]),
+        (encrypted(), &[CTY]),
+        (with(json!({"cty": "application/json"})), &[CTY]),
+        (
+            with(json!({"cty": "application/vcon", "enc": "A256GCM"})),
+            &["6.3.1-should-enc /unprotected/enc"],
+        ),
+        (others, &["6.3.3-should-rsa-oaep /recipients/1/header/alg"]),
+    ];
+    for (jwe, expected) in cases {
+        assert_eq!(
+            advice(jwe.to_string().as_bytes(), None),
+            expected,
+            "each advice once, at its first place: {jwe}"
+        );
+    }
+}
+
+#[test]
+fn a_gzipped_vcon_of_0_5_0_under_another_media_type_is_advised() {
+    let plain = |version: &str| versioned(version).to_string().into_bytes();
+    let (new, old) = (gz(&plain("0.5.0")), gz(&plain("0.4.0")));
+    let advised = ["6.4-should-gzip-type "];
+    let none: [&str; 0] = [];
+    assert_eq!(advice(&new, Some("application/vcon")), advised, "not named");
+    for (body, content_type, what) in [
+        (&new, None, "no media type is given"),
+        (&new, Some("application/vcon+gzip"), "it is named"),
+        (&new, Some("Application/VCON+gzip; v=1"), "in any case"),
+        (&old, Some("application/vcon"), "core-04 does not ask it"),
+        (&plain("0.5.0"), Some("application/vcon"), "it is no gzip"),
+    ] {
+        assert_eq!(advice(body, content_type), none, "{what}");
+    }
+}
+
+/// RFC 7516, section 7.2.1: an empty protected header has no `protected`.
+#[test]
+fn an_encrypted_vcon_with_an_empty_protected_header_is_refused() {
+    let mut jwe = encrypted();
+    jwe["protected"] = json!(b64(b"{}"));
+    assert_eq!(
+        run(jwe.to_string().as_bytes()),
+        Err(Rejection::BadJwe),
+        "the member is there for nothing"
+    );
+}
+
+#[test]
+fn the_files_a_vcon_refers_to_are_listed_through_its_signature() {
+    let mut vcon = versioned("0.5.0");
+    vcon["attachments"] = json!([{"url": "https://example.com/a"}]);
+    let text = vcon.to_string();
+    let signed = sign(text.as_bytes()).to_string();
+    let listed = |body: &[u8]| {
+        vcon::read::references(body, &LIMITS, vcon::rules::Version::V0_5_0)
+            .expect("a vCon")
+            .map(|found| {
+                found
+                    .iter()
+                    .map(|file| (file.url().to_owned(), file.at().to_string()))
+                    .collect::<Vec<_>>()
+            })
+    };
+    let one = vec![(
+        "https://example.com/a".to_owned(),
+        "/attachments/0/url".to_owned(),
+    )];
+    assert_eq!(listed(text.as_bytes()), Some(one.clone()), "unsigned");
+    assert_eq!(listed(&gz(text.as_bytes())), Some(one.clone()), "gzipped");
+    assert_eq!(listed(signed.as_bytes()), Some(one), "signed");
+    assert_eq!(
+        listed(encrypted().to_string().as_bytes()),
+        None,
+        "of an encrypted one nothing is known, which is not that it has none"
+    );
+}

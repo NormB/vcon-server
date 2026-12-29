@@ -3966,7 +3966,7 @@ dependencies = [
 
 [[package]]
 name = "vcon"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -3984,7 +3984,7 @@ dependencies = [
 
 [[package]]
 name = "vcon-capi"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "proptest",
  "serde_json",
@@ -3994,7 +3994,7 @@ dependencies = [
 
 [[package]]
 name = "vcon-client"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "clap",
  "flate2",
@@ -4040,7 +4040,7 @@ dependencies = [
 
 [[package]]
 name = "vcon-server"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "aws-config",
  "aws-lc-rs",

@@ -90,10 +90,18 @@ curl -sS "$URL/health" -H "Authorization: Bearer $KEY"
 Since 0.7.5 a tenant can have only [some of them](@/docs/configuration.md#fixed-limits)
 running at once. Wait until the others have ended.
 
+### 5. The `detail` names the lock on the catalog database
+
+The server keeps its data in PostgreSQL, and its connection there ended, as in a
+restart of the database. It serves again by itself, except after a key rotation: then
+the operator starts it again. If that takes more than a minute, a
+command of the operator is at work on the database, or `migrate` has changed it: see
+[commands beside a server, and alone](@/docs/postgres-catalog.md#commands-beside-a-server-and-alone).
+
 ## Can I send the request again?
 
 Yes. Nothing was stored, changed or erased. A refused read or erasure is in the audit
-log with the status 503.
+log with the status 503, but not one that the lock refused: then nothing can be written.
 
 ## Related
 

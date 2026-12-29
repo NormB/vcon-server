@@ -141,7 +141,7 @@ fresh
 fake bash "$here/mutants.sh" run scope 1/2 > "$work/stdout" 2> "$work/err" && ok || bad "a run with every mutant caught passes"
 line="$(cat "$work/args" 2> /dev/null || true)"
 for word in "--no-shuffle" "--package vcon-server" "--file crates/vcon-server/src/access.rs" "--file crates/vcon-server/src/roles.rs" \
-  "--exclude **/proofs.rs" "--exclude **/live.rs" "--exclude **/crypto/openssl.rs" "--test-tool nextest" "--shard 1/2" "--profile mutants" "--jobs 1" "--output $work/out/scope-1-of-2"; do
+  "--exclude **/proofs.rs" "--exclude **/live.rs" "--exclude **/crypto/openssl.rs" "--exclude **/crypto/hashes.rs" "--test-tool nextest" "--shard 1/2" "--profile mutants" "--jobs 1" "--output $work/out/scope-1-of-2"; do
   case " $line " in *" $word "*) ok ;; *) bad "the run's command holds '$word': $line" ;; esac
 done
 case "$line" in *" -- --lib") ok ;; *) bad "vcon-server's mutants are judged by --lib: $line" ;; esac

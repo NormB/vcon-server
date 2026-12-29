@@ -944,4 +944,41 @@ mod tests {
             );
         }
     }
+
+    /// What vcon-server answers with, and vcon-client prints.
+    #[test]
+    fn a_rejection_says_what_is_wrong_and_the_limit_or_the_rule() {
+        let rule = &rules::rules(Version::V0_5_0)[0];
+        let broken = Violation {
+            rule: rule.id(),
+            version: Version::V0_5_0,
+            kind: Kind::Date,
+            at: Location::top("created_at"),
+        };
+        for (rejection, title, detail) in [
+            (Rejection::TooLarge, "size limit", None),
+            (Rejection::NotJson, "JSON", None),
+            (Rejection::TooManyValues, "size limit", Some("64 MiB")),
+            (
+                Rejection::TooManyRecipients(65),
+                "encrypted",
+                Some("65 recipients, and at most 64"),
+            ),
+            (Rejection::Rule(broken), "date", Some(rule.text())),
+        ] {
+            assert!(
+                rejection.title().contains(title),
+                "{rejection:?}: {}",
+                rejection.title()
+            );
+            let said = rejection.detail();
+            assert!(
+                match detail {
+                    None => said.is_none(),
+                    Some(part) => said.as_deref().is_some_and(|said| said.contains(part)),
+                },
+                "{rejection:?}: {said:?}"
+            );
+        }
+    }
 }

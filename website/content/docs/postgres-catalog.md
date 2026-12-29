@@ -459,6 +459,12 @@ password_file = "/etc/vcon-server/pg.password"
 - **Timeouts.** `statement_timeout` and `lock_timeout` are set on every
   connection, in whole seconds, up to 2147483, the longest PostgreSQL
   holds.
+- **A database host that is gone without a word.** Since 0.7.6 a call to it
+  fails after about 15 seconds, or `lock_timeout` and 5 seconds if that is
+  longer. A statement that
+  takes long is not cut: only packets that nobody acknowledges count. On a
+  system other than Linux the limit holds for a connection that waits, and not
+  for bytes just sent.
 - **The pool.** At most `pool` connections are open at once. A request
   waits at most `connect_timeout` seconds for a free one.
 
@@ -524,7 +530,7 @@ make version 14, release 0.4.18 makes version 15, release 0.4.19 makes
 version 16, and releases 0.4.20 to 0.4.22 make version 18.
 Releases 0.4.23 to 0.4.25 make version 21.
 Releases 0.4.26 to 0.6.6 make version 22.
-Release 0.7.5 makes version 23, as releases 0.7.0 to 0.7.4 do, so a
+Release 0.7.6 makes version 23, as releases 0.7.0 to 0.7.5 do, so a
 database that a release before 0.7.0 migrated needs the command once
 more, with the new binary and before any server starts:
 
@@ -680,6 +686,10 @@ answered as damaged. A removal cut off leaves the row marked, and the
 next start removes the tenant again. The mark is set in the
 transaction that removes the tenant's row from the registry, together with
 the last look for a version or a [legal hold](@/docs/glossary.md#legal-hold) that refuses the removal.
+Since 0.7.6 a removal that finds the tenant busy lets go of the registry after
+100 ms and tries again, for 30 seconds in all, so that keys and other tenants
+can be changed meanwhile. After that the answer is 503 with `Retry-After`, and
+the tenant is served as before.
 
 Version 15 makes the table `pending_tenant`, where the registry records
 its tenant creates under way. A create adds a row, the tenant's id and
@@ -1131,6 +1141,25 @@ may hold the database and exits 1. A server that stops gives its lock up
 before it ends, so the next start finds the database free. PostgreSQL
 frees the lock of a process that was killed when it closes that process's
 connection.
+
+A restart or a failover of the database, or a dropped connection, ends the
+session that holds a server's lock. From release 0.7.6 the server asks for the
+lock again by itself, on a new connection, and closes those it had. A request
+that is under way at that moment fails with 500 or 503:
+
+- it gets the lock when no command runs alone, and serves on. A failover is
+  over for its clients as soon as the database answers. **If a key was rotated
+  meanwhile, restart the server:** it still has the old one, and answers
+  `500` for that tenant, or for all of them after `rekey master`;
+- while a command that runs alone has the database, or once `migrate` has
+  changed the schema to a version the server does not know, each request is
+  answered [`unavailable`](@/problems/unavailable.md) (503) and nothing is
+  read or written. It asks again at most once a second;
+- the log has one warning for the loss and one for why the lock is refused,
+  and says when it is held again. From release 0.7.6
+  `vcon_catalog_lock_losses_total` in the
+  [metrics](@/docs/http-api.md#metrics) counts the losses;
+- a command that loses its lock fails. Run it again.
 
 **After a restart or a failover of the database, stop every server yourself
 before a command that runs alone.** After a rotation:

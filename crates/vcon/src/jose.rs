@@ -1442,6 +1442,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_certificate_is_base64_with_exactly_its_padding() {
+        for text in ["AA==", "AAA=", "AAAA", "+/A=", "AAAAAA=="] {
+            assert!(is_base64(&json!(text)), "{text:?} encodes octets");
+        }
+        for text in [
+            "", "=", "==", "A", "AA", "AAA", "AA=", "A==", "A===", "AAA==", "AAAA=", "AAAA==",
+            "AB==", "AAB=", "A-A=", "AA=A",
+        ] {
+            assert!(!is_base64(&json!(text)), "{text:?} is not base64");
+        }
+    }
+
     proptest! {
         /// The digit checks take exactly what the base64 crate's decoders
         /// take, less the empty string.

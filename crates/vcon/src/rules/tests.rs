@@ -822,6 +822,11 @@ fn only_0_4_0() -> Vec<(&'static str, &'static str, Value)> {
             history(json!({"party": 0, "time": T, "event": "keydown"})),
         ),
         (
+            "4.3.13-event",
+            "/dialog/0/party_history/0/event",
+            history(json!({"party": 0, "time": T, "event": "wave", "button": "1"})),
+        ),
+        (
             "4.3.14-range",
             "/dialog/0/target_dialog",
             dialog(json!({"type": "transfer", "transferee": 0, "target_dialog": 1})),
@@ -1733,5 +1738,304 @@ fn a_tel_parameter_with_a_wide_character_is_advised_not_a_panic() {
     assert!(
         found.iter().any(|w| w.rule == "4.4.1-should-tel"),
         "a local number with no phone-context is advised: {found:?}"
+    );
+}
+
+#[test]
+fn a_broken_rule_names_itself_its_draft_and_the_place() {
+    for (mut vcon, version, draft) in [
+        (base_0_4_0(), "0.4.0", "draft-ietf-vcon-vcon-core-04"),
+        (base_0_5_0(), "0.5.0", "draft-ietf-vcon-vcon-core-05"),
+    ] {
+        vcon["created_at"] = json!("yesterday");
+        let broken = check(&object(vcon), &supported()).expect_err("no date");
+        let text = broken.to_string();
+        for part in [broken.rule, draft, "\"/created_at\""] {
+            assert!(text.contains(part), "{part} is named: {text}");
+        }
+        assert_eq!(broken.version.to_string(), version, "as the vCon says it");
+    }
+}
+
+#[test]
+fn a_vcon_that_names_no_version_breaks_the_rule_of_0_5_0() {
+    for mut vcon in [base_0_4_0(), base_0_5_0()] {
+        vcon.as_object_mut().expect("an object").remove("vcon");
+        assert_eq!(
+            checked(vcon),
+            Err(("4.1.1-present", Version::V0_5_0)),
+            "the draft of today, whatever else the vCon has"
+        );
+    }
+}
+
+#[test]
+fn no_two_kinds_of_fault_have_one_title() {
+    let titles: BTreeSet<&str> = Kind::ALL.iter().map(|kind| kind.title()).collect();
+    assert_eq!(titles.len(), Kind::ALL.len(), "{titles:?}");
+}
+
+/// The text beside each warning and each broken rule that vcon-server
+/// answers with.
+#[test]
+fn what_a_rule_asks_is_said_for_its_id_in_its_version_only() {
+    use super::{advice, stated};
+    for version in [Version::V0_4_0, Version::V0_5_0] {
+        for rule in rules(version).iter().chain(advice(version)) {
+            assert_eq!(
+                stated(version, rule.id()),
+                Some(rule.text()),
+                "{} of {version}",
+                rule.id()
+            );
+        }
+        assert_eq!(stated(version, "9.9-none"), None, "no rule of {version}");
+    }
+    for (version, id, part) in [
+        (Version::V0_4_0, "2.4-integrity", "content_hash"),
+        (Version::V0_4_0, "4.3.8-url-type", "A dialog"),
+        (Version::V0_4_0, "4.4.5-url-type", "An attachment"),
+        (Version::V0_5_0, "2.4-integrity", "content_hash"),
+        (Version::V0_5_0, "4.5.5-url-type", "A dialog"),
+        (Version::V0_5_0, "4.6.6-url-type", "An attachment"),
+        (Version::V0_5_0, "4.7.6-should-url-type", "An analysis"),
+        (Version::V0_5_0, "6.2.2-should-rs256", "RS256"),
+        (Version::V0_5_0, "6.3.3-should-rsa-oaep", "RSA-OAEP"),
+        (Version::V0_5_0, "6.4-should-gzip-type", "gzipped"),
+    ] {
+        let text = stated(version, id).unwrap_or_default();
+        assert!(text.contains(part), "{id} of {version}: {text:?}");
+    }
+    assert_eq!(
+        stated(Version::V0_4_0, "4.5.5-url-type"),
+        None,
+        "a rule of the other version"
+    );
+}
+
+/// The warnings of [`advise`] on the advised vCon with `patch`, of the
+/// advice `rule`, by their places.
+fn advised_of(rule: &str, patch: Value) -> Vec<String> {
+    let vcon = patched(advised(), patch);
+    super::advise(&vcon, Version::V0_5_0, &supported())
+        .iter()
+        .filter(|warning| warning.rule == rule)
+        .map(|warning| warning.at.to_string())
+        .collect()
+}
+
+/// The cases beside those of `every_advice_has_a_vcon_that_does_not_follow_it`:
+/// what is near a fault and none, and the second way to have it.
+#[test]
+fn advice_is_given_where_it_is_due_and_nowhere_else() {
+    let later = |seconds: u32| format!("2026-10-23T12:00:{seconds:02}Z");
+    let wav = |more: Value| {
+        let mut one = object(json!({
+            "type": "recording", "parties": 0, "body": WAV_ONE, "encoding": "base64url"
+        }));
+        one.extend(object(more));
+        dialog(Value::Object(one))
+    };
+    let transfer = |original: u8, consultation: u8, target: u8| {
+        event(
+            "consultative-transfer",
+            json!({"sessions": original, "consultation": consultation, "target_session": target}),
+        )
+    };
+    let redacted =
+        |inner: Value| json!({"redacted_from": {"uuid": ID, "type": "x"}, "dialog": [inner]});
+    let local = |id: &str| dialog(json!({"type": "recording", "session_id": {"local": id}}));
+    let format = |more: Value| {
+        let mut one = object(json!({"body": {}, "encoding": "json"}));
+        one.extend(object(more));
+        analysis(Value::Object(one))
+    };
+    let lasting = json!([{"type": "recording", "start": T, "duration": -5, "parties": 0}]);
+    let mut backwards = contributors(json!({"time": T}));
+    backwards["dialog"] = lasting;
+    let cases: Vec<(&str, Value, &[&str])> = vec![
+        // One channel in the form of one, and a text whose body is a WAV.
+        ("4.5.4-should-single-channel", wav(json!({})), &[]),
+        (
+            "4.5.4-should-single-channel",
+            wav(json!({"type": "text", "parties": [[0, 1]]})),
+            &[],
+        ),
+        (
+            "4.1.8-should-uuid",
+            json!({"redacted_from": {"uuid": ID, "type": "x"}}),
+            &[],
+        ),
+        ("4.3.1-should-roles", transfer(0, 1, 2), &[]),
+        (
+            "4.3.1-should-roles",
+            transfer(0, 0, 1),
+            &["/events/0/consultation"],
+        ),
+        (
+            "4.3.1-should-roles",
+            transfer(0, 1, 1),
+            &["/events/0/target_session"],
+        ),
+        // The recording lasts from 12:00:00 for 60 seconds.
+        ("4.3.1-should-time", contributors(json!({"time": T})), &[]),
+        (
+            "4.3.1-should-time",
+            contributors(json!({"time": later(30)})),
+            &[],
+        ),
+        (
+            "4.3.1-should-time",
+            contributors(json!({"time": "2026-10-23T12:01:00Z"})),
+            &[],
+        ),
+        (
+            "4.3.1-should-time",
+            contributors(json!({"time": "2026-10-23T11:59:59Z"})),
+            &["/events/0/time"],
+        ),
+        // A duration below zero breaks a rule of its own and ends nothing.
+        ("4.3.1-should-time", backwards, &[]),
+        ("4.3.1-should-not-dialog", event("join", json!({})), &[]),
+        ("4.3.1-should-not-dialog", contributors(json!({})), &[]),
+        // A call that was not answered has no content.
+        (
+            "4.5.7-should-content",
+            dialog(json!({"type": "incomplete", "disposition": "busy"})),
+            &[],
+        ),
+        (
+            "4.6.8-should-content",
+            attachment(json!({"body": "x"})),
+            &["/attachments/0/body"],
+        ),
+        (
+            "4.6.8-should-content",
+            attachment(json!({"url": URL})),
+            &["/attachments/0/body"],
+        ),
+        (
+            "4.5.9-should-session-id",
+            local("ab30317f1a784dc48ff824d0d3715d86"),
+            &[],
+        ),
+        (
+            "4.5.9-should-session-id",
+            local("ab30317f1a784dc48ff824d0d3715d8"),
+            &["/dialog/0/session_id"],
+        ),
+        (
+            "4.5.9-should-session-id",
+            local("ab30317f1a784dc48ff824d0d3715d8g"),
+            &["/dialog/0/session_id"],
+        ),
+        (
+            "4.5.12-should-segments",
+            redacted(json!({"type": "recording", "url": URL, "redacted_segments": []})),
+            &[],
+        ),
+        (
+            "4.5.12-should-segments",
+            redacted(json!({"type": "text", "body": "x", "encoding": "none"})),
+            &[],
+        ),
+        (
+            "4.5.12-should-segments",
+            redacted(json!({"type": "recording"})),
+            &[],
+        ),
+        (
+            "4.7.11-should-format",
+            format(json!({"schema": "s", "product": "p"})),
+            &[],
+        ),
+        (
+            "4.7.11-should-format",
+            format(json!({"schema": "s"})),
+            &["/analysis/0/product"],
+        ),
+    ];
+    for (rule, patch, places) in cases {
+        assert_eq!(advised_of(rule, patch.clone()), places, "{rule}: {patch}");
+    }
+}
+
+#[test]
+fn a_tel_is_held_to_the_grammar_of_rfc_3966() {
+    let odd =
+        |tel: &str| !advised_of("4.4.1-should-tel", json!({"parties": [{"tel": tel}]})).is_empty();
+    for tel in [
+        "+1-555-0100",
+        "+1-(555)-01.00",
+        "TEL:+1-555-0100",
+        "+1-555-0100;ext=12;x-y",
+        "+1-555-0100;a=b*'()[]/:&+$%",
+        "*31#;phone-context=+1",
+        "0a-F;Phone-Context=example.com",
+        "12;ext=3;phone-context=example.com",
+    ] {
+        assert!(!odd(tel), "{tel:?} is a TEL URL");
+    }
+    for tel in [
+        "",
+        "+",
+        "+-.()",
+        "+1555x",
+        "+155a",
+        "+*1",
+        "12G;phone-context=example.com",
+        "--;phone-context=example.com",
+        "5550100",
+        "12;phone-context=",
+        "12;some-longer-parameter=1",
+        "+1;;a=1",
+        "+1;=x",
+        "+1;a_b=1",
+        "+1;a=\"",
+    ] {
+        assert!(odd(tel), "{tel:?} is no TEL URL");
+    }
+}
+
+/// core-05 4.5: a dialog with content is no placeholder, whatever its type.
+#[test]
+fn a_text_said_in_a_consultation_is_no_placeholder() {
+    for content in [
+        json!({"type": "text", "start": T, "parties": 0, "mediatype": "text/plain", "body": "hi", "encoding": "none"}),
+        json!({"type": "text", "start": T, "parties": 0, "url": URL, "content_hash": HASH}),
+    ] {
+        let mut patch = event(
+            "consultation-start",
+            json!({"transferee": 1, "transfer_target": 1, "consultation": 1}),
+        );
+        patch["dialog"] = json!([content]);
+        patch["sessions"] = json!([{"parties": [0, 1]}, {"parties": [0, 1], "dialog": [0]}]);
+        assert_eq!(
+            checked(Value::Object(patched(base_0_5_0(), patch))),
+            Ok(Version::V0_5_0),
+            "{content}"
+        );
+    }
+}
+
+/// Section 2.2: an UnsignedInt is at most 2^53-1. The recording has no
+/// `parties`, so nothing else bounds the channel.
+#[test]
+fn a_whole_number_is_at_most_two_to_the_53_less_one() {
+    let with_channel = |channel: u64| {
+        let mut patch = contributors(json!({"channel": channel}));
+        patch["dialog"] =
+            json!([{"type": "recording", "start": T, "url": URL, "content_hash": HASH}]);
+        checked(Value::Object(patched(base_0_5_0(), patch)))
+    };
+    assert_eq!(
+        with_channel(9_007_199_254_740_991),
+        Ok(Version::V0_5_0),
+        "the largest"
+    );
+    assert_eq!(
+        with_channel(9_007_199_254_740_992),
+        Err(("4.3.6-range", Version::V0_5_0)),
+        "one more"
     );
 }

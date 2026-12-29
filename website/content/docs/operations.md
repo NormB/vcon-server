@@ -686,7 +686,9 @@ An active tenant is one that sends or reads so much at one moment. Few do at
 the same time, and only all of them together are the true bound: 1,000 tenants
 at 32 MiB each are 31 GiB. Count those you expect.
 
-Three kinds of work can take more. A message to `POST /mcp` has its text in
+Four kinds of work can take more. Over HTTP/2 a client can have sent up to 1 MiB
+of bodies that the server has not read yet, for each connection, so the most is
+`limits.connections` MiB for each listener. A message to `POST /mcp` has its text in
 memory several times more while it is parsed, for as many messages at once as
 there are `limits.workers`; how many times was not measured. A search holds one
 vCon beside those the CPUs read, up to `search.max_vcon_bytes` twice and its

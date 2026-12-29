@@ -82,13 +82,14 @@ struct Held {
 }
 
 /// A tenant's own line for the turns.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Line {
-    /// As many as there are turns: whoever holds one of these has a turn, or
-    /// is among those of all tenants that get the next ones.
-    open: Arc<Semaphore>,
     /// How many wait in it or have a turn.
     length: usize,
+    /// Where those past the first [`Bodies::turns`] wait until one of the
+    /// first leaves. Made once somebody has to: most tenants never have so
+    /// many requests at a time.
+    open: Option<Arc<Semaphore>>,
 }
 
 impl Held {
@@ -133,20 +134,38 @@ impl Bodies {
     /// A place for the body of one request of `tenant`, or of the operator,
     /// with nothing in it yet.
     pub(crate) fn place(self: &Arc<Self>, tenant: Option<TenantId>) -> Place {
-        self.place_for(tenant, Side::Request)
+        self.place_for(tenant, Side::Request, None)
+    }
+
+    /// A place for a file that a vCon refers to, fetched for the request of
+    /// `tenant` whose own bytes `message` counts, if they stay until the file
+    /// is checked.
+    pub(crate) fn file(self: &Arc<Self>, tenant: TenantId, message: Option<&Arc<Place>>) -> Place {
+        self.place_for(Some(tenant), Side::Request, message.cloned())
     }
 
     /// A place for one stored vCon that is read for `tenant`, with nothing
-    /// in it yet.
-    pub(crate) fn answer(self: &Arc<Self>, tenant: TenantId) -> Place {
-        self.place_for(Some(tenant), Side::Answer)
+    /// in it yet, for the request whose own bytes `message` counts, if they
+    /// stay while it is read.
+    pub(crate) fn answer(
+        self: &Arc<Self>,
+        tenant: TenantId,
+        message: Option<&Arc<Place>>,
+    ) -> Place {
+        self.place_for(Some(tenant), Side::Answer, message.cloned())
     }
 
-    fn place_for(self: &Arc<Self>, tenant: Option<TenantId>, side: Side) -> Place {
+    fn place_for(
+        self: &Arc<Self>,
+        tenant: Option<TenantId>,
+        side: Side,
+        message: Option<Arc<Place>>,
+    ) -> Place {
         Place {
             bodies: Arc::clone(self),
             tenant,
             side,
+            message,
             bytes: AtomicUsize::new(0),
         }
     }
@@ -161,29 +180,35 @@ impl Bodies {
     /// others wait in a line of its own. So a tenant alone has every turn, and
     /// one that sends many requests has none of them before another's.
     pub(crate) async fn turn(self: &Arc<Self>, tenant: Option<TenantId>) -> Turn {
-        let (in_line, open) = self.join(tenant);
-        let own = permit(open).await;
+        let (mut in_line, open) = self.join(tenant);
+        if let Some(open) = open {
+            // The place is given on by `in_line`, not by the permit.
+            permit(open).await.forget();
+            in_line.first = true;
+        }
         let shared = permit(Arc::clone(&self.reading)).await;
         Turn {
             _shared: shared,
-            _own: own,
             _in_line: in_line,
         }
     }
 
-    /// Joins the line of `tenant`, and gives what opens it.
-    fn join(self: &Arc<Self>, tenant: Option<TenantId>) -> (InLine, Arc<Semaphore>) {
+    /// Joins the line of `tenant`, and gives what to wait for unless the
+    /// request is among the first.
+    fn join(self: &Arc<Self>, tenant: Option<TenantId>) -> (InLine, Option<Arc<Semaphore>>) {
         let mut held = self.held();
-        let line = held.lines.entry(tenant).or_insert_with(|| Line {
-            open: Arc::new(Semaphore::new(self.turns)),
-            length: 0,
-        });
+        let line = held.lines.entry(tenant).or_default();
         line.length += 1;
-        let open = Arc::clone(&line.open);
+        if line.length > self.turns && line.open.is_none() {
+            // All before this one are the first ones, so none can follow yet.
+            line.open = Some(Arc::new(Semaphore::new(0)));
+        }
+        let open = line.open.clone();
         drop(held);
         let in_line = InLine {
             bodies: Arc::clone(self),
             tenant,
+            first: open.is_none(),
         };
         (in_line, open)
     }
@@ -228,7 +253,6 @@ async fn permit(open: Arc<Semaphore>) -> OwnedSemaphorePermit {
 #[derive(Debug)]
 pub(crate) struct Turn {
     _shared: OwnedSemaphorePermit,
-    _own: OwnedSemaphorePermit,
     _in_line: InLine,
 }
 
@@ -237,6 +261,9 @@ pub(crate) struct Turn {
 struct InLine {
     bodies: Arc<Bodies>,
     tenant: Option<TenantId>,
+    /// Whether it is among the first of the line: they have a turn, or are
+    /// among those of all tenants that get the next ones.
+    first: bool,
 }
 
 impl Drop for InLine {
@@ -246,6 +273,10 @@ impl Drop for InLine {
             line.length -= 1;
             if line.length == 0 {
                 held.lines.remove(&self.tenant);
+            } else if self.first
+                && let Some(open) = &line.open
+            {
+                open.add_permits(1);
             }
         }
     }
@@ -304,20 +335,31 @@ pub(crate) struct Place {
     bodies: Arc<Bodies>,
     tenant: Option<TenantId>,
     side: Side,
+    /// Where the same request's own bytes are counted, when they stay as long
+    /// as these: an MCP message does, until its tool has ended.
+    message: Option<Arc<Place>>,
     bytes: AtomicUsize,
 }
 
 impl Place {
+    /// The bytes that this place's request holds, here and in its message.
+    fn of_request(&self) -> usize {
+        let message = self
+            .message
+            .as_ref()
+            .map_or(0, |message| message.bytes.load(Ordering::Relaxed));
+        self.bytes.load(Ordering::Relaxed).saturating_add(message)
+    }
+
     /// Whether `more` bytes would have room now. Nothing always has.
     pub(crate) fn fits(&self, more: usize) -> bool {
         more == 0 || self.admits(&self.bodies.held(), more)
     }
 
-    /// Whether `more` bytes, beside those counted here, would have room when
-    /// nobody held any: if not, waiting does not help.
+    /// Whether `more` bytes, beside those the request holds, would have room
+    /// when no other one held any: if not, waiting does not help.
     pub(crate) fn can_ever_take(&self, more: usize) -> bool {
-        let all = self.bytes.load(Ordering::Relaxed).saturating_add(more);
-        all <= self.bodies.most_each
+        self.of_request().saturating_add(more) <= self.bodies.most_each
     }
 
     /// Whether `more` bytes have room beside what is `held`: in the tenant's
@@ -329,7 +371,7 @@ impl Place {
     /// sends: a client that reads much, or takes no answer, does not keep
     /// the tenant's own writers out. A vCon stored under a larger
     /// `limits.body` can be larger than all of that. It has room when the
-    /// tenant holds nothing else, or it could never be read.
+    /// tenant holds nothing but this request, or it could never be read.
     fn admits(&self, held: &Held, more: usize) -> bool {
         let Bodies {
             most,
@@ -346,7 +388,7 @@ impl Place {
         };
         within(floor, mine)
             || (within(part, mine) && within(most, held.all))
-            || (self.side == Side::Answer && mine == self.bytes.load(Ordering::Relaxed))
+            || (self.side == Side::Answer && mine == self.of_request())
     }
 
     /// Counts `more` bytes, if they have room.
@@ -583,7 +625,7 @@ mod tests {
             );
         }
         let answers = [3, 4].map(|n| {
-            let place = bodies.answer(TenantId([n; 16]));
+            let place = bodies.answer(TenantId([n; 16]), None);
             place.hold(BODY).expect("a vCon of the largest size");
             place
         });
@@ -667,6 +709,36 @@ mod tests {
         );
     }
 
+    /// The place of one that ends goes to the first that waits, past one that
+    /// gave up, and a line that nobody waits in needs nothing to wait for.
+    #[tokio::test(start_paused = true)]
+    async fn a_place_in_a_tenant_s_line_goes_to_the_next_that_waits() {
+        let bodies = bodies();
+        let of = tenant(1);
+        let mut turns = Vec::new();
+        for _ in 0..bodies.turns {
+            turns.push(bodies.turn(of).await);
+        }
+        assert!(bodies.held().lines[&of].open.is_none(), "nobody waits");
+        for round in 0..3 {
+            let gave_up = tokio::time::timeout(PATIENCE, bodies.turn(of)).await;
+            assert!(gave_up.is_err(), "{round}: every turn is taken");
+            let waits = {
+                let bodies = Arc::clone(&bodies);
+                tokio::spawn(async move { bodies.turn(of).await })
+            };
+            while bodies.in_line(of) == bodies.turns {
+                tokio::task::yield_now().await;
+            }
+            turns.pop();
+            let next = tokio::time::timeout(PATIENCE, waits).await;
+            turns.push(next.expect("it has the place").expect("joins"));
+            assert_eq!(bodies.in_line(of), bodies.turns, "{round}: as before");
+        }
+        drop(turns);
+        assert!(bodies.held().lines.is_empty(), "nobody is in the line");
+    }
+
     /// The routes that read a vCon ask for a turn of their own tenant.
     #[tokio::test]
     async fn each_read_of_a_vcon_waits_in_its_tenant_s_line() {
@@ -743,7 +815,7 @@ mod tests {
             let reader = TenantId([1; 16]);
             let mut stalled = Vec::new();
             loop {
-                let place = bodies.answer(reader);
+                let place = bodies.answer(reader, None);
                 if place.hold(BODY).is_err() {
                     break;
                 }
@@ -762,16 +834,53 @@ mod tests {
         let bodies = bodies();
         let of = TenantId([1; 16]);
         let large = 100 * BODY;
-        let first = bodies.answer(of);
+        let first = bodies.answer(of, None);
         assert_eq!(first.hold(large), Ok(()), "the tenant holds nothing else");
         assert_eq!(first.hold(large + 1), Ok(()), "a read that starts again");
         assert_eq!(
-            bodies.answer(of).hold(large),
+            bodies.answer(of, None).hold(large),
             Err(NoRoom),
             "not two at a time"
         );
         drop(first);
-        assert_eq!(bodies.answer(of).hold(large), Ok(()), "once it was sent");
+        let again = bodies.answer(of, None);
+        assert_eq!(again.hold(large), Ok(()), "once it was sent");
+        drop(again);
+
+        let message = Arc::new(bodies.place(Some(of)));
+        message.take(3).expect("room");
+        let asked = bodies.answer(of, Some(&message));
+        assert_eq!(
+            asked.hold(large),
+            Ok(()),
+            "the message that asks for it is not another request"
+        );
+        drop(asked);
+        let other = bodies.place(Some(of));
+        other.take(1).expect("room");
+        assert_eq!(
+            bodies.answer(of, Some(&message)).hold(large),
+            Err(NoRoom),
+            "one more request is"
+        );
+    }
+
+    /// A file that has no room beside the message it came with, whoever else
+    /// holds some, is told from one that has to wait.
+    #[test]
+    fn a_file_is_measured_with_the_message_it_came_with() {
+        let bodies = bodies();
+        let of = TenantId([1; 16]);
+        let part = bodies.most_each;
+        let message = Arc::new(bodies.place(Some(of)));
+        message.take(part - 10).expect("room");
+        let file = bodies.file(of, Some(&message));
+        assert!(file.can_ever_take(10), "both together are the part");
+        assert!(!file.can_ever_take(11), "they will never have room");
+        assert!(
+            bodies.file(of, None).can_ever_take(11),
+            "alone the file would have"
+        );
     }
 
     #[tokio::test]
@@ -866,7 +975,7 @@ mod tests {
     #[test]
     fn an_answer_is_counted_from_before_it_is_read_until_it_is_sent() {
         let bodies = bodies();
-        let place = bodies.answer(TenantId([1; 16]));
+        let place = bodies.answer(TenantId([1; 16]), None);
         place.hold(BODY).expect("room");
         assert_eq!(bodies.held().all, BODY, "before there is a body");
         place.hold(BODY / 2).expect("less");

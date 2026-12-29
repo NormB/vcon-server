@@ -34,6 +34,67 @@ PostgreSQL 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 
+## From 0.7.5 to 0.7.6
+
+The upgrade is the binary alone: the catalogs stay at schema version 18, a
+PostgreSQL database at schema version 23, and no format version changes.
+Copy the data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.7.6 and start it. Your certificate and your configuration stay.
+
+**Under systemd, add two lines** to the `[Service]` part of
+`/etc/systemd/system/vcon-server.service`, after 0.7.6 is installed:
+`Type=notify` and `TimeoutStartSec=infinity`. Then
+`sudo systemctl daemon-reload` and start the server. `systemctl start` now waits
+until the server takes requests, and fails when it does not start. Without
+the two lines all is as before.
+
+A downgrade is possible: **take these two lines out first**, and run
+`sudo systemctl daemon-reload`. An earlier release tells systemd nothing, so its
+start would wait for ever. Then install 0.7.5 again and start it on the same
+data directory.
+
+Look at this before you upgrade:
+
+- **This release contains security fixes. Please update.**
+- **With the catalogs in PostgreSQL, a server without its lock refuses
+  requests** with 503 [`unavailable`](@/problems/unavailable.md) while a command
+  that runs alone has the database, such as a rotation or a migration. After a
+  failover it takes the lock again by itself. A request that is under way at
+  that moment fails with 500 or 503: send it again. See
+  [commands beside a server, and alone](@/docs/postgres-catalog.md#commands-beside-a-server-and-alone).
+- **If a key was rotated while a server was without its lock, restart that
+  server.** Until then it answers 500 for that tenant, or for all of them after
+  `rekey master`.
+- **Removing a tenant that is busy,** with PostgreSQL, answers 503 with
+  `Retry-After` after 30 seconds. Try again later.
+- **An MCP client whose vCon and file never have room together** gets 413
+  [`too-large`](@/problems/too-large.md), and not 503: it must not send that
+  again, but use `POST /vcons`.
+- **A count of masked views in the audit log** can grow. One that is refused
+  after the read has a second record, with the status that was answered
+  ([audit log records](@/docs/audit-log-records.md)).
+- **A client that takes nothing of its answer** loses the connection after
+  `limits.timeouts.idle` seconds, over HTTP/2 with every number of requests open.
+- **Finish a key rotation that 0.7.3 began with 0.7.3,** before the upgrade, if you
+  can. `rekey tenant` of this release finishes it too. When it cannot, it stops,
+  keeps the old key, and the log says why.
+
+What is different in 0.7.6:
+
+- **A port in use is named with the setting,** and with the command that finds
+  the other program.
+- **`GET /metrics` has `vcon_catalog_lock_losses_total`,** which counts how often
+  a server lost its lock on the PostgreSQL database.
+- **A call to a database host that is gone without a word** fails after about 15
+  seconds.
+- **An MCP client can read a vCon that is larger than its tenant's part** of
+  `limits.body_memory`.
+- **The pages of the site are written for newcomers,** with a
+  [glossary](@/docs/glossary.md).
+- **`libvcon` is 0.1.3.** It does what 0.1.2 does. A program that uses the
+  library need not be compiled again.
+
 ## From 0.7.4 to 0.7.5
 
 The upgrade is the binary alone: the catalogs stay at schema version 18, a
@@ -1884,7 +1945,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.7.5
+NEW_VERSION=0.7.6
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

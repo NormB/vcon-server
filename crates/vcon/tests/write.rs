@@ -2175,6 +2175,22 @@ fn a_malformed_hash_algorithm_or_digest_is_refused() {
     );
 }
 
+/// The digests of `abc` in FIPS 180-4's examples.
+#[test]
+fn a_file_is_held_to_a_hash_of_each_algorithm_the_draft_names() {
+    for token in [
+        "sha256-ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0",
+        "sha384-ywB1P0WjXou1oD1pmsZQBycsMqsO3tFjGotgWkP_W-2AhgcroefMI1i67KE0yCWn",
+        "sha512-3a81oZNherrMQXNJriBBMRLm-k6JqX6iCp7u5ktV05ohkpkqJ0_BqDa6PCOj_uu9RU1EI2Q86A4qmslPpUyknw",
+    ] {
+        // A content hash, which the type calls a token; it is no credential.
+        let text = token;
+        let hash: ContentHash = text.parse().expect("a hash");
+        assert_eq!(hash.matches(b"abc"), Some(true), "{text}");
+        assert_eq!(hash.matches(b"abd"), Some(false), "{text}, another file");
+    }
+}
+
 /// core-05 2.2: an algorithm name has no hyphen and a hyphen follows it,
 /// so the first hyphen ends it, and a digest may hold hyphens of its own.
 #[test]

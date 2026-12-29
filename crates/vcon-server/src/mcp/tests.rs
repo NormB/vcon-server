@@ -1461,6 +1461,29 @@ mod read {
         );
     }
 
+    /// A vCon stored under a larger `limits.body` is more than the tenant's
+    /// part. The message that asks for it is no other request.
+    #[tokio::test]
+    async fn a_vcon_larger_than_the_tenants_part_is_read_by_a_message() {
+        let s = server().await;
+        let large = body(UUID, &"x".repeat(3 * LIMIT));
+        assert!(
+            !s.bodies.place(Some(s.tenant)).can_ever_take(large.len()),
+            "more than the tenant's part"
+        );
+        store(&s, s.tenant, &large);
+        let token = s.key(&[Scope::Read, Scope::Legal]);
+        for tool in ["vcon_get", "legal_get"] {
+            let page = json!({"uuid": UUID, "max_bytes": 5000});
+            let got = result(&s, &token, tool, page).await;
+            assert_eq!(got["truncated"], true, "{tool}: its first page");
+            let other = s.bodies.place(Some(s.tenant));
+            other.take(1).expect("room for another request");
+            let refused = problem_of(&s, &token, tool, json!({"uuid": UUID})).await;
+            assert_eq!(refused["type"], named("unavailable"), "{tool}: beside it");
+        }
+    }
+
     /// An erased vCon is read back through the tools as a vCon of its
     /// version: `store` here holds it to `vcon::read::inspect`.
     #[tokio::test]
@@ -1601,7 +1624,7 @@ mod read {
         for (tool, action) in [("vcon_get", "read"), ("legal_get", "legal_read")] {
             // One vCon of the largest size: at this size of the room, all
             // that the tenant's reads may have.
-            let held = s.bodies.answer(s.tenant);
+            let held = s.bodies.answer(s.tenant, None);
             held.hold(LIMIT).expect("the reads' part");
             let refused = problem_of(&s, &token, tool, json!({"uuid": UUID})).await;
             assert_eq!(refused["type"], named("unavailable"), "{tool}: no room");

@@ -271,6 +271,8 @@ Description=vcon-server
 After=network-online.target
 
 [Service]
+Type=notify
+TimeoutStartSec=infinity
 User=vcon
 Group=vcon
 ExecStart=/usr/local/bin/vcon-server serve --config /etc/vcon-server/vcon-server.toml
@@ -284,6 +286,11 @@ ProtectSystem=full
 [Install]
 WantedBy=multi-user.target
 ```
+
+With `Type=notify`, `systemctl start` waits until the server takes requests, and fails when
+it does not start. `TimeoutStartSec=infinity` gives it the time to look through all its
+tenants first. Both lines are for 0.7.6 and later. An earlier release tells systemd nothing,
+so leave them out with it, or the start waits for ever.
 
 `LimitMEMLOCK` allows the service to lock its memory. `TimeoutStopSec` gives it time to
 finish what it is erasing when you stop it. The last three lines of `[Service]` keep it
@@ -315,8 +322,8 @@ its time; there is nothing to erase yet. The log also has warnings about retenti
 anchor. They are normal at this point. If you started the server before, its older lines come
 first.
 
-**If nothing is printed after 30 seconds, the server did not start.** `systemctl status` can still
-say `active`, because systemd tries again and again. See
+**If `systemctl` says `Job for vcon-server.service failed`, or nothing is printed after 30
+seconds, the server did not start.** systemd tries again and again until you stop it. See
 [when it does not start](#when-it-does-not-start).
 
 ## Start it without systemd

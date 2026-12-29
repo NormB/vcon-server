@@ -341,7 +341,7 @@ pub(crate) async fn stored_page<T: Send + 'static>(
 ) -> Result<Value, Outcome> {
     let app = &server.app;
     let (found, place) = app
-        .read_stored(tenant, read)
+        .read_stored(tenant, server.message.as_ref(), read)
         .await
         .map_err(Outcome::Answered)?;
     let turn = app.bodies.turn(Some(tenant)).await;
@@ -394,6 +394,7 @@ pub(crate) fn router_with(app: Arc<App>, specs: Vec<Spec>) -> Router {
         instructions: instructions(&specs).into(),
         specs: Arc::new(specs),
         gate: Arc::new(gate::Gate::new(app.mcp)),
+        message: None,
     };
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
@@ -423,6 +424,9 @@ pub(crate) struct Server {
     specs: Arc<Vec<Spec>>,
     instructions: Arc<str>,
     gate: Arc<gate::Gate>,
+    /// Where the message of the call is counted: only a tool that runs has
+    /// one.
+    message: Option<Arc<Place>>,
 }
 
 impl std::fmt::Debug for Server {
@@ -596,15 +600,14 @@ impl ServerHandler for Server {
         // recorded as internal instead of leaving the request unanswered. It
         // goes on when the client is gone, with the arguments in memory: the
         // slot and the message's room are the task's.
-        let (run, server, arguments) = (
-            spec.run,
-            self.clone(),
-            request.arguments.unwrap_or_default(),
-        );
+        let (run, arguments) = (spec.run, request.arguments.unwrap_or_default());
+        let server = Self {
+            message: room_of(&context.extensions),
+            ..self.clone()
+        };
         let misfit = misfit::Misfit::of(&spec.tool, &arguments);
-        let held = (slot, room_of(&context.extensions));
         let ran = tokio::spawn(async move {
-            let _held = held;
+            let _slot = slot;
             (run)(&server, caller, arguments).await
         })
         .await;

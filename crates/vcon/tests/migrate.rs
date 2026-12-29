@@ -788,3 +788,38 @@ fn a_gzipped_vcon_is_migrated_to_plain_json() {
         "the same result as from the plain body"
     );
 }
+
+#[test]
+fn a_channel_with_no_party_is_kept() {
+    let parties = json!([0, null, [1, 2]]);
+    let vcon = old(
+        json!([with(recording(), json!({"parties": parties.clone()}))]),
+        json!({}),
+    );
+    assert_eq!(
+        migrated(&vcon)["dialog"][0]["parties"],
+        parties,
+        "null is a channel nobody is known of"
+    );
+}
+
+#[test]
+fn an_index_past_its_array_is_refused_naming_the_array() {
+    let analysis = |member: Value| {
+        let summary = json!({"type": "summary", "vendor": "example"});
+        old(json!([]), json!({"analysis": [with(summary, member)]}))
+    };
+    let originator = with(recording(), json!({"originator": 3}));
+    for (vcon, into) in [
+        (old(json!([originator]), json!({})), "into parties"),
+        (analysis(json!({"attachment": 0})), "into attachments"),
+        (analysis(json!({"dialog": 0})), "into dialog"),
+    ] {
+        match migrate(&vcon) {
+            Err(MigrateError::Invalid { at, rule }) => {
+                assert!(rule.ends_with(into), "{at} is an index {into}: {rule}");
+            }
+            other => panic!("an index {into} is refused: {other:?}"),
+        }
+    }
+}

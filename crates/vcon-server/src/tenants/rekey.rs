@@ -201,7 +201,8 @@ impl Tenants {
         // No Store handle may outlive the old key; the next use of the
         // tenant opens it afresh under whichever key is current.
         drop(self.drain(id)?);
-        let moved = self.move_catalog(id, old, &new, batch);
+        let new_id = new.id();
+        let moved = self.move_catalog(id, old, new, batch);
         self.stores().remove(&id);
         moved?;
 
@@ -210,7 +211,7 @@ impl Tenants {
         {
             let mut tx = self.registry.immediate()?;
             // A database writes its own reading as the new key's start.
-            tx.promote_pending(id, new.id(), nanos(self.clock.now()))?;
+            tx.promote_pending(id, new_id, nanos(self.clock.now()))?;
             self.record(&mut tx, &entry(200))?;
             commit(tx)?;
         }
@@ -219,40 +220,65 @@ impl Tenants {
 
     /// 2 and 3: every data key rewrapped from `old` to `new`, then the
     /// catalog re-encrypted under `new`'s catalog key. A catalog already under it
-    /// was finished by a run that stopped after; it is left as it is.
+    /// was moved by a run that stopped after. A version still under `old` is
+    /// rewrapped now, before `old` goes.
     fn move_catalog(
         &self,
         id: TenantId,
         old: Key,
-        new: &Key,
+        new: Key,
         batch: usize,
     ) -> Result<(), TenantError> {
         let old_catalog = envelope::catalog_key(&old).map_err(io)?;
-        let new_catalog = envelope::catalog_key(new).map_err(io)?;
-        if self.space.catalog_under(id, &old_catalog, &new_catalog)? == Under::New {
-            return Ok(());
-        }
+        let new_catalog = envelope::catalog_key(&new).map_err(io)?;
         // Without recovery: a rotation needs none, and the catalog may be
         // one put back from an older copy.
-        let store = self
-            .space
-            .open_unrecovered(id, old, Some(Writers::None), self.clock.clone())
-            .map_err(io)?;
-        loop {
-            let done = store.rewrap(new, batch).map_err(|e| match e {
-                StoreError::LimitReached => TenantError::LimitReached,
-                other => io(other),
-            })?;
-            if done == 0 {
-                break;
+        let open = |key| {
+            self.space
+                .open_unrecovered(id, key, Some(Writers::None), self.clock.clone())
+                .map_err(io)
+        };
+        if self.space.catalog_under(id, &old_catalog, &new_catalog)? == Under::New {
+            let (old_id, new_id) = (old.id(), new.id());
+            let store = open(new)?;
+            let finished = self.rewrap_all(|| store.rewrap_from(&old, batch));
+            let left = store.rows_under_other_keys().map_err(io)?;
+            if left > 0 && finished != Err(TenantError::LimitReached) {
+                // One under a key that is neither, or one whose row does not
+                // open under the new key.
+                tracing::error!(
+                    "tenant {id}: {left} versions are not under the new key {new_id}, and cannot \
+                     be put under it: the rotation that an earlier release began does not end, \
+                     and the old key {old_id} is kept"
+                );
+                return finished.and(Err(TenantError::Io));
             }
-            self.stop_after(RekeyStep::Batch)?;
+            return finished;
         }
+        let store = open(old)?;
+        self.rewrap_all(|| store.rewrap(&new, batch))?;
         drop(store);
         self.stop_after(RekeyStep::Rewrapped)?;
         self.space
             .reseal(id, &old_catalog, &new_catalog, new.id())?;
         self.stop_after(RekeyStep::Reencrypted)
+    }
+
+    /// Calls `rewrap` for one batch after the other, until none is left.
+    fn rewrap_all(
+        &self,
+        rewrap: impl Fn() -> Result<usize, StoreError>,
+    ) -> Result<(), TenantError> {
+        loop {
+            let done = rewrap().map_err(|e| match e {
+                StoreError::LimitReached => TenantError::LimitReached,
+                other => io(other),
+            })?;
+            if done == 0 {
+                return Ok(());
+            }
+            self.stop_after(RekeyStep::Batch)?;
+        }
     }
 
     /// In tests, fails the rotation after `step` when a test asked for it.
@@ -498,6 +524,58 @@ mod rekey_tests {
             all_under_the_new_key_only(&f, id, &uuids, &old);
             assert_eq!(f.master_wraps(), 2, "{step:?}: one new key, made once");
         }
+    }
+
+    /// The catalog is under the new key, with a version that only the old one
+    /// opens.
+    #[test]
+    fn a_rekey_begun_by_an_older_release_takes_what_is_left_under_the_old_key() {
+        let f = fixture();
+        let (id, uuids) = tenant_with_vcons(&f);
+        let old = f.tenant_key(id);
+        *f.tenants.hooks.rekey_stop.lock().expect("hook") = Some(RekeyStep::Reencrypted);
+        f.tenants
+            .rekey_tenant(Actor::Cli, id)
+            .expect_err("stopped once the catalog is under the new key");
+        let pending: Vec<u8> = f
+            .conn()
+            .query_row(
+                "SELECT pending_wrapped_tenant_key FROM tenant WHERE id = ?1",
+                [id.0],
+                |r| r.get(0),
+            )
+            .expect("a pending key");
+        let new = f.tenants.wrap.unwrap(id, &pending, None).expect("unwraps");
+        let path = f.tenants_dir().join(id.to_string()).join("catalog.sqlite");
+        let conn = catalog::open(&path, &envelope::catalog_key(&new).expect("key"), "")
+            .expect("under the new key");
+        for uuid in &uuids[..2] {
+            let (version, wrapped): ([u8; 16], Vec<u8>) = conn
+                .query_row(
+                    "SELECT version, wrapped_key FROM version WHERE uuid = ?1",
+                    [uuid.as_bytes()],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .expect("its version");
+            let ctx = Context::Version {
+                tenant: id,
+                uuid: *uuid,
+                version: VersionId(version),
+            };
+            let back = envelope::rewrap(&new, &old, &ctx, &wrapped).expect("rewrapped");
+            conn.execute(
+                "UPDATE version SET tenant_key_id = ?1, wrapped_key = ?2 WHERE version = ?3",
+                (old.id().bytes(), back, version),
+            )
+            .expect("under the old key");
+        }
+        drop(conn);
+
+        f.tenants
+            .rekey_in_batches(Actor::Cli, id, 1)
+            .expect("finished");
+
+        all_under_the_new_key_only(&f, id, &uuids, &old);
     }
 
     mod master {

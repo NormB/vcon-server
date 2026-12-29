@@ -104,10 +104,32 @@ fn unsupported(version_num: u32) -> Option<String> {
         .then(|| format!("PostgreSQL {major} is not supported; {SUPPORTED_MAJOR} is"))
 }
 
+/// How long a connection is silent before the kernel asks the peer's whether
+/// it is there, how often it asks again, and how many times in all. Where
+/// there is no `tcp_user_timeout`, a peer that is gone is noticed after 14
+/// seconds. Linux closes the connection once that limit has passed instead.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(5);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(3);
+const KEEPALIVE_RETRIES: u32 = 3;
+
+/// How long bytes sent may stay unacknowledged.
+const UNACKNOWLEDGED: Duration = Duration::from_secs(15);
+
+/// Linux counts bytes that a full receive buffer keeps back as well. The
+/// server reads nothing while it waits for a lock, with the next statement on
+/// the way, so the limit is longer than that wait by this.
+const LOCK_MARGIN: Duration = Duration::from_secs(5);
+
+/// The longest `tcp_user_timeout` that Linux takes, as signed milliseconds.
+const LONGEST: Duration = Duration::from_millis(i32::MAX as u64);
+
 /// A connection made and checked.
 pub(crate) struct Connected {
     pub(crate) client: Client,
     pub(crate) server: Server,
+    /// The task that reads and writes the connection. To abort it closes the
+    /// connection, and each call that waits on it then fails.
+    pub(crate) driver: tokio::task::AbortHandle,
 }
 
 impl fmt::Debug for Connected {
@@ -146,6 +168,8 @@ pub(crate) struct Connector {
     tls: MakeRustlsConnect,
     connect_timeout: Duration,
     options: String,
+    /// The connection's `tcp_user_timeout`, which Linux alone has.
+    unacknowledged: Duration,
     purpose: Purpose,
 }
 
@@ -230,6 +254,7 @@ impl Connector {
             tls,
             connect_timeout: settings.connect_timeout,
             options: session_options(settings.statement_timeout, settings.lock_timeout),
+            unacknowledged: (settings.lock_timeout + LOCK_MARGIN).clamp(UNACKNOWLEDGED, LONGEST),
             purpose,
         })
     }
@@ -267,6 +292,15 @@ impl Connector {
             .application_name(APPLICATION_NAME)
             .options(&self.options)
             .connect_timeout(self.connect_timeout)
+            // How long a peer may be gone without a word before its calls
+            // fail: the kernel's defaults are 2 hours, or 15 minutes with
+            // bytes sent. These count packets that nobody acknowledges. The
+            // peer's kernel acknowledges them however long a statement runs,
+            // so none is cut for being slow.
+            .keepalives_idle(KEEPALIVE_IDLE)
+            .keepalives_interval(KEEPALIVE_INTERVAL)
+            .keepalives_retries(KEEPALIVE_RETRIES)
+            .tcp_user_timeout(self.unacknowledged)
             .ssl_mode(SslMode::Require)
             .target_session_attrs(TargetSessionAttrs::Any);
         if let Some(addr) = target.addr {
@@ -287,12 +321,17 @@ impl Connector {
             .await
             .map_err(|e| why(&e))?;
         drop(config);
-        tokio::spawn(async move {
+        let driver = tokio::spawn(async move {
             // An error here closes the client, which its next call reports.
             let _closed = connection.await;
-        });
+        })
+        .abort_handle();
         let server = check(&client, target, self.purpose).await?;
-        Ok(Connected { client, server })
+        Ok(Connected {
+            client,
+            server,
+            driver,
+        })
     }
 }
 

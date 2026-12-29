@@ -67,6 +67,12 @@ pub(super) const HTTP2_STREAMS: u32 = 100;
 /// reads them, on one stream and on the whole connection.
 const HTTP2_WINDOW: u32 = 1 << 20;
 
+/// The most bytes of an answer that are given to HTTP/2 at a time. It takes
+/// the next part once the client has room, and keeps a part it took until the
+/// client has all of it, so this is what a client that takes nothing holds for
+/// each stream.
+const HTTP2_PART: usize = 64 * 1024;
+
 /// The least time between two log lines that say a listener is full.
 const FULL_LOG_EVERY: Duration = Duration::from_secs(60);
 
@@ -310,7 +316,8 @@ async fn connection(
                 if let Some(peer) = peer {
                     request.extensions_mut().insert(Peer(peer));
                 }
-                let request_in_flight = seen.begin(request.version() == Version::HTTP_2);
+                let http2 = request.version() == Version::HTTP_2;
+                let request_in_flight = seen.begin(http2);
                 // An HTTP/1 request's body is watched to its end, so that
                 // an answer given before it is read ends the connection
                 // cleanly (early_answer.rs).
@@ -365,6 +372,8 @@ async fn connection(
                     answer.map(|body| {
                         Body::new(Answering {
                             body,
+                            rest: Bytes::new(),
+                            most: if http2 { HTTP2_PART } else { usize::MAX },
                             request: request_in_flight,
                         })
                     })
@@ -469,6 +478,10 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
 /// body has been sent whole or is dropped.
 struct Answering {
     body: Body,
+    /// What is left of the part of `body` that is being given on.
+    rest: Bytes,
+    /// The most bytes given on at a time.
+    most: usize,
     request: InFlight,
 }
 
@@ -483,19 +496,38 @@ impl HttpBody for Answering {
         // hyper asks for the next part once the client has room for the
         // last one, and lets the body go once that was the last.
         self.request.taken();
-        let part = Pin::new(&mut self.body).poll_frame(cx);
-        if let Poll::Ready(Some(Ok(_))) = part {
-            self.request.offer();
+        if self.rest.is_empty() {
+            match std::task::ready!(Pin::new(&mut self.body).poll_frame(cx)) {
+                Some(Ok(frame)) => match frame.into_data() {
+                    Ok(data) => self.rest = data,
+                    Err(trailers) => {
+                        self.request.offer();
+                        return Poll::Ready(Some(Ok(trailers)));
+                    }
+                },
+                ended => return Poll::Ready(ended),
+            }
         }
-        part
+        // A part shares the bytes of the whole: nothing is copied.
+        let part = self.rest.len().min(self.most);
+        let part = self.rest.split_to(part);
+        self.request.offer();
+        Poll::Ready(Some(Ok(http_body::Frame::data(part))))
     }
 
     fn is_end_stream(&self) -> bool {
-        self.body.is_end_stream()
+        self.rest.is_empty() && self.body.is_end_stream()
     }
 
     fn size_hint(&self) -> http_body::SizeHint {
-        self.body.size_hint()
+        let body = self.body.size_hint();
+        let rest = self.rest.len() as u64;
+        let mut hint = http_body::SizeHint::new();
+        hint.set_lower(body.lower() + rest);
+        if let Some(upper) = body.upper() {
+            hint.set_upper(upper + rest);
+        }
+        hint
     }
 }
 
@@ -779,7 +811,9 @@ mod tests {
                     tokio::time::sleep(SHORT * 3).await;
                     "done"
                 }),
-            );
+            )
+            .route("/large", get(|| async { vec![b'x'; 1 << 20] }))
+            .route("/never", get(std::future::pending::<&'static str>));
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let found_full = full.clone();
         let server = tokio::spawn(serve_observed(
@@ -2069,6 +2103,97 @@ mod tests {
         s.stopped().await.expect("serving ended without an error");
     }
 
+    /// SETTINGS_INITIAL_WINDOW_SIZE of 1: an answer has room for one byte.
+    const ONE_BYTE: [u8; 6] = [0, 4, 0, 0, 0, 1];
+
+    /// The limit holds for each answer, whatever else the connection has open.
+    #[tokio::test]
+    async fn an_http2_client_that_takes_one_byte_of_a_large_answer_is_closed_at_the_idle_limit() {
+        let limits = ConnectionLimits {
+            max: 1,
+            idle: SHORT,
+            ..NEVER
+        };
+        let s = running(limits, vec![]).await;
+        let mut h2 = H2::open_with(&s, b"h2", &ONE_BYTE).await;
+        h2.get("/never").await;
+        h2.get("/large").await;
+        let (frames, after) = h2.rest(true).await;
+        let taken: usize = frames
+            .iter()
+            .filter(|frame| frame.kind == DATA)
+            .map(|frame| frame.payload.len())
+            .sum();
+        assert_eq!(taken, 1, "it had room for one byte: {frames:?}");
+        assert!(
+            after >= SHORT - Duration::from_millis(50),
+            "not before the limit: {after:?}"
+        );
+        assert_eq!(s.ping().await.0, 200, "the one place is free again");
+        s.stopped().await.expect("serving ended without an error");
+    }
+
+    /// A body of these parts, whose length it does not tell.
+    struct Streamed(VecDeque<&'static [u8]>);
+
+    impl HttpBody for Streamed {
+        type Data = Bytes;
+        type Error = std::convert::Infallible;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<http_body::Frame<Bytes>, Self::Error>>> {
+            let part = self.0.pop_front().map(Bytes::from_static);
+            Poll::Ready(part.map(|part| Ok(http_body::Frame::data(part))))
+        }
+    }
+
+    /// The parts that `Answering` gives on of `body`, `most` bytes at a time,
+    /// each with the size that was left before it.
+    async fn parts(body: Body, most: usize) -> Vec<(Bytes, u64)> {
+        let mut answering = Answering {
+            body,
+            rest: Bytes::new(),
+            most,
+            request: Held::new(true).begin(true),
+        };
+        let mut parts = Vec::new();
+        loop {
+            let left = answering.size_hint().lower();
+            let next = std::future::poll_fn(|cx| Pin::new(&mut answering).poll_frame(cx)).await;
+            let Some(part) = next else {
+                return parts;
+            };
+            assert!(
+                answering.rest.is_empty() || !answering.is_end_stream(),
+                "not at its end with a part left"
+            );
+            let part = part.expect("no error").into_data().expect("bytes");
+            parts.push((part, left));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_given_on_in_parts_of_the_most_bytes_and_whole() {
+        let part = |bytes: &'static [u8], left| (Bytes::from_static(bytes), left);
+        assert_eq!(
+            parts(Body::from("abcdefgh"), 3).await,
+            [part(b"abc", 8), part(b"def", 5), part(b"gh", 2)],
+            "each with what is left before it"
+        );
+        assert_eq!(
+            parts(Body::from("abcdefgh"), usize::MAX).await,
+            [part(b"abcdefgh", 8)],
+            "over HTTP/1.1"
+        );
+        assert_eq!(
+            parts(Body::new(Streamed([&b"abcd"[..], b"e"].into())), 3).await,
+            [part(b"abc", 0), part(b"d", 1), part(b"e", 0)],
+            "a stream's parts are not joined"
+        );
+    }
+
     #[tokio::test]
     async fn an_http2_answer_the_client_makes_room_for_in_time_is_given() {
         let limits = ConnectionLimits {
@@ -2555,6 +2680,8 @@ mod tests {
     fn answering(held: &Arc<Held>, body: Body) -> Answering {
         Answering {
             body,
+            rest: Bytes::new(),
+            most: usize::MAX,
             request: held.begin(false),
         }
     }

@@ -1709,6 +1709,39 @@ fn setup_with_limits(limits: &str, timeouts: &str) -> Setup {
     s
 }
 
+/// A unit with `Type=notify` is started when the server says so.
+#[test]
+fn the_service_manager_is_told_once_the_server_serves_and_not_of_a_start_that_failed() {
+    let s = setup();
+    let told = s.dir.path().join("notify");
+    let socket = std::os::unix::net::UnixDatagram::bind(&told).expect("a socket");
+    let mut bytes = [0; 64];
+
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let text = std::fs::read_to_string(&s.config).expect("read");
+    let address = format!("listen = \"{}\"", taken.local_addr().expect("addr"));
+    let in_use = text.replacen("listen = \"127.0.0.1:0\"", &address, 1);
+    assert_ne!(in_use, text, "the address was changed");
+    std::fs::write(&s.config, in_use).expect("write");
+    let mut command = serve(&s);
+    command.env("NOTIFY_SOCKET", &told);
+    refused(command);
+    socket.set_nonblocking(true).expect("does not wait");
+    let nothing = socket.recv(&mut bytes).expect_err("nothing was told");
+    assert_eq!(nothing.kind(), std::io::ErrorKind::WouldBlock, "{nothing}");
+
+    std::fs::write(&s.config, text).expect("write");
+    let mut command = serve(&s);
+    command.env("NOTIFY_SOCKET", &told);
+    let _started = start(command);
+    socket.set_nonblocking(false).expect("waits");
+    socket
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .expect("a limit");
+    let read = socket.recv(&mut bytes).expect("told");
+    assert_eq!(&bytes[..read], b"READY=1", "that it serves");
+}
+
 /// The idle limit comes from the configuration. With one place and an
 /// idle limit of one second, a client that keeps its connection after its
 /// answer holds the place, and a second client is answered once the idle
@@ -4783,8 +4816,12 @@ mod operator_listener {
         let (s, _) = setup_with(&format!("\n[operator]\nlisten = \"{addr}\"\n"));
         let text = stderr(&refused(serve(&s)));
         assert!(
-            text.contains("the operator listening address cannot be bound: "),
+            text.contains("the operator listening address cannot be bound: Address already in use"),
             "{text}"
+        );
+        assert!(
+            text.contains(&format!("(operator.listen = \"{addr}\")")),
+            "names the setting: {text}"
         );
     }
 
@@ -4800,8 +4837,14 @@ mod operator_listener {
         std::fs::write(&s.config, text).expect("write");
         let text = stderr(&refused(serve(&s)));
         assert!(
-            text.contains("the listening address cannot be bound: "),
+            text.contains("the listening address cannot be bound: Address already in use"),
             "{text}"
+        );
+        let port = addr.port();
+        assert!(
+            text.contains(&format!("has port {port} (listen = \"{addr}\")"))
+                && text.contains(&format!("ss -ltnp 'sport = :{port}'")),
+            "names the port, the setting and how to find the program: {text}"
         );
         assert!(!text.contains("operator"), "{text}");
     }

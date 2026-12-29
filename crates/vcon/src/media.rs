@@ -357,7 +357,10 @@ mod tests {
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use serde_json::json;
 
-    use super::{Format, Header, header, header_of_base64url, parties_fit, single_channel_form};
+    use super::{
+        Base64url, Format, Header, Source, Whole, header, header_of_base64url, parties_fit,
+        single_channel_form,
+    };
 
     /// A WAV file of `channels` channels with a `LIST` chunk of odd size
     /// before its `fmt ` chunk, and a little audio.
@@ -508,5 +511,208 @@ mod tests {
             !single_channel_form(Some(&json!([null]))),
             "a null placeholder"
         );
+    }
+
+    /// The files are described in tests/fixtures/media/README.md.
+    #[test]
+    fn the_files_of_real_encoders_tell_their_channels() {
+        for (name, file, expected) in [
+            (
+                "mono.wav",
+                include_bytes!("../tests/fixtures/media/mono.wav").as_slice(),
+                found(Format::Wav, 1),
+            ),
+            (
+                "six-channels.wav",
+                include_bytes!("../tests/fixtures/media/six-channels.wav").as_slice(),
+                found(Format::Wav, 6),
+            ),
+            (
+                "stereo.flac",
+                include_bytes!("../tests/fixtures/media/stereo.flac").as_slice(),
+                found(Format::Flac, 2),
+            ),
+            (
+                "mono.opus",
+                include_bytes!("../tests/fixtures/media/mono.opus").as_slice(),
+                found(Format::Opus, 1),
+            ),
+            (
+                "stereo.opus",
+                include_bytes!("../tests/fixtures/media/stereo.opus").as_slice(),
+                found(Format::Opus, 2),
+            ),
+            (
+                "stereo.ogg",
+                include_bytes!("../tests/fixtures/media/stereo.ogg").as_slice(),
+                found(Format::Vorbis, 2),
+            ),
+            (
+                "stereo-tagged.mp3",
+                include_bytes!("../tests/fixtures/media/stereo-tagged.mp3").as_slice(),
+                found(Format::Mp3, 2),
+            ),
+            (
+                "mono-mpeg2.mp3",
+                include_bytes!("../tests/fixtures/media/mono-mpeg2.mp3").as_slice(),
+                found(Format::Mp3, 1),
+            ),
+            (
+                "mono-mpeg2.5.mp3",
+                include_bytes!("../tests/fixtures/media/mono-mpeg2.5.mp3").as_slice(),
+                found(Format::Mp3, 1),
+            ),
+            // Formats that are not read.
+            (
+                "flac-in-ogg.oga",
+                include_bytes!("../tests/fixtures/media/flac-in-ogg.oga").as_slice(),
+                None,
+            ),
+            (
+                "layer2.mp2",
+                include_bytes!("../tests/fixtures/media/layer2.mp2").as_slice(),
+                None,
+            ),
+        ] {
+            assert_eq!(header(file), expected, "{name}");
+            assert_eq!(
+                header_of_base64url(&URL_SAFE_NO_PAD.encode(file)),
+                expected,
+                "{name}, in base64url"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_in_base64url_is_read_as_the_file_itself() {
+        for length in 0..10_u8 {
+            let bytes: Vec<u8> = (0..length).collect();
+            let text = URL_SAFE_NO_PAD.encode(&bytes);
+            let (whole, encoded) = (Whole(&bytes), Base64url(&text));
+            assert_eq!(encoded.len(), whole.len(), "the length of {length} bytes");
+            for at in 0..12 {
+                for len in 0..12 {
+                    assert_eq!(
+                        encoded.get(at, len),
+                        whole.get(at, len),
+                        "{len} bytes from {at} of {length}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// An MP3 stream of two frames of `len` bytes that begin with `head`, and
+    /// then the 128 bytes of an ID3v1 tag, which is no frame.
+    fn frames(head: [u8; 4], len: usize) -> Vec<u8> {
+        let mut frame = head.to_vec();
+        frame.resize(len, 0);
+        let mut file = frame.repeat(2);
+        file.extend_from_slice(b"TAG");
+        file.resize(file.len() + 125, 0);
+        file
+    }
+
+    /// The length of a frame is 144 (MPEG-1) or 72 (MPEG-2 and 2.5) times
+    /// the bit rate over the sample rate, rounded down, and one more when it
+    /// is padded.
+    #[test]
+    fn an_mp3_frame_is_as_long_as_its_rates_and_its_padding_say() {
+        for (head, len, what) in [
+            ([0xff, 0xfb, 0x90, 0], 417, "MPEG-1, 128 kbit/s, 44.1 kHz"),
+            ([0xff, 0xfb, 0x92, 0], 418, "the same, padded"),
+            ([0xff, 0xfb, 0x54, 0], 192, "MPEG-1, 64 kbit/s, 48 kHz"),
+            ([0xff, 0xfb, 0xe8, 0], 1440, "MPEG-1, 320 kbit/s, 32 kHz"),
+            ([0xff, 0xf3, 0x30, 0], 78, "MPEG-2, 24 kbit/s, 22.05 kHz"),
+            ([0xff, 0xf3, 0x32, 0], 79, "the same, padded"),
+            ([0xff, 0xe3, 0x18, 0], 72, "MPEG-2.5, 8 kbit/s, 8 kHz"),
+        ] {
+            assert_eq!(header(&frames(head, len)), found(Format::Mp3, 2), "{what}");
+            assert_eq!(header(&frames(head, len + 1)), None, "{what}, one longer");
+        }
+    }
+
+    #[test]
+    fn a_frame_header_that_mp3_does_not_have_is_not_read() {
+        for (head, what) in [
+            ([0xfe, 0xfb, 0x90, 0], "no sync word"),
+            ([0xff, 0x1b, 0x90, 0], "half a sync word"),
+            ([0xff, 0xeb, 0x90, 0], "the reserved version"),
+            ([0xff, 0xfd, 0x90, 0], "layer II"),
+            ([0xff, 0xfb, 0x00, 0], "a free bit rate"),
+            ([0xff, 0xfb, 0xf0, 0], "the bit rate that is none"),
+            ([0xff, 0xfb, 0x9c, 0], "the reserved sample rate"),
+        ] {
+            assert_eq!(header(&head), None, "{what}, one frame");
+            assert_eq!(header(&frames(head, 417)), None, "{what}");
+        }
+        assert_eq!(
+            header_of_base64url(&URL_SAFE_NO_PAD.encode([0xff, 0xfb, 0x90, 0])),
+            found(Format::Mp3, 2),
+            "a file that ends with the header is read"
+        );
+    }
+
+    #[test]
+    fn a_tag_before_the_audio_is_passed_over_when_it_is_well_formed() {
+        let audio = flac(2, false);
+        let tagged = |tag: &[u8]| header(&[tag, audio.as_slice()].concat());
+        let read = found(Format::Flac, 2);
+        let long = [b"ID3\x04\0\0\0\0\x02\x01".as_slice(), &[0; 257]].concat();
+        assert_eq!(tagged(&long), read, "a tag of 257 bytes, 2 times 128 and 1");
+        assert_eq!(
+            tagged(b"ID3\x04\0\x10\0\0\0\x05hello3DI\x04\0\x10\0\0\0\x05"),
+            read,
+            "a tag with a footer of 10 bytes"
+        );
+        for (tag, what) in [
+            (b"ID3\xff\0\0\0\0\0\x05hello", "no such version"),
+            (b"ID3\x04\xff\0\0\0\0\x05hello", "no such revision"),
+            (b"ID4\x04\0\0\0\0\0\x05hello", "no tag"),
+        ] {
+            assert_eq!(tagged(tag), None, "{what}");
+        }
+    }
+
+    #[test]
+    fn one_wrong_field_is_enough_not_to_read_a_header() {
+        let changed = |file: &[u8], at: usize, bytes: &[u8]| {
+            let mut file = file.to_vec();
+            file[at..at + bytes.len()].copy_from_slice(bytes);
+            file
+        };
+        let opus = ogg(b"OpusHead\x01\x02\0\0\0\0");
+        assert_eq!(
+            header(&opus),
+            found(Format::Opus, 2),
+            "the whole one is read"
+        );
+        let (wav, flac) = (wav(2), flac(2, false));
+        for (file, what) in [
+            (changed(&wav, 0, b"RIFX"), "a big-endian RIFF file"),
+            (changed(&wav, 8, b"AVI "), "a RIFF file that is no WAVE"),
+            (changed(&flac, 0, b"fLaX"), "no FLAC stream"),
+            (changed(&flac, 4, &[0x84]), "another block than STREAMINFO"),
+            (changed(&flac, 7, &[33]), "a STREAMINFO of 33 bytes"),
+            (changed(&opus, 0, b"OggX"), "no Ogg page"),
+            (changed(&opus, 4, &[1]), "an Ogg page of a later version"),
+            (changed(&opus, 5, &[0]), "a page that begins no stream"),
+            (changed(&opus, 28 + 9, &[0]), "Opus with no channels"),
+        ] {
+            assert_eq!(header(&file), None, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_format_has_the_name_people_know_it_by() {
+        for (format, name) in [
+            (Format::Wav, "WAV"),
+            (Format::Flac, "FLAC"),
+            (Format::Opus, "Opus"),
+            (Format::Vorbis, "Vorbis"),
+            (Format::Mp3, "MP3"),
+        ] {
+            assert!(format.as_str().contains(name), "{format:?} is {name}");
+        }
     }
 }

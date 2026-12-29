@@ -652,6 +652,10 @@ fn an_ed25519_key_of_small_order_is_no_trusted_key() {
         y[31] |= 0x80;
         assert_eq!(with(&y), refused, "{y:02x?}, the other sign");
     }
+    let mut below = [0xff; 32];
+    below[0] = 0xec;
+    below[31] = 0x7f;
+    assert_eq!(with(&below), refused, "one less than the prime, of order 2");
     assert_eq!(with(&P_25519), refused, "the prime itself: 0 again");
     let mut above = P_25519;
     above[0] = 0xff;
@@ -803,6 +807,11 @@ fn nameless(signer: &Signer, header: &Value) -> Value {
 
 /// The public key of `signer` as a certificate holds it, among other bytes.
 fn certificate(signer: &Signer) -> Value {
+    longer_certificate(signer, 0)
+}
+
+/// [`certificate`], with `more` bytes after the key.
+fn longer_certificate(signer: &Signer, more: usize) -> Value {
     let mut der = vec![0x30, 0x82, 1, 1];
     der.push(4);
     for half in ["x", "y"] {
@@ -810,6 +819,7 @@ fn certificate(signer: &Signer) -> Value {
         der.extend(URL_SAFE_NO_PAD.decode(text).expect("base64url"));
     }
     der.extend([0xa3, 2, 5, 0]);
+    der.resize(der.len() + more, 0);
     json!({"x5c": [STANDARD.encode(der)]})
 }
 
@@ -833,6 +843,16 @@ fn a_signature_without_a_kid_is_tried_on_a_bounded_number_of_keys() {
         by(last, &certificate(&signers[last])),
         Ok(format!("k{last}")),
         "its certificate says which to try first"
+    );
+    assert_eq!(
+        by(last, &longer_certificate(&signers[last], 7_000)),
+        Ok(format!("k{last}")),
+        "also one as long as those of ML-DSA"
+    );
+    assert_eq!(
+        by(last, &longer_certificate(&signers[last], 13_000)),
+        Err(Failure::KeysUntried),
+        "one longer than any real one is not searched"
     );
     assert_eq!(
         by(last, &certificate(&signers[0])),
@@ -1186,4 +1206,47 @@ fn a_vcon_the_crate_signs_with_ml_dsa_verifies() {
         MlDsa::from_seed("ML-DSA-66", &[7; 32], chain).is_err(),
         "no such set"
     );
+}
+
+#[test]
+fn a_failure_says_what_kept_the_signature_from_verifying() {
+    for (failure, says) in [
+        (Failure::Malformed, "not a JWS"),
+        (
+            Failure::TooManySignatures(17),
+            "17 signatures, and at most 16",
+        ),
+        (Failure::MalformedCrit, "crit is not as RFC 7515"),
+        (Failure::TooManyCritNames(18), "18 names, and at most 16"),
+        (
+            Failure::UnsupportedAlg,
+            "names an algorithm that is checked",
+        ),
+        (Failure::UnknownCrit, "extension"),
+        (Failure::AlgNotAllowed, "not allowed"),
+        (Failure::UnknownKey, "no trusted key"),
+        (Failure::Mismatch, "not by the trusted key"),
+        (Failure::KeysUntried, "more than 64 other"),
+    ] {
+        let text = failure.to_string();
+        assert!(text.contains(says), "{failure:?} says {says:?}: {text:?}");
+    }
+}
+
+#[test]
+fn only_ml_dsa_is_told_as_post_quantum() {
+    for algorithm in Algorithm::ALL {
+        assert_eq!(
+            algorithm.is_post_quantum(),
+            algorithm.name().starts_with("ML-DSA-"),
+            "{algorithm}"
+        );
+    }
+}
+
+#[test]
+fn a_set_of_keys_is_empty_until_one_is_read() {
+    assert!(TrustedKeys::default().is_empty(), "no key was read");
+    let one = keys_of(&[&eddsa("k1")]);
+    assert_eq!((one.is_empty(), one.len()), (false, 1), "one key");
 }
