@@ -297,13 +297,12 @@ impl Decimal {
 /// `bytes` as lowercase hex digits, two to a byte: how an export writes a
 /// leaf.
 pub fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
     bytes
         .iter()
-        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
-            let _ = write!(out, "{b:02x}");
-            out
-        })
+        .flat_map(|b| [b >> 4, b & 0xf])
+        .map(|digit| char::from(DIGITS[usize::from(digit)]))
+        .collect()
 }
 
 /// The leaf of the record at place `n` of `log`.
