@@ -10,6 +10,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **A vCon with a recording is checked and shown several times faster.**
+  - Effect: With 3 MiB of audio, the check of a vCon took 1.8 ms instead of
+    10.8, and its masked view 2.8 ms instead of 12.4.
+
 ## [0.7.6] - 2026-12-28
 
 ### Added

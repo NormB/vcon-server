@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! The HTTP API, served over TLS only.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -1154,10 +1155,13 @@ fn asked(uri: &Uri, actions: Actions) -> (Result<Asked, BadQuery>, Action) {
 ///
 /// [`Problem::TooLarge`] when it inflates past `limit`, and damaged when it
 /// does not inflate.
-pub(crate) fn inflated(stored: &crate::store::Stored, limit: u64) -> Result<Vec<u8>, Problem> {
+pub(crate) fn inflated(
+    stored: &crate::store::Stored,
+    limit: u64,
+) -> Result<Cow<'_, [u8]>, Problem> {
     use std::io::Read;
     if !stored.gzip {
-        return Ok(stored.body.clone());
+        return Ok(Cow::Borrowed(&stored.body));
     }
     let mut inflated = Vec::new();
     flate2::read::MultiGzDecoder::new(stored.body.as_slice())
@@ -1167,7 +1171,7 @@ pub(crate) fn inflated(stored: &crate::store::Stored, limit: u64) -> Result<Vec<
     if inflated.len() as u64 > limit {
         return Err(Problem::TooLarge);
     }
-    Ok(inflated)
+    Ok(Cow::Owned(inflated))
 }
 
 /// The answer of the masked view of `stored`, a vCon of `tenant`: its
@@ -1197,7 +1201,7 @@ async fn masked_answer(
     let turn = app.bodies.turn(Some(tenant)).await;
     let json = blocking(move || {
         let _turn = turn;
-        let summary = masked::summary(&masked::text_of(&inflated(&stored, limit)?));
+        let summary = masked::summary(&masked::text_in(&inflated(&stored, limit)?));
         drop(stored);
         // A summary is text, numbers and lists of text, which always write.
         let json = serde_json::to_vec(&summary).expect("a summary writes as JSON");
