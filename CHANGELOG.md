@@ -18,6 +18,11 @@ All notable changes to this project are recorded here. The format follows
 - **Audit log downloads and the expiry of many vCons take less time.**
   - Effect: A page of 10,000 records is made in about half the time, and a sweep
     lists 100,000 expired vCons in a fifth.
+- **`libvcon` is version 0.1.4.**
+  - Effect: It checks a vCon with a recording faster, and does what 0.1.3 does.
+    The soname stays `libvcon.so.0.1`.
+  - Do: Nothing. A program that uses it need not be compiled again.
+  - Docs: [libvcon for C](https://vcon-server.com/docs/libvcon/)
 
 ## [0.7.6] - 2026-12-28
 
