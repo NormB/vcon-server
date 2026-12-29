@@ -15,8 +15,10 @@
 //! [`PATIENCE`] it is refused, with nothing done.
 
 use std::cell::Cell as Local;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread::Thread;
 use std::time::{Duration, Instant};
 
 /// A hold this long is logged when it ends.
@@ -142,57 +144,131 @@ fn limited<T>(until: Option<Instant>, work: impl FnOnce() -> T) -> T {
     work()
 }
 
+/// Whether this thread's work may be refused for the catalog's sake, with
+/// `StoreError::Busy`: it is a request that has changed nothing yet.
+#[cfg_attr(
+    not(feature = "postgres"),
+    expect(dead_code, reason = "a catalog in PostgreSQL alone can lose its lock")
+)]
+pub(crate) fn may_refuse() -> bool {
+    UNTIL.get().is_some()
+}
+
 /// This thread's limit, for tests.
 #[cfg(test)]
 pub(crate) fn limit() -> Option<Instant> {
     UNTIL.get()
 }
 
+/// How long the first in the line waits before the turn is given to it by
+/// name. Until then a thread that asks at the right moment has it: to wake
+/// another one for each short hold would leave the connection idle meanwhile.
+const FAIR: Duration = Duration::from_millis(1);
+
 /// The turn at a catalog's connection: one holder at a time, and a wait
-/// for it that can end.
+/// for it that can end. It goes to whoever waits longest, so a job that lets
+/// go between its steps and asks again at once keeps nobody out.
 #[derive(Default)]
-pub(crate) struct Turn {
-    taken: Mutex<bool>,
-    free: Condvar,
+pub(crate) struct Turn(Mutex<Line>);
+
+/// Who has a turn and who waits for it.
+#[derive(Default)]
+struct Line {
+    taken: bool,
+    /// The one of `waiting` that was given the turn and has not noticed yet;
+    /// it is no longer among them, and the turn is taken.
+    given: Option<u64>,
+    /// In the order they came.
+    waiting: VecDeque<Waiting>,
+    /// The number of the next one to wait.
+    next: u64,
+}
+
+struct Waiting {
+    number: u64,
+    since: Instant,
+    thread: Thread,
 }
 
 /// A turn held, given back when dropped.
 pub(crate) struct Turned<'a>(&'a Turn);
 
 impl Turn {
+    fn line(&self) -> MutexGuard<'_, Line> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// The turn, once it is free; None when this thread's limit
     /// ([`waiting_until`]) passes first.
     pub(crate) fn take(&self) -> Option<Turned<'_>> {
-        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
-        while *taken {
-            taken = match UNTIL.get() {
-                None => self
-                    .free
-                    .wait(taken)
-                    .unwrap_or_else(PoisonError::into_inner),
-                Some(until) => {
-                    let left = until.saturating_duration_since(Instant::now());
-                    if left.is_zero() {
-                        // The wake this thread may have taken goes on.
-                        self.free.notify_one();
-                        return None;
-                    }
-                    self.free
-                        .wait_timeout(taken, left)
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .0
-                }
-            };
+        let mut line = self.line();
+        if !line.taken {
+            line.taken = true;
+            return Some(Turned(self));
         }
-        *taken = true;
-        Some(Turned(self))
+        let number = line.join();
+        loop {
+            drop(line);
+            // A wake that was not for this wait only looks once more.
+            let left = UNTIL
+                .get()
+                .map(|until| until.saturating_duration_since(Instant::now()));
+            match left {
+                None => std::thread::park(),
+                Some(left) => std::thread::park_timeout(left),
+            }
+            line = self.line();
+            if line.given == Some(number) {
+                line.given = None;
+                return Some(Turned(self));
+            }
+            if !line.taken {
+                line.leave(number);
+                line.taken = true;
+                return Some(Turned(self));
+            }
+            if UNTIL.get().is_some_and(|until| Instant::now() >= until) {
+                line.leave(number);
+                return None;
+            }
+        }
+    }
+}
+
+impl Line {
+    /// Puts this thread at the end, and answers its number.
+    fn join(&mut self) -> u64 {
+        let number = self.next;
+        self.next += 1;
+        self.waiting.push_back(Waiting {
+            number,
+            since: Instant::now(),
+            thread: std::thread::current(),
+        });
+        number
+    }
+
+    fn leave(&mut self, number: u64) {
+        self.waiting.retain(|one| one.number != number);
     }
 }
 
 impl Drop for Turned<'_> {
     fn drop(&mut self) {
-        *self.0.taken.lock().unwrap_or_else(PoisonError::into_inner) = false;
-        self.0.free.notify_one();
+        let mut line = self.0.line();
+        let first = line
+            .waiting
+            .pop_front_if(|first| first.since.elapsed() >= FAIR);
+        if let Some(first) = first {
+            line.given = Some(first.number);
+            drop(line);
+            first.thread.unpark();
+            return;
+        }
+        line.taken = false;
+        if let Some(first) = line.waiting.front() {
+            first.thread.unpark();
+        }
     }
 }
 
@@ -538,6 +614,59 @@ pub(crate) mod tests {
             drop(held);
             assert!(waiting.join().expect("ends"), "and gets it");
         });
+    }
+
+    /// Waits until `many` threads are in the line of `turn`.
+    fn in_line(turn: &Turn, many: usize) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while turn.line().waiting.len() != many {
+            assert!(Instant::now() < deadline, "{many} wait");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_turn_goes_to_whoever_waits_longest_and_not_to_the_one_that_lets_go() {
+        let (turn, order) = (Turn::default(), Mutex::new(Vec::new()));
+        let had = |who| order.lock().expect("no panic").push(who);
+        let held = turn.take().expect("free");
+        std::thread::scope(|t| {
+            for who in 1..=3 {
+                let (turn, had) = (&turn, &had);
+                t.spawn(move || {
+                    let _turn = turn.take().expect("no limit");
+                    had(who);
+                    // Those behind it have waited for long enough too.
+                    std::thread::sleep(2 * FAIR);
+                });
+                in_line(turn, who);
+            }
+            std::thread::sleep(2 * FAIR);
+            drop(held);
+            let _again = turn.take().expect("no limit");
+            had(4);
+        });
+        assert_eq!(*order.lock().expect("no panic"), [1, 2, 3, 4], "who had it");
+        assert!(turn.line().waiting.is_empty(), "nobody is left in the line");
+        assert!(!turn.line().taken, "and the turn is free");
+    }
+
+    #[test]
+    fn one_that_gives_up_leaves_the_line_to_those_behind_it() {
+        let turn = Turn::default();
+        let held = turn.take().expect("free");
+        let until = Instant::now() + Duration::from_millis(100);
+        std::thread::scope(|t| {
+            let first = t.spawn(|| waiting_until(until, || turn.take().is_none()));
+            in_line(&turn, 1);
+            let second = t.spawn(|| turn.take().is_some());
+            in_line(&turn, 2);
+            assert!(first.join().expect("ends"), "its limit passed");
+            in_line(&turn, 1);
+            drop(held);
+            assert!(second.join().expect("ends"), "the next one has it");
+        });
+        assert!(!turn.line().taken, "and gave it back");
     }
 
     #[test]

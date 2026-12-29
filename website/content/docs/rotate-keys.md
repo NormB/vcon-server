@@ -416,7 +416,8 @@ master` does not close the older backups, which open with the service's key
 version of their time. What closes them is on
 [what opens an old backup](@/docs/openbao-transit.md#what-opens-an-old-backup).
 
-A rotation step that stops part way is finished by
+A rotation that release 0.7.3 began is best finished with 0.7.3, before the
+upgrade. One that stops part way later is finished by
 running it again.
 
 With the [catalogs in PostgreSQL](@/docs/postgres-catalog.md), a preview,

@@ -116,6 +116,7 @@ describes the key hierarchy.
 | 0.7.2 | 18 | 23 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 | 1 |
 | 0.7.3 | 18 | 23 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 | 1 |
 | 0.7.4 | 18 | 23 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 | 1 |
+| 0.7.5 | 18 | 23 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 | 1 |
 
 `none` under `key-wrap` or `sealed-backup`: the release has no such format. Releases 0.4.19 to
 0.6.1 read it and write none; 0.6.2 is the first that writes it. `none` under
@@ -193,6 +194,7 @@ directories themselves):
 | 0.7.2 | 422,361 |
 | 0.7.3 | 422,361 |
 | 0.7.4 | 422,361 |
+| 0.7.5 | 422,361 |
 
 <!-- release_list.py: end -->
 
@@ -284,6 +286,7 @@ every file under its directory (written by `scripts/release_list.py`):
 | 0.7.2 | 201,814 |
 | 0.7.3 | 201,539 |
 | 0.7.4 | 201,527 |
+| 0.7.5 | 201,531 |
 
 <!-- release_list.py: end -->
 

@@ -36,10 +36,12 @@ clock. CI runs two server processes on one database on PostgreSQL 18.
 tenants into PostgreSQL, and `catalog move --to local` (since 0.6.2) moves
 them back; a tenant with packed versions does not move.
 
-Left: moving packed versions; a readiness answer that follows the state of the
-server's connections to the database; and tests in CI that cut the connection
-to PostgreSQL at each step of a write and fail over from a primary to a
-standby, with every acknowledged write read back once.
+From release 0.7.6 a server that is without its lock on the database, as after
+a failover, refuses requests until it has the lock again.
+
+Left: moving packed versions; and tests in CI that cut the connection to
+PostgreSQL at each step of a write and fail over from a primary to a standby,
+with every acknowledged write read back once.
 
 Evidence:
 
@@ -188,9 +190,9 @@ HTTP API page. Every table of the configuration file refuses a key it does
 not know. [On-disk formats](@/docs/on-disk-format.md) lists every on-disk
 format with its version and what each release wrote, and a test holds the
 page to the code. The repository keeps a data directory written by each
-released binary from 0.4.0 to 0.7.4; on every change, CI opens each one
+released binary from 0.4.0 to 0.7.5; on every change, CI opens each one
 with the new build, checks it, reads every kept version back byte-equal,
-and refuses a catalog one version past the build. From 0.4.6 to 0.7.4 it
+and refuses a catalog one version past the build. From 0.4.6 to 0.7.5 it
 also keeps each release's deployment with its catalogs in PostgreSQL and
 its objects in Parquet storage, which CI restores and opens the same way on
 PostgreSQL 18. CI also upgrades the previous release to this one and

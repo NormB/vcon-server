@@ -10,6 +10,20 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-12-28
+
+### Added
+
+- **`systemctl start` says when the server does not start.**
+  - Was: With the port in use, for example, the start looked successful, and
+    only the journal had the reason.
+  - Do: Add `Type=notify` and `TimeoutStartSec=infinity` to your unit. Take both
+    out again before a downgrade.
+  - Effect: The message for a port in use names the port, the setting, and the
+    command that finds the other program.
+  - Docs: [Start it with
+    systemd](https://vcon-server.com/docs/getting-started/#start-it-with-systemd)
+
 ### Changed
 
 - **The glossary explains each term once, and pages link to it.**
@@ -34,6 +48,46 @@ All notable changes to this project are recorded here. The format follows
 - **The guides for storage and connections say first who needs them.**
   - Effect: 12 pages are rewritten. What no request uses yet has a group of its
     own, Preview. Tables stay readable on a phone.
+- **A server with PostgreSQL takes its lock on the database again by itself.**
+  - Effect: While a command that runs alone has the database, requests get 503
+    and nothing is written.
+  - Do: Watch `vcon_catalog_lock_losses_total`, new in `GET /metrics`.
+  - Docs: [Catalogs in
+    PostgreSQL](https://vcon-server.com/docs/postgres-catalog/)
+- **Removing a busy tenant takes at most 30 seconds with PostgreSQL.**
+  - Effect: Keys and other tenants can be changed meanwhile. After that the
+    answer is 503 with `Retry-After`.
+  - Docs: [Catalogs in
+    PostgreSQL](https://vcon-server.com/docs/postgres-catalog/)
+- **`rekey tenant` also finishes a rotation that 0.7.3 began.**
+  - Effect: When it cannot, it stops, keeps the old key, and logs why.
+  - Docs: [Revoke and rotate keys](https://vcon-server.com/docs/rotate-keys/)
+- **A refused masked view has its status in the audit log.**
+  - Effect: A view that is refused after the read has a second record.
+  - Docs: [Audit log records](https://vcon-server.com/docs/audit-log-records/)
+- **`libvcon` is version 0.1.3.**
+  - Effect: It does what 0.1.2 does. The soname stays `libvcon.so.0.1`.
+  - Do: Nothing. A program that uses it need not be compiled again.
+  - Docs: [libvcon for C](https://vcon-server.com/docs/libvcon/)
+
+### Fixed
+
+- **An MCP message and a file that never have room together get 413, not 503.**
+  - Was: With `url_fetch` on, the answer was `unavailable` with `Retry-After`,
+    and sending it again never helped.
+  - Do: Send such a vCon to `POST /vcons`.
+  - Docs: [too-large](https://vcon-server.com/problems/too-large/)
+- **An MCP client can read a vCon that is larger than its tenant's part.**
+  - Was: One stored under a larger `limits.body` always got 503, since the
+    message that asked for it counted as another request.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: The latest release contains the current security fixes.
+  - Do: Install the latest release.
+  - Docs: [Latest
+    release](https://github.com/NormB/vcon-server/releases/latest)
 
 ## [0.7.5] - 2026-12-28
 
@@ -3387,7 +3441,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.5...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.6...HEAD
+[0.7.6]: https://github.com/NormB/vcon-server/releases/tag/v0.7.6
 [0.7.5]: https://github.com/NormB/vcon-server/releases/tag/v0.7.5
 [0.7.4]: https://github.com/NormB/vcon-server/releases/tag/v0.7.4
 [0.7.3]: https://github.com/NormB/vcon-server/releases/tag/v0.7.3

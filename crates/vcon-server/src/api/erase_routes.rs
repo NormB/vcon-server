@@ -238,7 +238,7 @@ async fn erased(
     request: Request,
 ) -> Result<Erasure, EraseError> {
     let limit = app.limits.inflated;
-    let place = app.bodies.answer(tenant);
+    let place = app.bodies.answer(tenant, None);
     let (read, store, place) = blocking(move || {
         let room = |bytes| place.hold(counted(bytes)).is_ok();
         let read = store.to_erase(Actor::Key(key), uuid, current, request, &room);

@@ -139,7 +139,7 @@ action through MCP is recorded as its HTTP route records it.
 | `create` | a vCon stored (`POST /vcons`) | the tenant's |
 | `replace` | a vCon replaced by a new version (`PUT /vcons/{uuid}`) | the tenant's |
 | `read` | a vCon read (`GET /vcons/{uuid}`) | the tenant's |
-| `read_masked` | a vCon's [masked view](@/docs/http-api.md#masked-view) read, which holds no content (`GET /vcons/{uuid}?view=masked`) | the tenant's |
+| `read_masked` | a vCon's [masked view](@/docs/http-api.md#masked-view) read, which holds no content (`GET /vcons/{uuid}?view=masked`). Since 0.7.6 a view that the server then could not make, or had no room for, has a second record with the status of that refusal | the tenant's |
 | `reveal_parties` | a vCon read as a [reveal](@/docs/audit-logs.md#reveals) of the parties (`GET /vcons/{uuid}?reveal=parties`) | the tenant's |
 | `reveal_subject` | a vCon read as a [reveal](@/docs/audit-logs.md#reveals) of the subject (`GET /vcons/{uuid}?reveal=subject`) | the tenant's |
 | `reveal_dialog` | a vCon read as a [reveal](@/docs/audit-logs.md#reveals) of the dialog (`GET /vcons/{uuid}?reveal=dialog`) | the tenant's |
@@ -153,7 +153,7 @@ action through MCP is recorded as its HTTP route records it.
 | `search_hit` | a vCon a search answered as a hit, under its version; one record each, before the answer is sent | the tenant's |
 | `purge` | a version erased, by the purge sweep (actor `sweep`), or at once by a delete when the period is `0d` | the tenant's |
 | `legal_read` | a read through the legal routes of the latest kept version or of one version (`GET /legal/vcons/{uuid}`, `GET /legal/vcons/{uuid}/versions/{version}`) | the tenant's |
-| `legal_read_masked` | the [masked view](@/docs/http-api.md#masked-view) of that version read through a legal route, which holds no content (`?view=masked` on either legal read route); new in 0.4.8 | the tenant's |
+| `legal_read_masked` | the [masked view](@/docs/http-api.md#masked-view) of that version read through a legal route, which holds no content (`?view=masked` on either legal read route); new in 0.4.8. A refusal after the read is recorded as for `read_masked` | the tenant's |
 | `legal_reveal_parties` | a legal read as a [reveal](@/docs/audit-logs.md#reveals) of the parties (`?reveal=parties` on either legal read route) | the tenant's |
 | `legal_reveal_subject` | a legal read as a [reveal](@/docs/audit-logs.md#reveals) of the subject (`?reveal=subject` on either legal read route) | the tenant's |
 | `legal_reveal_dialog` | a legal read as a [reveal](@/docs/audit-logs.md#reveals) of the dialog (`?reveal=dialog` on either legal read route) | the tenant's |

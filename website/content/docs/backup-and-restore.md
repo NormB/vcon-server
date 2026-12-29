@@ -182,7 +182,8 @@ copy of the key, and a configuration that names it.
 ## Back up every night
 
 This job makes a backup, tests it, and deletes copies that are older than 14 days. If a step fails, it stops
-there and deletes nothing. It is written for systemd:
+there and deletes nothing. The names of its copies end in `-nightly`, so none is that of a copy you make by hand.
+It is written for systemd:
 
 <!-- docs-test: only systemd -->
 ```sh
@@ -191,7 +192,7 @@ sudo tee /usr/local/sbin/vcon-server-backup >/dev/null <<'EOF'
 # Backs up vcon-server's data directory, tests the copy, and deletes old copies.
 set -eu
 dir=/backup/vcon-server
-new=$dir/data-$(date -u +%Y%m%dT%H%M%SZ)
+new=$dir/data-$(date -u +%Y%m%dT%H%M%SZ)-nightly
 config=/etc/vcon-server/vcon-server.toml
 vcon-server backup "$new" --config "$config"
 vcon-server check --restored "$new" --config "$config"

@@ -44,7 +44,7 @@ ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quan
 **Install the [latest release](https://github.com/NormB/vcon-server/releases/latest).
 It contains the current security fixes.**
 
-**Status: 0.7.5 released.** The `vcon` and
+**Status: 0.7.6 released.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,

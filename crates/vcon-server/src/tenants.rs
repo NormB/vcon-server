@@ -126,6 +126,9 @@ pub enum TenantError {
     RolledBack,
     /// The tenant is being removed.
     Closing,
+    /// Another transaction in the catalog database kept the tenant's lock
+    /// row, so the tenant was not removed.
+    Busy,
     /// Only the command line may do this: make an operator key.
     CliOnly,
     /// Scopes a key of its kind, or made by this caller, cannot hold.
@@ -195,6 +198,10 @@ pub enum RegistryError {
 /// blob when a key backend wraps the root. With the master key file as the
 /// root there is none.
 pub(crate) const ROOT_FILE: &str = "registry.key";
+
+/// How long a removal leaves the registry to others before it tries again
+/// for a tenant that is busy.
+const REMOVAL_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
 
 pub(crate) const WRONG_DATABASE_KEY: &str = "the master key is not the one the registry in the \
                                              catalog database was made under";
@@ -917,11 +924,33 @@ impl Tenants {
         *self.hooks.counted.lock().expect("hook") = Some(hook);
     }
 
+    /// Every later removal tries for `patience` when the tenant is busy.
+    #[cfg(all(test, feature = "postgres", feature = "backend-tests"))]
+    pub(crate) fn remove_within(&self, patience: std::time::Duration) {
+        *self.hooks.removal_patience.lock().expect("hook") = Some(patience);
+    }
+
     /// Takes or renews the lease of `job` for `ttl` ([`Registry::lead`]):
     /// true when this process holds it now. The catalogs' clock decides,
     /// never this process's.
     pub(crate) fn lead(&self, job: Job, ttl: std::time::Duration) -> Result<bool, TenantError> {
         self.registry.lead(job, ttl)
+    }
+
+    /// Whether this process may work on the catalogs
+    /// ([`Registry::keep_lock`]).
+    pub(crate) fn keep_lock(&self) -> bool {
+        self.registry.keep_lock()
+    }
+
+    /// Finds out whether it still may ([`Registry::probe_lock`]).
+    pub(crate) fn probe_lock(&self) {
+        self.registry.probe_lock();
+    }
+
+    /// How many times it lost that right ([`Registry::lock_losses`]).
+    pub(crate) fn lock_losses(&self) -> Option<u64> {
+        self.registry.lock_losses()
     }
 
     /// Gives up the lease of `job` when this process holds it
@@ -1346,23 +1375,24 @@ impl Tenants {
             }
         }
         {
-            let mut tx = self.registry.immediate()?;
-            // Another server on the database may have stored a vCon or
-            // placed a hold since the drain, which is this process's alone.
-            if let Some(error) = tx.close_tenant(id, removal)? {
-                self.record(&mut tx, &entry(409))?;
-                commit(tx)?;
-                return Err(error);
+            let until = std::time::Instant::now() + self.removal_patience();
+            loop {
+                match self.remove_row(id, removal, &entry) {
+                    // The registry's lock is free meanwhile, for the
+                    // changes of every other tenant.
+                    Err(TenantError::Busy) if std::time::Instant::now() < until => {
+                        std::thread::sleep(REMOVAL_PAUSE);
+                    }
+                    Err(TenantError::Busy) => {
+                        self.record_alone(&entry(503))?;
+                        return Err(TenantError::Busy);
+                    }
+                    done => {
+                        done?;
+                        break;
+                    }
+                }
             }
-            tx.delete_tenant(id, nanos(self.clock.now()))?;
-            // A membership, a setting, a limit and a session are in a
-            // tenant: none outlives its tenant.
-            tx.delete_memberships_in(id)?;
-            tx.delete_settings_in(id)?;
-            tx.delete_limits_in(id)?;
-            tx.delete_sessions_in(id)?;
-            self.record(&mut tx, &entry(204))?;
-            commit(tx)?;
         }
         self.forget_limits(id);
         // The removal stands with its commit. The Store is closed before
@@ -1372,6 +1402,43 @@ impl Tenants {
         let _ = self.space.remove(id);
         self.stores().remove(&id);
         Ok(())
+    }
+
+    /// The transaction that removes the tenant's row, and all of the
+    /// registry that is in the tenant. [`TenantError::Busy`], with nothing
+    /// done, when another transaction is at the tenant's catalog.
+    fn remove_row(
+        &self,
+        id: TenantId,
+        removal: Removal,
+        entry: &impl Fn(u16) -> Entry,
+    ) -> Result<(), TenantError> {
+        let mut tx = self.registry.immediate()?;
+        // Another server on the database may have stored a vCon or placed a
+        // hold since the drain, which is this process's alone.
+        if let Some(error) = tx.close_tenant(id, removal)? {
+            self.record(&mut tx, &entry(409))?;
+            commit(tx)?;
+            return Err(error);
+        }
+        tx.delete_tenant(id, nanos(self.clock.now()))?;
+        // A membership, a setting, a limit and a session are in a tenant:
+        // none outlives its tenant.
+        tx.delete_memberships_in(id)?;
+        tx.delete_settings_in(id)?;
+        tx.delete_limits_in(id)?;
+        tx.delete_sessions_in(id)?;
+        self.record(&mut tx, &entry(204))?;
+        commit(tx)
+    }
+
+    /// How long a removal tries for a tenant that is busy.
+    fn removal_patience(&self) -> std::time::Duration {
+        #[cfg(test)]
+        if let Some(patience) = *self.hooks.removal_patience.lock().expect("hook") {
+            return patience;
+        }
+        crate::holds::PATIENCE
     }
 
     /// The tenant's Store, shared by every request to it.
@@ -1915,6 +1982,9 @@ mod tests {
         /// Runs once, in a removal, between the count of what the tenant
         /// keeps and the transaction that removes its row.
         pub(super) counted: Mutex<Option<CreateHook>>,
+        /// How long a removal tries for a busy tenant, in place of
+        /// `holds::PATIENCE`.
+        pub(super) removal_patience: Mutex<Option<std::time::Duration>>,
         /// Runs once, as `store` opens a tenant's Store.
         pub(super) opening: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         /// Stops a key rotation, as a failure, after this step.

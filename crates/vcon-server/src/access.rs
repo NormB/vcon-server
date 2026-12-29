@@ -838,6 +838,25 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_token_says_what_is_wrong_with_it() {
+        for (refusal, says) in [
+            (AuthError::Missing, "no Authorization"),
+            (AuthError::Forbidden(Scope::Legal), "legal"),
+            (AuthError::Malformed, "Bearer"),
+            (AuthError::Unknown, "no key"),
+            (AuthError::Revoked, "revoked"),
+            (AuthError::Expired, "expired"),
+            (AuthError::Io, "could not be read"),
+        ] {
+            let text = refusal.to_string();
+            assert!(
+                text.contains(says),
+                "{refusal:?} is told apart by {says:?}: {text:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_scope_is_found_by_its_exact_name() {
         for scope in Scope::ALL {
             assert_eq!(Scope::named(scope.name()), Some(scope), "{scope:?}");

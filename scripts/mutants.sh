@@ -148,8 +148,9 @@ limit_memory() {
 # group, or of one shard of it when SHARD is not empty. The order is fixed,
 # so a shard holds the same mutants on every run of one tree. What no test
 # build here compiles is left out, since its mutants could never be caught:
-# the Kani proofs (proofs.rs), the tests against live services (live.rs) and
-# the code for OpenSSL, which a build has in place of AWS-LC.
+# the Kani proofs (proofs.rs), the tests against live services (live.rs), and
+# what a build has in place of AWS-LC, the code for OpenSSL and the hashes of
+# a build with neither.
 command_of() {
   local which="$2" file
   group "$1"
@@ -158,7 +159,7 @@ command_of() {
   for file in "${files[@]}"; do
     cmd+=(--file "$file")
   done
-  cmd+=(--exclude '**/proofs.rs' --exclude '**/live.rs' --exclude '**/crypto/openssl.rs')
+  cmd+=(--exclude '**/proofs.rs' --exclude '**/live.rs' --exclude '**/crypto/openssl.rs' --exclude '**/crypto/hashes.rs')
   if [ -n "$which" ]; then
     shard "$which"
     cmd+=(--shard "$which")

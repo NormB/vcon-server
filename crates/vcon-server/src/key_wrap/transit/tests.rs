@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use super::{ANSWER_LIMIT, ERROR_TEXT_LIMIT, Transit, service_text};
 use crate::config::TransitSettings;
 use crate::envelope::Key;
+use crate::envelope::tests::{allow_no_locked_memory, in_a_process_of_its_own, is_child};
 use crate::ids::TenantId;
 use crate::key_wrap::blob::{BackendKind, Blob, WrapRef};
 use crate::key_wrap::{Backend as _, WrapContext, WrapError};
@@ -384,6 +385,37 @@ fn an_answer_with_no_key_or_a_key_of_another_size_is_refused() {
             );
         }
     }
+}
+
+/// The operator raises the lock limit then. A key called damaged would send
+/// them to a backup.
+#[test]
+fn mlock_an_unwrapped_key_that_cannot_be_locked_is_not_called_damaged() {
+    in_a_process_of_its_own("key_wrap::transit::tests::child_unwraps_with_no_right_to_lock");
+}
+
+#[test]
+fn child_unwraps_with_no_right_to_lock() {
+    if !is_child() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("dir");
+    // 32 zero bytes in base64: a good answer.
+    let s = stub(vec![ok(&format!(
+        r#"{{"plaintext":"{}="}}"#,
+        "A".repeat(43)
+    ))]);
+    let transit = client(dir.path(), &s.address, Duration::from_secs(5));
+    allow_no_locked_memory();
+    let result = transit.unwrap(WrapContext::Tenant(TENANT), &blob("vault:v1:abc"));
+    assert!(
+        only_body(&s).contains("vault:v1:abc"),
+        "the engine was asked, and gave the key"
+    );
+    assert!(
+        matches!(&result, Err(WrapError::Memory(e)) if e.raw_os_error() == Some(libc::EPERM)),
+        "the page of the key could not be locked: {result:?}"
+    );
 }
 
 #[test]

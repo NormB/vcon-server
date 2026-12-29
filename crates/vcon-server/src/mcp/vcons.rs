@@ -247,9 +247,16 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
             .tenant_limits(tenant)
             .await
             .map_err(Outcome::Refused)?;
-        let warnings = api::check_stored(&server.app, tenant, limits, body.clone(), &found)
-            .await
-            .map_err(Outcome::Refused)?;
+        let warnings = api::check_stored(
+            &server.app,
+            tenant,
+            limits,
+            body.clone(),
+            &found,
+            server.message.as_ref(),
+        )
+        .await
+        .map_err(Outcome::Refused)?;
         found.warnings.extend(warnings);
         // Store records its own outcome; the inspection comes back for the
         // result.
@@ -325,9 +332,16 @@ fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<
             .tenant_limits(tenant)
             .await
             .map_err(Outcome::Refused)?;
-        let warnings = api::check_stored(&server.app, tenant, limits, body.clone(), &found)
-            .await
-            .map_err(Outcome::Refused)?;
+        let warnings = api::check_stored(
+            &server.app,
+            tenant,
+            limits,
+            body.clone(),
+            &found,
+            server.message.as_ref(),
+        )
+        .await
+        .map_err(Outcome::Refused)?;
         found.warnings.extend(warnings);
         let (replaced, found, signer) = api::blocking(move || {
             let replaced =

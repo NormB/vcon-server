@@ -13,9 +13,19 @@ impl Store {
     /// transaction, and returns how many it rewrapped; 0 means none is left.
     /// Each rewrap is counted against `new`, and refused at its wrap limit.
     pub fn rewrap(&self, new: &Key, limit: usize) -> Result<usize, StoreError> {
-        let old = self.tenant_key.id();
+        self.rewrap_between(&self.tenant_key, new, limit)
+    }
+
+    /// [`Store::rewrap`] the other way round: the data keys still wrapped
+    /// under `old` are wrapped under this Store's tenant key, for a catalog
+    /// that is under it already.
+    pub(crate) fn rewrap_from(&self, old: &Key, limit: usize) -> Result<usize, StoreError> {
+        self.rewrap_between(old, &self.tenant_key, limit)
+    }
+
+    fn rewrap_between(&self, old: &Key, new: &Key, limit: usize) -> Result<usize, StoreError> {
         let mut tx = self.catalog.immediate()?;
-        let rows = tx.wrapped_under(old, limit)?;
+        let rows = tx.wrapped_under(old.id(), limit)?;
         let after = tx.wraps(new.id())?.saturating_add(rows.len() as u64);
         if !rows.is_empty() && envelope::wrap_limit(after - 1) == WrapLimit::Refuse {
             return Err(StoreError::LimitReached);
@@ -32,8 +42,7 @@ impl Store {
                 uuid: row.uuid,
                 version: row.version,
             };
-            let rewrapped =
-                envelope::rewrap(&self.tenant_key, new, &ctx, &row.wrapped).map_err(key_failed)?;
+            let rewrapped = envelope::rewrap(old, new, &ctx, &row.wrapped).map_err(key_failed)?;
             tx.set_wrapped(row.version, new.id(), &rewrapped)?;
             tx.add_wrap(new.id())?;
         }

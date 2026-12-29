@@ -162,3 +162,30 @@ pub(crate) fn is_one_item(der: &[u8]) -> bool {
     };
     der.len() == head + len
 }
+
+#[cfg(all(test, any(feature = "aws-lc", feature = "openssl")))]
+mod tests {
+    use super::is_one_item;
+
+    /// DER writes a length below 128 in one byte, one below 256 in two and
+    /// one below 65,536 in three.
+    #[test]
+    fn a_key_is_one_der_item_whatever_its_length() {
+        for (head, length) in [
+            (vec![0x30, 0], 0),
+            (vec![0x30, 0x7f], 127),
+            (vec![0x30, 0x81, 0x80], 128),
+            (vec![0x30, 0x81, 0xff], 255),
+            (vec![0x30, 0x82, 0x01, 0x00], 256),
+            (vec![0x30, 0x82, 0x04, 0xbe], 1214),
+        ] {
+            let mut der = head;
+            der.resize(der.len() + length, 0);
+            assert!(is_one_item(&der), "an item of {length} bytes");
+            der.push(0);
+            assert!(!is_one_item(&der), "a byte after {length}");
+            der.truncate(der.len() - 2);
+            assert!(!is_one_item(&der), "a byte less than {length}");
+        }
+    }
+}

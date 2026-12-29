@@ -96,6 +96,7 @@ pub mod metrics;
 pub(crate) mod perf_inputs;
 pub mod plain_http;
 pub mod query;
+pub(crate) mod ready;
 pub mod recording_law;
 pub mod retention;
 pub mod reveal;

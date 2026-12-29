@@ -37,7 +37,8 @@ Then it is not about the length:
 - **So many small values** that the server would need more than 64 MiB of memory for
   them, for example a list of a million numbers. This limit is fixed. Put the list
   into a file and name its address in the vCon, or put it into a `body` as text.
-- **A message to `POST /mcp`** that would need more memory than your [tenant](@/docs/glossary.md#tenant) may use.
+- **A message to `POST /mcp`** that would need more memory than your [tenant](@/docs/glossary.md#tenant) may use,
+  alone or with a file that the vCon refers to by `url`.
   Send the vCon to `POST /vcons` instead.
 
 ### 2. A recording is inside the vCon

@@ -77,6 +77,9 @@ fn each_oaep_hash_unwraps_its_own_alone() {
     let public = OaepPublicEncryptingKey::new(private.public_key()).expect("a key for OAEP");
     let pkcs8 = private.as_der().expect("PKCS #8 DER");
     let key = RsaOaepKey::from_pkcs8(pkcs8.as_ref()).expect("a 2048-bit key");
+    for alg in ["RSA1_5", "RSA-OAEP-512", "ECDH-ES", ""] {
+        assert!(!key.takes(alg), "{alg:?} is not for this key");
+    }
     for (hash, own, other) in [
         (&OAEP_SHA1_MGF1SHA1, "RSA-OAEP", "RSA-OAEP-256"),
         (&OAEP_SHA256_MGF1SHA256, "RSA-OAEP-256", "RSA-OAEP"),
@@ -427,5 +430,61 @@ fn open_refuses_an_unsigned_vcon_inside_and_another_uuid() {
             Some(OpenError::Rejected(_))
         ),
         "a plaintext that is no vCon is refused as the reader refuses it"
+    );
+}
+
+#[test]
+fn a_plaintext_that_inflates_past_the_limit_is_told_from_a_broken_one() {
+    use std::io::Write as _;
+    let (alice, to_alice) = recipient();
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(&[b' '; 1 << 17]).expect("compress");
+    let large = sealed(&gz.finish().expect("finish"), &to_alice);
+    let content = A256CbcHs512::new();
+    let within = |jwe: &[u8], limit: u64| {
+        let contents = [&content as &dyn ContentDecrypter];
+        decrypt(jwe, &alice, &contents, &Limits::new(limit)).map(|plaintext| plaintext.len())
+    };
+    assert_eq!(within(&large, 1 << 17), Ok(1 << 17), "just enough");
+    assert_eq!(
+        within(&large, (1 << 17) - 1),
+        Err(DecryptError::TooLarge),
+        "the caller may raise the limit"
+    );
+    assert_eq!(
+        within(&sealed(&[0x1f, 0x8b, 0], &to_alice), 1 << 17),
+        Err(DecryptError::BadGzip),
+        "no limit helps here"
+    );
+}
+
+#[test]
+fn a_vcon_that_was_not_opened_says_why() {
+    for (error, says) in [
+        (DecryptError::NotEncrypted, "not a JWE"),
+        (
+            DecryptError::TooManyRecipients(65),
+            "65 recipients, and at most 64",
+        ),
+        (DecryptError::MalformedCrit, "crit is not as RFC 7516"),
+        (
+            DecryptError::TooManyCritNames(17),
+            "17 names, and at most 16",
+        ),
+        (DecryptError::UnknownCrit, "extension"),
+        (DecryptError::NoRecipient, "no recipient"),
+        (DecryptError::UnsupportedEnc, "enc"),
+        (DecryptError::NotAuthentic, "not authentic"),
+        (DecryptError::BadGzip, "gzip"),
+        (DecryptError::TooLarge, "limit"),
+    ] {
+        for text in [error.to_string(), OpenError::Decrypt(error).to_string()] {
+            assert!(text.contains(says), "{error:?} says {says:?}: {text:?}");
+        }
+    }
+    let refused = OpenError::Rejected(Rejection::UuidMismatch).to_string();
+    assert!(
+        refused.contains("UuidMismatch"),
+        "the vCon inside: {refused}"
     );
 }

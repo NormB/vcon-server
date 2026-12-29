@@ -79,6 +79,7 @@ crates/
         ├── tls.rs         the one TLS crypto provider, X25519MLKEM768 first
         ├── datadir.rs     who may use the data directory at once
         ├── serve.rs       the server and its purge sweep
+        ├── ready.rs       tells systemd that the server serves
         ├── fs.rs, clock.rs  the filesystem and the clock, behind interfaces for tests
         ├── ids.rs         tenant, version and key ids
         ├── plain_http.rs  the one rule for allow_http: this machine only, with a warning at each start
@@ -731,8 +732,7 @@ make that change, and ask which test should have failed. Then one of
 three is true. A test is missing: write it, see it fail on the mutant,
 and the mutant is caught from then on. The mutant is equivalent, a change
 that alters no answer (a bound no input reaches): leave it, or leave it
-out by an `exclude_re` line that says why in `.cargo/mutants.toml`, a file
-you make with the first such line. Or
+out by an `exclude_re` line that says why in `.cargo/mutants.toml`. Or
 the tests that would catch it are not the ones that judged it, which is
 the first limit below.
 
@@ -752,8 +752,9 @@ What the list does not say:
   makes the tests run more than five times their usual time is counted as
   timed out, and listed apart.
 - The request pipeline (`api.rs`), the store, the catalogs and the rest of
-  `tenants/` are not mutated. The Kani proofs (`proofs.rs`) are left out:
-  no test build compiles them.
+  `tenants/` are not mutated. The Kani proofs (`proofs.rs`), and what
+  `vcon` has in place of AWS-LC (`crypto/openssl.rs`, `crypto/hashes.rs`),
+  are left out: no test build of the run compiles them.
 
 ## Code style
 
@@ -2424,7 +2425,7 @@ publish job gives its output to `gh release create --notes-file`. Before
 a tag, see the text a release will have:
 
 ```sh
-python3 -I scripts/release_notes.py 0.7.5 --repo NormB/vcon-server
+python3 -I scripts/release_notes.py 0.7.6 --repo NormB/vcon-server
 ```
 
 `scripts/test_release_notes.py` tests the script, and that the workflow

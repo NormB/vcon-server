@@ -531,6 +531,9 @@ impl fmt::Display for CommandError {
                      was put back from an older copy; vcon-server check names it"
                 }
                 TenantError::Closing => "the tenant is being removed",
+                TenantError::Busy => {
+                    "a transaction in the catalog database kept the tenant busy, so it was not removed; run the command again"
+                }
                 TenantError::CliOnly => "only the command line may do this",
                 TenantError::BadSetting(_) => {
                     "a setting's name or value is not one the tenant may set"
@@ -3947,6 +3950,7 @@ mod tests {
                 TenantError::AuditFailed => "audit record",
                 TenantError::RolledBack => "older copy",
                 TenantError::Closing => "being removed",
+                TenantError::Busy => "kept the tenant busy",
                 TenantError::CliOnly => "command line",
                 TenantError::BadScopes => "scopes",
                 TenantError::BadExpiry => "1 to 365 days",
@@ -4702,6 +4706,7 @@ mod tests {
             TenantError::LimitReached,
             TenantError::AuditFailed,
             TenantError::Closing,
+            TenantError::Busy,
             TenantError::CliOnly,
             TenantError::BadScopes,
             TenantError::BadExpiry,

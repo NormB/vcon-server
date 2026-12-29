@@ -943,6 +943,18 @@ pub trait Registry: Send + Sync {
     /// Gives up the lease of `job` when this process holds it, so another
     /// server may take it at once; another's lease is left as it is.
     fn step_down(&self, job: Job) -> Result<(), TenantError>;
+    /// Whether this process still has the right to work on the catalogs: a
+    /// lock that a database keeps can be lost, and is asked for again here.
+    /// The data directory's lock is a file this process keeps open.
+    fn keep_lock(&self) -> bool {
+        true
+    }
+    /// Finds out whether a lock kept elsewhere is still there.
+    fn probe_lock(&self) {}
+    /// How many times such a lock was lost; None where it cannot be.
+    fn lock_losses(&self) -> Option<u64> {
+        None
+    }
     /// Makes the `nth` commit from now fail as `how` says.
     #[cfg(test)]
     fn fail_commit(&self, nth: usize, how: CommitError);
@@ -976,6 +988,9 @@ pub trait RegistryTx {
     /// the removal. The caller has counted already
     /// ([`crate::store::Store::counts`]); a registry that one process
     /// writes, which has drained the tenant, has nothing to add to that.
+    /// [`TenantError::Busy`] when another transaction keeps the tenant's
+    /// writers' place: this one is then to be dropped, since it holds up
+    /// every other change of the registry, and the removal tried again.
     fn close_tenant(
         &mut self,
         id: TenantId,

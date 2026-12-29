@@ -36,6 +36,7 @@ use std::path::Path;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use time::OffsetDateTime;
 use tokio_postgres::error::{DbError, Severity};
@@ -44,7 +45,7 @@ use tokio_postgres::{Client, Row};
 use uuid::Uuid;
 
 use super::connect::{Connector, Purpose, with_causes};
-use super::pool::{Lease, Pool, must_drop};
+use super::pool::{Lease, Pool, PoolError, must_drop};
 use super::schema;
 use super::secrets::Secrets;
 use crate::audit::{self, Action, AuditError, Entry};
@@ -78,7 +79,7 @@ pub(super) type Param<'a> = (&'a (dyn ToSql + Sync), Type);
 pub(crate) struct Database {
     // Dropped first: the lease and the pool close their connections while
     // the runtime that drives them is still there.
-    lock: std::sync::Mutex<Option<Lease>>,
+    lock: std::sync::Mutex<Lock>,
     pool: Pool,
     runtime: OwnRuntime,
     /// The server the lock's connection reached, as a log line names it.
@@ -92,6 +93,8 @@ pub(crate) struct Database {
     /// The work this process does with the database: a server, a command
     /// beside servers, or a command alone.
     holds: schema::Holds,
+    /// How many times the lock was lost.
+    losses: std::sync::atomic::AtomicU64,
     /// In tests, how many times a call waited on the database: the round
     /// trips, since each wait sends one batch and reads its answer.
     #[cfg(test)]
@@ -105,6 +108,30 @@ impl std::fmt::Debug for Database {
             .finish_non_exhaustive()
     }
 }
+
+/// What became of the locks a process took on the database.
+enum Lock {
+    /// The connection that holds them. PostgreSQL gives them up when its
+    /// session ends: a restart or a failover ends it, or an operator.
+    Held(Arc<Lease>),
+    /// Its session ended, and the locks with it.
+    Lost {
+        /// When they were last asked for again.
+        tried: Instant,
+        /// Why they were not given then.
+        why: String,
+    },
+    /// The process ends, and gave them up itself.
+    GivenUp,
+}
+
+/// How long a server that lost its lock refuses work before it asks for the
+/// lock again.
+const LOCK_RETRY: Duration = Duration::from_secs(1);
+
+/// How long the connection that holds the lock, or a new one, may take to
+/// answer.
+const LOCK_ANSWER: Duration = Duration::from_secs(5);
 
 /// The database's runtime, ended without waiting when it is dropped. A
 /// `tokio::runtime::Runtime` dropped where a runtime is entered panics,
@@ -174,13 +201,14 @@ impl Database {
         let server = lock.server().to_string();
         let unsupported = lock.server().unsupported();
         Ok(Arc::new(Database {
-            lock: std::sync::Mutex::new(Some(lock)),
+            lock: std::sync::Mutex::new(Lock::Held(Arc::new(lock))),
             pool,
             runtime,
             server,
             unsupported,
             holder: super::lease::new_holder(),
             holds,
+            losses: std::sync::atomic::AtomicU64::new(0),
             #[cfg(test)]
             trips: std::sync::atomic::AtomicUsize::new(0),
         }))
@@ -224,17 +252,15 @@ impl Database {
     /// second call does nothing. The connection that held the lock goes
     /// back to the pool.
     pub(crate) fn give_up_lock(&self) {
-        let held = self
-            .lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        if let Some(mut lock) = held {
+        let held = std::mem::replace(&mut *self.locked(), Lock::GivenUp);
+        if let Lock::Held(mut lock) = held {
             let unlocked = self.runtime.block_on(
                 lock.client()
                     .batch_execute("SELECT pg_advisory_unlock_all()"),
             );
-            if unlocked.is_err() {
+            if unlocked.is_err()
+                && let Some(lock) = Arc::get_mut(&mut lock)
+            {
                 // No answer: the lock goes when the server closes the
                 // session, and the connection is not used again.
                 lock.discard();
@@ -242,10 +268,172 @@ impl Database {
         }
     }
 
-    /// A connection from the pool. Taking one that waits unused sends
+    fn locked(&self) -> std::sync::MutexGuard<'_, Lock> {
+        self.lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether this process may work on the database: it holds its locks
+    /// there, or gave them up itself. While it does, this sends nothing.
+    ///
+    /// A server whose lock was lost asks for it again here, at most once
+    /// each [`LOCK_RETRY`], and works on when it gets it. It does not while
+    /// a command that runs alone has the database, such as a rotation or a
+    /// migration, nor on a schema that a migration has changed. A command
+    /// that lost its locks has no right to go on: another may have changed
+    /// what it read.
+    pub(crate) fn keep_lock(&self) -> bool {
+        self.lock_kept().is_some()
+    }
+
+    /// [`Database::keep_lock`], with [`Pool::emptied`] as it is while the
+    /// lock is held: the pool is emptied with `lock` taken only, so a
+    /// connection got since then belongs to this lock and to no earlier one.
+    fn lock_kept(&self) -> Option<u64> {
+        let mut lock = self.locked();
+        let known = match &*lock {
+            Lock::GivenUp => Some(true),
+            Lock::Held(lease) => (!lease.client().is_closed()).then_some(true),
+            Lock::Lost { tried, .. } => (tried.elapsed() < LOCK_RETRY).then_some(false),
+        };
+        known
+            .unwrap_or_else(|| self.take_lock_again(&mut lock))
+            .then(|| self.pool.emptied())
+    }
+
+    /// Asks the connection that holds the lock for an answer, and treats it
+    /// as closed when none comes: a peer that is gone without a word would
+    /// otherwise be noticed only when TCP gives up, hours later.
+    pub(crate) fn probe_lock(&self) {
+        let held = match &*self.locked() {
+            Lock::Held(lease) => Some(lease.clone()),
+            Lock::Lost { .. } | Lock::GivenUp => None,
+        };
+        let Some(held) = held else {
+            self.keep_lock();
+            return;
+        };
+        let answered = self.runtime.block_on(async {
+            tokio::time::timeout(LOCK_ANSWER, held.client().batch_execute("SELECT 1")).await
+        });
+        if matches!(answered, Ok(Ok(()))) {
+            return;
+        }
+        let mut lock = self.locked();
+        // Another thread may have found it closed meanwhile.
+        if matches!(&*lock, Lock::Held(now) if Arc::ptr_eq(now, &held)) {
+            drop(held);
+            self.take_lock_again(&mut lock);
+        }
+    }
+
+    /// How many times this process lost its locks.
+    pub(crate) fn lock_losses(&self) -> u64 {
+        self.losses.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Asks for the locks of a server again, on a new connection, and says
+    /// in the log what changed.
+    fn take_lock_again(&self, lock: &mut Lock) -> bool {
+        // Before the old connection gives its place back: one that waits for
+        // the place is then refused and hands it on, and the new connection
+        // has it. Each new one is checked against the schema as it is now.
+        self.pool.empty();
+        let before = std::mem::replace(
+            lock,
+            Lock::Lost {
+                tried: Instant::now(),
+                why: String::new(),
+            },
+        );
+        let told = match before {
+            Lock::Lost { why, .. } => why,
+            Lock::GivenUp => String::new(),
+            Lock::Held(ended) => {
+                // Its place in the pool is free for the new connection.
+                drop(ended);
+                self.losses
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                tracing::warn!(
+                    catalog = %self.server,
+                    "the connection that held this process's lock on the catalog database ended, \
+                     and the lock with it"
+                );
+                String::new()
+            }
+        };
+        let taken = match self.holds {
+            schema::Holds::Serve => self.lock_anew(),
+            schema::Holds::Beside | schema::Holds::Alone => {
+                Err("a command does not go on without its lock: run it again".to_owned())
+            }
+        };
+        match taken {
+            Ok(lease) => {
+                *lock = Lock::Held(Arc::new(lease));
+                tracing::info!(
+                    catalog = %self.server,
+                    "this server holds its lock on the catalog database again; if a key was \
+                     rotated meanwhile, restart this server"
+                );
+                true
+            }
+            Err(why) => {
+                if why != told {
+                    tracing::warn!(
+                        catalog = %self.server,
+                        "without its lock this process does nothing on the catalog database: {why}"
+                    );
+                }
+                *lock = Lock::Lost {
+                    tried: Instant::now(),
+                    why,
+                };
+                false
+            }
+        }
+    }
+
+    /// A new connection with this process's locks, from the emptied pool.
+    fn lock_anew(&self) -> Result<Lease, String> {
+        self.runtime.block_on(async {
+            let mut lease = self.pool.get().await.map_err(|e| e.to_string())?;
+            // The database answers here, so what waits on an older connection
+            // waits for nothing, or works where a command may be at work. If
+            // it does not answer, it may only be slow: they go on waiting.
+            self.pool.close_older();
+            let taken = tokio::time::timeout(
+                LOCK_ANSWER,
+                schema::take_locks_for(lease.client(), self.holds),
+            )
+            .await
+            .unwrap_or_else(|_| Err("the database does not answer".to_owned()));
+            if let Err(why) = taken {
+                lease.discard();
+                return Err(why);
+            }
+            Ok(lease)
+        })
+    }
+
+    /// A connection from the pool, for a process that holds its locks
+    /// ([`Database::keep_lock`]). Taking one that waits unused sends
     /// nothing, so it is not a round trip.
     pub(super) fn lease(&self) -> Result<Lease, StoreError> {
-        self.runtime.handle().block_on(self.pool.get()).map_err(io)
+        let lost = || {
+            if crate::holds::may_refuse() {
+                StoreError::Busy
+            } else {
+                StoreError::Io
+            }
+        };
+        let emptied = self.lock_kept().ok_or_else(lost)?;
+        let lease = self.runtime.handle().block_on(self.pool.get_since(emptied));
+        lease.map_err(|e| match e {
+            PoolError::Emptied => lost(),
+            PoolError::Busy { .. } | PoolError::Connect(_) => StoreError::Io,
+        })
     }
 
     /// In tests, the round trips so far.
@@ -1608,7 +1796,8 @@ impl<'a> PgTx<'a> {
         self.query_checked(sql, params).map_err(io)
     }
 
-    fn query_checked(
+    /// [`PgTx::query`], with the database's own error.
+    pub(super) fn query_checked(
         &self,
         sql: &str,
         params: &[Param<'_>],

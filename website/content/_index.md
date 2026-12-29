@@ -50,7 +50,7 @@ body = "A program, a person in the browser, or an AI agent. Each request is writ
 # documentation shows the same cards.
 [[extra.start]]
 title = "Install"
-body = "Download the release and check it. The 0.7.5 binaries need glibc 2.34 or later, such as Debian 12 or Ubuntu 22.04, on x86_64 or aarch64."
+body = "Download the release and check it. The 0.7.6 binaries need glibc 2.34 or later, such as Debian 12 or Ubuntu 22.04, on x86_64 or aarch64."
 link = "@/docs/install.md"
 link_text = "Install"
 
@@ -175,7 +175,7 @@ The opt-in [CNSA 2.0 profile](@/docs/cnsa2-tls.md) uses ML-KEM-1024 alone.
 
 ## What works today
 
-> **Status: 0.7.5 released.** Everything on this page works, and so do the
+> **Status: 0.7.6 released.** Everything on this page works, and so do the
 > console, the terminal UI and the tools for AI agents.
 > [What is built](@/docs/status.md) lists all of it, and
 > [the 1.0 checklist](@/docs/production-checklist.md) what is left to do before

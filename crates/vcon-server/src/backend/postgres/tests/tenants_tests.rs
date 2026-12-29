@@ -350,10 +350,19 @@ mod on_a_server {
         found.uuid
     }
 
-    /// Ends the session that holds the server's lock, as a failover ends it,
-    /// and rotates the key of `tenant` with a command that then has the
-    /// database to itself. The server's other connections go on.
-    fn rotate_beside_the_server(w: &World, tenant: TenantId) -> (Catalogs, Tenants) {
+    /// Waits until `server` has noticed that its lock was lost and has it
+    /// again.
+    fn locked_again(server: &Tenants) {
+        let deadline = std::time::Instant::now() + crate::live_deadline::LIVE_DEADLINE;
+        while !(server.keep_lock() && server.lock_losses() > Some(0)) {
+            assert!(std::time::Instant::now() < deadline, "it has its lock");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// Ends the session that holds the server's lock, as a failover ends it.
+    /// The server's other connections go on.
+    fn end_the_lock_s_session(w: &World) {
         let ended = wait(async {
             let admin = w.db.admin().await;
             admin
@@ -368,6 +377,13 @@ mod on_a_server {
                 .get::<_, i64>(0)
         });
         assert_eq!(ended, 1, "the one connection that held a lock");
+    }
+
+    /// Ends the session of the server's lock ([`end_the_lock_s_session`]) and
+    /// rotates the key of `tenant` with a command that then has the database
+    /// to itself.
+    fn rotate_beside_the_server(w: &World, tenant: TenantId) -> (Catalogs, Tenants) {
+        end_the_lock_s_session(w);
         let (catalogs, objects) = w.places(Sharing::Alone);
         let command = Tenants::open_in(
             &w.data(),
@@ -549,6 +565,31 @@ mod on_a_server {
             "the vCon reads under the new key"
         );
         stop((catalogs, command));
+
+        // With the command gone the server has its lock again. The Store it
+        // opened before has the old key still.
+        locked_again(&server);
+        assert!(
+            matches!(
+                store.create(&who, &found, &body),
+                Err(crate::store::StoreError::Io)
+            ),
+            "the catalog names another key"
+        );
+        assert_eq!(w.rows(id, "version"), 1, "nothing was added after it");
+    }
+
+    #[test]
+    fn a_server_serves_on_after_its_lock_s_session_ended() {
+        let w = world();
+        let (_catalogs, server) = w.serve();
+        let id = server.create(Actor::Cli, "acme", None).expect("makes");
+        store_one(&server, id, 1);
+        end_the_lock_s_session(&w);
+        locked_again(&server);
+        assert_eq!(server.lock_losses(), Some(1), "one loss is counted");
+        store_one(&server, id, 2);
+        assert_eq!(w.rows(id, "version"), 2, "both are kept");
     }
 
     /// An erasure destroys every other version of its vCon. One that ended
@@ -875,6 +916,88 @@ mod on_a_server {
             .expect("the command line may");
         assert_eq!(names(&first), Vec::<String>::new(), "no tenant");
         assert_eq!(w.rows(id, "version"), 0, "and no version");
+    }
+
+    /// Runs `beside` while another transaction holds the lock row of
+    /// `tenant` and `tenants` removes that tenant; then the row is let go.
+    /// Answers how the removal ended.
+    fn removed_while_busy(
+        w: &World,
+        tenants: &Tenants,
+        tenant: TenantId,
+        beside: impl FnOnce(),
+    ) -> Result<(), TenantError> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let holder = runtime.block_on(w.db.app());
+        let (hook, paused) = pause();
+        tenants.between_removal(Box::new(move |_| hook()));
+        std::thread::scope(|s| {
+            let removing = s.spawn(|| tenants.remove(Actor::Cli, tenant, Removal::Empty));
+            paused.wait();
+            runtime
+                .block_on(holder.batch_execute(&format!(
+                    "BEGIN; SET LOCAL vcon.tenant = '{tenant}'; \
+                     SELECT 1 FROM vcon.tenant_lock WHERE tenant = '\\x{tenant}' FOR UPDATE"
+                )))
+                .expect("the tenant's lock row is held");
+            paused.release();
+            beside();
+            let let_go = runtime.block_on(holder.batch_execute("COMMIT"));
+            let removed = removing.join().expect("the removal ends");
+            let_go.expect("the row is let go");
+            removed
+        })
+    }
+
+    /// It lets go of the registry between its tries.
+    #[test]
+    fn a_removal_that_waits_for_a_busy_tenant_holds_up_no_other_change() {
+        let w = world();
+        let (_serving, tenants) = w.serve();
+        let busy = tenants.create(Actor::Cli, "busy", None).expect("a tenant");
+        let ended = removed_while_busy(&w, &tenants, busy, || {
+            for name in ["beta", "gamma", "delta"] {
+                let began = std::time::Instant::now();
+                tenants
+                    .create(Actor::Cli, name, None)
+                    .expect("made while the removal waits");
+                assert!(
+                    began.elapsed() < crate::config::POSTGRES_LOCK_TIMEOUT / 2,
+                    "{name} waited {:?}",
+                    began.elapsed()
+                );
+            }
+            assert!(
+                names(&tenants).contains(&"busy".to_owned()),
+                "the removal waits still"
+            );
+        });
+        assert_eq!(ended, Ok(()), "removed once the row is free");
+        assert_eq!(
+            names(&tenants),
+            ["beta", "delta", "gamma"],
+            "the others stay"
+        );
+        assert_eq!(w.rows(busy, "tenant_lock"), 0, "and its catalog with it");
+    }
+
+    #[test]
+    fn a_removal_of_a_tenant_that_stays_busy_gives_up_and_leaves_it_served() {
+        let w = world();
+        let (_serving, tenants) = w.serve();
+        let busy = tenants.create(Actor::Cli, "busy", None).expect("a tenant");
+        tenants.remove_within(std::time::Duration::from_millis(300));
+        let ended = removed_while_busy(&w, &tenants, busy, || {
+            // Many times as long as the removal tries.
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        });
+        assert_eq!(ended, Err(TenantError::Busy), "the row was never free");
+        assert_eq!(names(&tenants), ["busy"], "the tenant stays");
+        store_one(&tenants, busy, 1);
     }
 
     #[test]

@@ -29,6 +29,7 @@ use std::sync::Arc;
 
 use time::OffsetDateTime;
 use tokio_postgres::Row;
+use tokio_postgres::error::SqlState;
 use tokio_postgres::types::{FromSql, Type};
 
 use super::catalog::{
@@ -114,6 +115,10 @@ pub(crate) fn setting_key(tenant: TenantId, name: &str) -> Vec<u8> {
     key.extend_from_slice(name.as_bytes());
     key
 }
+
+/// How long a removal waits for the tenant's lock row in one transaction.
+/// Every other change of the registry waits for that transaction.
+const ROW_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
 const TENANT_COLUMNS: &str = "id, name_sealed, retention_sealed, metadata_sealed, \
      role_cap_sealed, created_at, tenant_key_id, wrapped_tenant_key, \
@@ -648,6 +653,18 @@ impl Registry for PgRegistry {
                 == 1;
         tx.0.finish().map_err(io)?;
         Ok(held)
+    }
+
+    fn keep_lock(&self) -> bool {
+        self.database.keep_lock()
+    }
+
+    fn probe_lock(&self) {
+        self.database.probe_lock();
+    }
+
+    fn lock_losses(&self) -> Option<u64> {
+        Some(self.database.lock_losses())
     }
 
     fn step_down(&self, job: Job) -> Result<(), TenantError> {
@@ -1219,7 +1236,9 @@ impl RegistryTx for PgRegistryTx<'_> {
     }
 
     /// The tenant's lock row is held from here to the commit: that waits
-    /// for each write under way on any server, and each later one waits for
+    /// for each write under way on any server, for [`ROW_WAIT`] at most,
+    /// since this transaction holds the registry's own lock row, and each
+    /// later one waits for
     /// the commit and then finds the row marked `removing`
     /// ([`super::catalog::begin_text`]). The tenant's rows are read and
     /// marked in the tenant's own scope, as the policies ask, and the
@@ -1230,15 +1249,21 @@ impl RegistryTx for PgRegistryTx<'_> {
         removal: Removal,
     ) -> Result<Option<TenantError>, TenantError> {
         let tx = &self.0;
-        tx.batch(&format!("SET LOCAL vcon.tenant = '{id}'"))
-            .map_err(io)?;
+        tx.batch(&format!(
+            "SET LOCAL vcon.tenant = '{id}'; SET LOCAL lock_timeout = {}",
+            ROW_WAIT.as_millis()
+        ))
+        .map_err(io)?;
         let tenant = id.0.as_slice();
         let of_tenant: [super::catalog::Param<'_>; 1] = [(&tenant, Type::BYTEA)];
-        tx.query(
+        tx.query_checked(
             "SELECT 1 FROM vcon.tenant_lock WHERE tenant = $1 FOR UPDATE",
             &of_tenant,
         )
-        .map_err(io)?;
+        .map_err(|e| match e.code() {
+            Some(&SqlState::LOCK_NOT_AVAILABLE) => TenantError::Busy,
+            _ => TenantError::Io,
+        })?;
         let refused = match removal {
             Removal::Empty => tx
                 .exists(
@@ -1263,7 +1288,8 @@ impl RegistryTx for PgRegistryTx<'_> {
             )
             .map_err(io)?;
         }
-        tx.batch("SET LOCAL vcon.tenant = 'registry'").map_err(io)?;
+        tx.batch("SET LOCAL vcon.tenant = 'registry'; SET LOCAL lock_timeout TO DEFAULT")
+            .map_err(io)?;
         Ok(refused)
     }
 

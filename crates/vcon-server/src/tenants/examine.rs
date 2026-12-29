@@ -282,7 +282,11 @@ impl Tenants {
     /// The registry cannot be read.
     pub fn metrics_text(&self) -> Result<String, TenantError> {
         let purges = self.metrics.purges(|| self.purges())?;
-        Ok(self.metrics.text(&purges) + &crate::tls::unapproved::text())
+        let mut text = self.metrics.text(&purges) + &crate::tls::unapproved::text();
+        if let Some(losses) = self.lock_losses() {
+            text += &crate::metrics::lock_losses_text(losses);
+        }
+        Ok(text)
     }
 
     /// Tenant removals since the master key's rotation, and the oldest.

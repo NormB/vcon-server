@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -517,13 +518,16 @@ pub(crate) async fn read_vcon(
 /// and logs once it is stored.
 /// While the checks are off nothing is read or allocated: the body is not
 /// looked at. Records nothing in the audit log: the caller does. A refused
-/// encrypted vCon is counted in the metrics here.
+/// encrypted vCon is counted in the metrics here. `message` is the place of
+/// the MCP message that `body` came in; an HTTP body and one file always
+/// have room together.
 pub(crate) async fn check_stored(
     app: &Arc<App>,
     tenant: TenantId,
     limits: TenantLimits,
     body: Bytes,
     found: &Inspection,
+    message: Option<&Arc<Place>>,
 ) -> Result<Vec<vcon::rules::Violation>, Problem> {
     let readable = Readable::of(&limits);
     if found.form == vcon::Form::Encrypted
@@ -553,7 +557,7 @@ pub(crate) async fn check_stored(
             Ok::<_, Problem>((opened.inspection.warnings, references))
         })
         .await?;
-        warnings.extend(fetched(app, tenant, references).await?);
+        warnings.extend(fetched(app, tenant, references, message).await?);
         return Ok(warnings);
     }
     if found.form == vcon::Form::Encrypted {
@@ -581,7 +585,7 @@ pub(crate) async fn check_stored(
         readable.check(&body, &vcon::read::Limits::new(inflated), version)
     })
     .await?;
-    fetched(app, tenant, references).await
+    fetched(app, tenant, references, message).await
 }
 
 /// The tenant's checks of a store that read the vCon, and the rules it
@@ -640,11 +644,13 @@ impl Readable {
 
 /// Fetches each file of `references` and holds it to the rules only the
 /// file can judge, in order; answers the warnings they give. A file takes
-/// room as the body of a request of `tenant` does.
+/// room as the body of a request of `tenant` does, beside `message`. One that
+/// can have none beside it is refused as too large: to wait would not help.
 async fn fetched(
     app: &Arc<App>,
     tenant: TenantId,
     references: Vec<vcon::external::Reference>,
+    message: Option<&Arc<Place>>,
 ) -> Result<Vec<vcon::rules::Violation>, Problem> {
     let unfetched = |at, why| Problem::Invalid(Invalid::Unfetched(Unfetched { at, why }));
     if let Some(over) = references.get(app.fetcher.max_files()) {
@@ -652,12 +658,21 @@ async fn fetched(
     }
     let mut warnings = Vec::new();
     for reference in references {
-        let place = app.bodies.place(Some(tenant));
+        let place = app.bodies.file(tenant, message);
+        let never = AtomicBool::new(false);
+        let room = |more| {
+            let taken = place.take(more).is_ok();
+            never.store(!taken && !place.can_ever_take(more), Ordering::Relaxed);
+            taken
+        };
         let file = app
             .fetcher
-            .fetch_within(reference.url(), |more| place.take(more).is_ok())
+            .fetch_within(reference.url(), room)
             .await
             .map_err(|why| match why {
+                crate::fetch::Failure::NoRoom if never.load(Ordering::Relaxed) => {
+                    Problem::PastTheRoom
+                }
                 crate::fetch::Failure::NoRoom => Problem::NoRoom,
                 why => unfetched(reference.at(), why),
             })?;
@@ -803,6 +818,7 @@ async fn inspect(
             admitted.limits,
             admitted.body.clone(),
             &found,
+            None,
         )
         .await
         .map(|warnings| {
@@ -1159,14 +1175,15 @@ pub(crate) fn inflated(stored: &crate::store::Stored, limit: u64) -> Result<Vec<
 /// with `state` as `Vcon-State` when the read is a legal one. An encrypted
 /// vCon's summary is its form alone, which is counted in the metrics and
 /// logged. The vCon is inflated and read off the async workers, and counted
-/// in `place` until its summary takes its place there.
+/// in `place` until its summary takes its place there. The read is recorded
+/// by then, so the caller records a refusal from here beside it.
 async fn masked_answer(
     app: &Arc<App>,
     tenant: TenantId,
     stored: crate::store::Stored,
     place: bodies::Place,
     state: Option<&'static str>,
-) -> Response {
+) -> Result<Response, Problem> {
     if stored.form == vcon::Form::Encrypted {
         app.tenants
             .metrics()
@@ -1178,20 +1195,16 @@ async fn masked_answer(
     }
     let (version, limit) = (stored.version, app.limits.inflated);
     let turn = app.bodies.turn(Some(tenant)).await;
-    let made = blocking(move || {
+    let json = blocking(move || {
         let _turn = turn;
         let summary = masked::summary(&masked::text_of(&inflated(&stored, limit)?));
         drop(stored);
         // A summary is text, numbers and lists of text, which always write.
         let json = serde_json::to_vec(&summary).expect("a summary writes as JSON");
         place.hold(json.len()).map_err(|_| Problem::NoRoom)?;
-        Ok(Arc::new(place).keep(json))
+        Ok::<_, Problem>(Arc::new(place).keep(json))
     })
-    .await;
-    let json = match made {
-        Ok(json) => json,
-        Err::<_, Problem>(refused) => return refused.into_response(),
-    };
+    .await?;
     let mut answer = (
         StatusCode::OK,
         [
@@ -1206,7 +1219,7 @@ async fn masked_answer(
             .headers_mut()
             .insert(VCON_STATE, HeaderValue::from_static(state));
     }
-    answer
+    Ok(answer)
 }
 
 /// `GET /vcons/{uuid}`: the current version, as stored. With
@@ -1254,14 +1267,18 @@ async fn read(
         return refuse(refused).await;
     }
     let (store, key) = (admitted.store.clone(), admitted.caller.key);
+    let told = stated.clone();
     let read = app
-        .read_stored(admitted.tenant, move |room: Room<'_>| {
-            store.read_as(&StoreCaller { key }, uuid, action, stated.as_deref(), room)
+        .read_stored(admitted.tenant, None, move |room: Room<'_>| {
+            store.read_as(&StoreCaller { key }, uuid, action, told.as_deref(), room)
         })
         .await;
     match read {
         Ok((stored, place)) if asked == Asked::Masked => {
-            masked_answer(&app, admitted.tenant, stored, place, None).await
+            match masked_answer(&app, admitted.tenant, stored, place, None).await {
+                Ok(answer) => answer,
+                Err(refused) => refuse(refused).await,
+            }
         }
         Ok((stored, place)) => {
             let content_type = if stored.gzip {
@@ -1499,7 +1516,7 @@ async fn legal_body(
     };
     // Store records its own outcomes.
     let read = app
-        .read_stored(admitted.tenant, move |room: Room<'_>| {
+        .read_stored(admitted.tenant, None, move |room: Room<'_>| {
             store.legal_read_as(&StoreCaller { key }, uuid, version, action, room)
         })
         .await;
@@ -1507,7 +1524,19 @@ async fn legal_body(
         Ok((read, place)) => {
             let state = if read.deleted { "deleted" } else { "live" };
             if asked == Asked::Masked {
-                return masked_answer(app, admitted.tenant, read.stored, place, Some(state)).await;
+                return match masked_answer(app, admitted.tenant, read.stored, place, Some(state))
+                    .await
+                {
+                    Ok(answer) => answer,
+                    Err(refused) => app
+                        .refuse(
+                            Some(admitted.tenant),
+                            refusal(key, action, refused),
+                            refused,
+                        )
+                        .await
+                        .into_response(),
+                };
             }
             let content_type = if read.stored.gzip {
                 "application/vcon+gzip"
@@ -2315,6 +2344,10 @@ async fn authenticated_with_limits(
         return Err(Problem::KeyAndSession);
     }
     let caller = blocking(move || {
+        // Before the key, which is read from the catalogs too.
+        if !tenants.keep_lock() {
+            return Err(Problem::LockLost);
+        }
         let caller =
             access::authenticate(&tenants, authorization.as_deref()).map_err(|e| match e {
                 AuthError::Io => Problem::Unavailable,
@@ -2423,14 +2456,16 @@ impl App {
     }
 
     /// What `read` reads of a stored vCon of `tenant`, and the place its
-    /// bytes are counted in. `read` asks for the room once it has found the
-    /// vCon, and touches its object only when there is some.
+    /// bytes are counted in, beside `message`, the place of the MCP message
+    /// that asks for it. `read` asks for the room once it has found the vCon,
+    /// and touches its object only when there is some.
     pub(crate) async fn read_stored<T: Send + 'static>(
         &self,
         tenant: TenantId,
+        message: Option<&Arc<Place>>,
         read: impl FnOnce(Room<'_>) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<(T, bodies::Place), Problem> {
-        let place = self.bodies.answer(tenant);
+        let place = self.bodies.answer(tenant, message);
         let (read, place) = blocking(move || {
             let read = read(&|bytes| place.hold(bytes).is_ok());
             (read, place)
@@ -2654,6 +2689,9 @@ pub(crate) enum Problem {
     Timeout,
     BadBody,
     Unavailable,
+    /// `unavailable` while the server is without its lock on the catalog
+    /// database, so that a command may be changing what is there.
+    LockLost,
     AuditFailed,
     UnsupportedMediaType,
     /// The key's secret is right and the key is past its expiry.
@@ -2911,9 +2949,11 @@ impl Problem {
             | Problem::KeyAndSession => StatusCode::BAD_REQUEST,
             Problem::PreconditionRequired => StatusCode::PRECONDITION_REQUIRED,
             Problem::PathUuidMismatch => StatusCode::UNPROCESSABLE_ENTITY,
-            Problem::Unavailable | Problem::AuditFailed | Problem::NoRoom | Problem::AtCapacity => {
-                StatusCode::SERVICE_UNAVAILABLE
-            }
+            Problem::Unavailable
+            | Problem::LockLost
+            | Problem::AuditFailed
+            | Problem::NoRoom
+            | Problem::AtCapacity => StatusCode::SERVICE_UNAVAILABLE,
             Problem::RateLimited | Problem::Rated(_) => StatusCode::TOO_MANY_REQUESTS,
             Problem::UnknownTool => StatusCode::NOT_FOUND,
             Problem::InvalidArguments => StatusCode::UNPROCESSABLE_ENTITY,
@@ -2962,6 +3002,7 @@ impl Problem {
                 TenantError::LimitReached
                 | TenantError::AuditFailed
                 | TenantError::RolledBack
+                | TenantError::Busy
                 | TenantError::Closing => StatusCode::SERVICE_UNAVAILABLE,
                 TenantError::WrongKey
                 | TenantError::NoFileBackup
@@ -3011,7 +3052,7 @@ impl Problem {
                 "path-uuid-mismatch",
                 "The body's uuid is not the one in the path",
             ),
-            Problem::Unavailable | Problem::NoRoom => {
+            Problem::Unavailable | Problem::LockLost | Problem::NoRoom => {
                 ("unavailable", "The service cannot answer now")
             }
             Problem::AuditFailed => ("audit-failed", "The audit record could not be written"),
@@ -3173,7 +3214,9 @@ impl Problem {
                     "audit-rolled-back",
                     "The tenant's audit log is behind the server checkpoint",
                 ),
-                TenantError::Closing => ("unavailable", "The service cannot answer now"),
+                TenantError::Closing | TenantError::Busy => {
+                    ("unavailable", "The service cannot answer now")
+                }
                 TenantError::BadName
                 | TenantError::BadLabel
                 | TenantError::WrongKey
@@ -3213,6 +3256,12 @@ impl Problem {
         if let Problem::NoRoom = self {
             document["detail"] = "The server holds as many bytes of bodies as it has room for, \
                                   in all or for this tenant. The same request can be sent again."
+                .into();
+        }
+        if let Problem::LockLost = self {
+            document["detail"] = "The server lost its lock on the catalog database and does \
+                                  nothing until it has the lock again. The same request can be \
+                                  sent again."
                 .into();
         }
         if let Problem::PastTheRoom = self {
@@ -3312,7 +3361,9 @@ impl IntoResponse for Problem {
         }
         let retry_after = match self {
             Problem::Rated(refused) => Some(crate::limits::retry_after_seconds(refused.wait)),
-            Problem::Store(StoreError::Busy) => Some(holds::RETRY_AFTER),
+            Problem::Store(StoreError::Busy)
+            | Problem::Tenant(TenantError::Busy)
+            | Problem::LockLost => Some(holds::RETRY_AFTER),
             // Many are refused at once here. They come back spread over some
             // seconds, or they would meet and be refused again.
             Problem::NoRoom => {
@@ -4445,6 +4496,18 @@ pub(crate) mod tests {
             Some(&b"10"[..]),
             "Retry-After, in seconds"
         );
+        let without_lock = Problem::LockLost;
+        assert!(
+            without_lock.document()["detail"]
+                .as_str()
+                .is_some_and(|said| said.contains("lock on the catalog database")),
+            "it says why, unlike the other reasons"
+        );
+        assert_eq!(
+            without_lock.into_response().headers().get(RETRY_AFTER),
+            Some(&HeaderValue::from_static("10")),
+            "a failover passes"
+        );
         assert!(
             !Problem::Unavailable
                 .into_response()
@@ -4505,6 +4568,7 @@ pub(crate) mod tests {
             (TenantError::AuditFailed, 503, "audit-failed"),
             (TenantError::RolledBack, 503, "audit-rolled-back"),
             (TenantError::Closing, 503, "unavailable"),
+            (TenantError::Busy, 503, "unavailable"),
             (TenantError::CliOnly, 403, "forbidden"),
             (TenantError::BadScopes, 422, "bad-scopes"),
             (TenantError::BadExpiry, 422, "bad-expiry"),
@@ -8551,6 +8615,7 @@ mod site_pages {
             Problem::Timeout,
             Problem::BadBody,
             Problem::Unavailable,
+            Problem::LockLost,
             Problem::AuditFailed,
             Problem::UnsupportedMediaType,
             Problem::KeyExpired,
@@ -8598,6 +8663,7 @@ mod site_pages {
                 | Problem::Timeout
                 | Problem::BadBody
                 | Problem::Unavailable
+                | Problem::LockLost
                 | Problem::AuditFailed
                 | Problem::UnsupportedMediaType
                 | Problem::KeyExpired
@@ -8769,6 +8835,7 @@ mod site_pages {
             TenantError::AuditFailed,
             TenantError::RolledBack,
             TenantError::Closing,
+            TenantError::Busy,
             TenantError::CliOnly,
             TenantError::BadScopes,
             TenantError::BadExpiry,
@@ -8791,6 +8858,7 @@ mod site_pages {
                 | TenantError::AuditFailed
                 | TenantError::RolledBack
                 | TenantError::Closing
+                | TenantError::Busy
                 | TenantError::CliOnly
                 | TenantError::BadScopes
                 | TenantError::BadExpiry

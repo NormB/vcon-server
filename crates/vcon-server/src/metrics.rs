@@ -278,6 +278,20 @@ fn render(erasures: &BTreeMap<&'static str, u64>, encrypted: [u64; 4], purges: &
     out
 }
 
+/// The count of the lock a server lost on the catalog database, which only a
+/// server with its catalogs there has.
+pub(crate) fn lock_losses_text(losses: u64) -> String {
+    let mut out = String::new();
+    head(
+        &mut out,
+        "vcon_catalog_lock_losses_total",
+        "counter",
+        "Times this process lost its lock on the catalog database, since it started: a restart or failover of the database ends it. Requests are refused until the process has the lock again.",
+    );
+    let _ = writeln!(out, "vcon_catalog_lock_losses_total {losses}");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

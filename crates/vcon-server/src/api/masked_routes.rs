@@ -103,6 +103,50 @@ async fn a_vcon_stored_gzipped_is_summarized_from_its_inflated_text() {
     assert_eq!(got.parties.len(), 2, "A.4's two parties");
 }
 
+/// The summary of a small gzipped vCon can be larger than what was stored.
+/// The read is recorded before it is made, and its refusal after it.
+#[tokio::test]
+async fn a_view_with_no_room_is_refused_and_recorded_beside_the_read() {
+    let s = server().await;
+    let text = serde_json::json!({
+        "vcon": "0.4.0", "uuid": UUID, "created_at": "2026-10-23T12:00:00Z",
+        "parties": vec![serde_json::json!({"name": "Alice"}); 200],
+    })
+    .to_string();
+    let sent = gzip(text.as_bytes());
+    let stored = sent.len();
+    let tag = stored_as(&s, "application/vcon+gzip", sent).await;
+    let token = s.key(&[Scope::Read, Scope::Legal]);
+    for (path, action) in [
+        (masked_path(), "read_masked"),
+        (
+            format!("/legal/vcons/{UUID}?view=masked"),
+            "legal_read_masked",
+        ),
+    ] {
+        let (status, _, _, view) = answered(&s, &path, &token).await;
+        assert_eq!(status, 200, "{path}: there is room");
+        assert!(view.len() > stored, "{path}: larger than what was stored");
+        let held = s.app.bodies.place(Some(s.tenant));
+        while s.app.bodies.answer(s.tenant, None).fits(view.len()) {
+            held.take(16).expect("room for a request");
+        }
+
+        let (status, ..) = answered(&s, &path, &token).await;
+
+        assert_eq!(status, 503, "{path}: no room for the summary");
+        let log = recorded(&s);
+        assert_eq!(
+            log[log.len() - 2..],
+            [
+                (action.to_owned(), 200, UUID.into(), bare(&tag)),
+                (action.to_owned(), 503, Value::Null, Value::Null),
+            ],
+            "{path}: the read, and that its answer was refused"
+        );
+    }
+}
+
 #[tokio::test]
 async fn the_plain_read_and_the_reveals_are_unchanged_beside_the_view() {
     let s = server().await;

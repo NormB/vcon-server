@@ -606,7 +606,9 @@ fn gcm_open(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use rustix::process::{dumpable_behavior, getrlimit};
+
     use super::*;
     use crate::crypto::tests::{opened_as_0_6_5, sealed_as_0_6_5};
 
@@ -1211,5 +1213,229 @@ mod tests {
     fn keys_can_be_shared_between_threads() {
         fn shared<T: Send + Sync>() {}
         shared::<Key>();
+    }
+
+    #[test]
+    fn a_key_error_tells_the_operator_what_to_look_at() {
+        let cause = || io::Error::other("the cause");
+        for (error, says) in [
+            (KeyError::Memory(cause()), "could not be locked"),
+            (KeyError::Read(cause()), "could not be read"),
+            (
+                KeyError::Refused("master_key /k: run `chmod 600 /k`".to_owned()),
+                "chmod 600 /k",
+            ),
+            (KeyError::WrongSize, "32 bytes"),
+            (KeyError::Damaged, "did not open"),
+        ] {
+            let text = error.to_string();
+            assert!(
+                text.contains(says),
+                "{error:?} is told apart by {says:?}: {text:?}"
+            );
+        }
+        assert!(
+            OpenError.to_string().contains("did not open"),
+            "a sealed body that does not open says so"
+        );
+    }
+
+    #[test]
+    fn a_key_error_keeps_the_system_s_error_as_its_source() {
+        use std::error::Error as _;
+        let code = |error: &KeyError| {
+            error
+                .source()
+                .and_then(|source| source.downcast_ref::<io::Error>())
+                .and_then(io::Error::raw_os_error)
+        };
+        let system = io::Error::from_raw_os_error;
+        assert_eq!(
+            code(&KeyError::Memory(system(libc::ENOMEM))),
+            Some(libc::ENOMEM),
+            "the lock limit is what refused the key's memory"
+        );
+        assert_eq!(
+            code(&KeyError::Read(system(libc::EACCES))),
+            Some(libc::EACCES),
+            "the file's mode is what refused the read"
+        );
+        assert!(
+            KeyError::WrongSize.source().is_none(),
+            "a file of another size has no other cause"
+        );
+    }
+
+    #[test]
+    fn a_key_file_that_ends_early_has_the_wrong_size_and_is_not_unreadable() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("master.key");
+        for len in [0, 1, KEY_LEN - 1] {
+            std::fs::write(&path, vec![7_u8; len]).expect("write the key file");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+            let loaded = Key::load_master(&path);
+            assert!(
+                matches!(loaded, Err(KeyError::WrongSize)),
+                "{len} bytes: {loaded:?}"
+            );
+        }
+    }
+
+    // ---- What holds for a whole process, in a process of its own ----
+
+    /// The variable that tells a child test to run; without it the test
+    /// does nothing.
+    const CHILD_RUNS: &str = "VCON_TEST_HARDENING_CHILD";
+
+    /// Whether this process was started by [`in_a_process_of_its_own`].
+    pub(crate) fn is_child() -> bool {
+        std::env::var_os(CHILD_RUNS).is_some()
+    }
+
+    /// Runs the test `child`, named with its modules, in a new process of
+    /// this test binary, and fails if it fails or if no test has that name.
+    /// Gives what it printed.
+    pub(crate) fn in_a_process_of_its_own(child: &str) -> String {
+        let out =
+            std::process::Command::new(std::env::current_exe().expect("this test's own path"))
+                .args([child, "--exact", "--nocapture", "--test-threads=1"])
+                .env(CHILD_RUNS, "1")
+                .output()
+                .expect("the child runs");
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            out.status.success() && said.contains("1 passed"),
+            "{child}: {:?}; stdout {said:?}; stderr {:?}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        said
+    }
+
+    /// Takes the right to lock memory from this process, for good. A process
+    /// with `CAP_IPC_LOCK` keeps it: the tests need a user without it.
+    pub(crate) fn allow_no_locked_memory() {
+        let none = Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        };
+        setrlimit(Resource::Memlock, none).expect("a process may always lower its own limit");
+    }
+
+    /// A field of `/proc/self/status`, in kB.
+    fn status_kb(field: &str) -> u64 {
+        let status = std::fs::read_to_string("/proc/self/status").expect("this process's status");
+        status
+            .lines()
+            .find_map(|line| {
+                let value = line.strip_prefix(field)?.strip_prefix(':')?;
+                value.trim().strip_suffix(" kB")?.parse().ok()
+            })
+            .unwrap_or_else(|| panic!("no {field} in /proc/self/status"))
+    }
+
+    #[test]
+    fn mlock_a_process_that_may_not_lock_its_memory_is_told_so() {
+        in_a_process_of_its_own("envelope::tests::child_locks_all_memory_with_no_right_to");
+    }
+
+    #[test]
+    fn child_locks_all_memory_with_no_right_to() {
+        if !is_child() {
+            return;
+        }
+        allow_no_locked_memory();
+        let refused = lock_all_memory().expect_err("no memory may be locked");
+        assert_eq!(
+            refused.raw_os_error(),
+            Some(libc::EPERM),
+            "the system's own reason, so that the operator raises the limit: {refused}"
+        );
+    }
+
+    /// Where the lock limit is below what a test binary maps, the lock has to
+    /// be refused, and the test prints that.
+    #[test]
+    fn mlock_the_whole_process_is_locked_or_the_limit_is_too_low_for_it() {
+        let said = in_a_process_of_its_own("envelope::tests::child_locks_all_memory");
+        if let Some(line) = said.lines().find(|line| line.contains("lock limit")) {
+            println!("{line}");
+        }
+    }
+
+    #[test]
+    fn child_locks_all_memory() {
+        if !is_child() {
+            return;
+        }
+        let maximum = getrlimit(Resource::Memlock).maximum;
+        let raised = Rlimit {
+            current: maximum,
+            maximum,
+        };
+        setrlimit(Resource::Memlock, raised).expect("a process may use all of its limit");
+        assert_eq!(status_kb("VmLck"), 0, "nothing is locked before");
+        if let Err(refused) = lock_all_memory() {
+            let limit = maximum.expect("without a limit nothing is refused") / 1024;
+            let mapped = status_kb("VmSize");
+            assert!(
+                limit < mapped,
+                "refused with {mapped} kB mapped and a limit of {limit} kB: {refused}"
+            );
+            println!(
+                "\nthe lock limit of {limit} kB is below the {mapped} kB mapped here: only the refusal was tested"
+            );
+            return;
+        }
+        let locked = status_kb("VmLck");
+        let resident = status_kb("VmRSS");
+        assert!(
+            locked >= resident,
+            "{locked} kB locked of {resident} kB resident"
+        );
+        // Memory taken later is locked too, or refused where the limit has
+        // no room for it.
+        let mut later: Vec<u8> = Vec::new();
+        if later.try_reserve_exact(64 << 20).is_ok() {
+            std::hint::black_box(&mut later);
+            let grown = status_kb("VmLck");
+            assert!(
+                grown >= locked + (64 << 10),
+                "{grown} kB locked with 64 MiB more, {locked} kB before"
+            );
+        }
+    }
+
+    #[test]
+    fn a_process_with_core_dumps_off_leaves_none_and_shows_its_memory_to_no_other() {
+        in_a_process_of_its_own("envelope::tests::child_disables_core_dumps");
+    }
+
+    #[test]
+    fn child_disables_core_dumps() {
+        if !is_child() {
+            return;
+        }
+        assert_eq!(
+            dumpable_behavior(),
+            Ok(DumpableBehavior::Dumpable),
+            "dumpable before"
+        );
+        disable_core_dumps().expect("core dumps off");
+        assert_eq!(
+            dumpable_behavior(),
+            Ok(DumpableBehavior::NotDumpable),
+            "the system neither dumps it nor lets another process read it"
+        );
+        let none = Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        };
+        assert_eq!(
+            getrlimit(Resource::Core),
+            none,
+            "and the size of a dump is limited to nothing"
+        );
     }
 }

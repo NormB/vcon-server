@@ -3,6 +3,7 @@
 //! `vcon-server serve`: the server, run from its configuration.
 
 use std::future::Future;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -270,6 +271,20 @@ pub(crate) async fn run_opened(
     Ok(())
 }
 
+/// `error`, met when `address`, the value of `setting`, was bound, with the
+/// address and, for a port that is taken, what to do.
+fn unbound(setting: &str, address: SocketAddr, error: &io::Error) -> io::Error {
+    let port = address.port();
+    let why = match error.kind() {
+        io::ErrorKind::AddrInUse => format!(
+            "{error}: another program has port {port} ({setting} = \"{address}\"). \
+             `sudo ss -ltnp 'sport = :{port}'` names it. Stop it, or give {setting} another port"
+        ),
+        _ => format!("{error} ({setting} = \"{address}\")"),
+    };
+    io::Error::new(error.kind(), why)
+}
+
 /// Runs `work`, which reads files or waits on the catalog database, off
 /// the async workers.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
@@ -406,7 +421,7 @@ async fn serve_opened(
     .map_err(ServeError::Tls)?;
     let listener = TcpListener::bind(config.listen)
         .await
-        .map_err(ServeError::Listen)?;
+        .map_err(|e| ServeError::Listen(unbound("listen", config.listen, &e)))?;
     // The address bound, which names the port the system chose when the
     // configuration gives port 0.
     let bound = listener.local_addr().map_err(ServeError::Listen)?;
@@ -421,9 +436,9 @@ async fn serve_opened(
                 config.tls_profile,
             )
             .map_err(ServeError::OperatorTls)?;
-            let listener = TcpListener::bind(operator.listen)
-                .await
-                .map_err(ServeError::OperatorListen)?;
+            let listener = TcpListener::bind(operator.listen).await.map_err(|e| {
+                ServeError::OperatorListen(unbound("operator.listen", operator.listen, &e))
+            })?;
             let bound = listener.local_addr().map_err(ServeError::OperatorListen)?;
             Some((listener, tls, bound))
         }
@@ -459,6 +474,7 @@ async fn serve_opened(
         tracing::info!(operator_listen = %operator_bound, "the operator listener is bound");
     }
     tracing::info!(listen = %bound, "serving");
+    crate::ready::tell();
     if let Some(warning) = crate::perf_inputs::notice(crate::perf_inputs::BUILT) {
         tracing::warn!("{warning}");
     }
@@ -533,6 +549,14 @@ async fn serve_opened(
         move |_| warn_of_expiring_keys(&expiring),
     ));
     jobs.extend(key_cache_job(&tenants));
+    if tenants.lock_losses().is_some() {
+        let watched = tenants.clone();
+        jobs.push(Background::start(
+            "catalog lock watch",
+            LOCK_WATCH,
+            move |_| watched.probe_lock(),
+        ));
+    }
     // With an operator listener each listener serves one kind of key;
     // without one, the one listener serves both.
     let (halt, halted) = tokio::sync::watch::channel(());
@@ -640,6 +664,10 @@ async fn serve_opened(
     blocking(move || give_up_leases(&leaving)).await;
     served.map_err(ServeError::Serve)
 }
+
+/// How often a server looks whether the connection that holds its lock on the
+/// catalog database still answers.
+const LOCK_WATCH: Duration = Duration::from_secs(10);
 
 /// How long a stop waits for a background job's run before it logs that it
 /// still waits; it logs again each time this passes, and goes on waiting.

@@ -538,4 +538,21 @@ mod tests {
             "member names must differ only within one object"
         );
     }
+
+    /// A map of the standard library keeps eleven members in a node, and
+    /// splits it for the twelfth and then for every fifth. vcon-server's
+    /// `json_memory_tests.rs` measures that; it does not run on this crate's
+    /// own tests.
+    #[test]
+    fn the_nodes_of_a_large_object_are_counted() {
+        for (members, splits) in [(1, 0), (10, 0), (11, 0), (12, 1), (16, 1), (17, 2), (52, 9)] {
+            let names: Vec<String> = (0..members).map(|n| format!("\"{n}\":0")).collect();
+            let text = format!("{{{}}}", names.join(","));
+            assert_eq!(
+                memory(text.as_bytes(), usize::MAX),
+                Some(NODE + splits * SPLIT + members * STRING),
+                "an object of {members} members splits its nodes {splits} times"
+            );
+        }
+    }
 }

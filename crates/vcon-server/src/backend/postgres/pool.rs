@@ -12,10 +12,12 @@
 //!   under it, as a primary turned standby does.
 
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::task::AbortHandle;
 use tokio_postgres::Client;
 use tokio_postgres::error::SqlState;
 
@@ -34,6 +36,8 @@ pub(crate) enum PoolError {
     },
     /// A new connection was needed and could not be made.
     Connect(ConnectError),
+    /// The pool was emptied while the caller waited.
+    Emptied,
 }
 
 impl fmt::Display for PoolError {
@@ -46,6 +50,9 @@ impl fmt::Display for PoolError {
                 waited.as_secs()
             ),
             PoolError::Connect(e) => write!(f, "{e}"),
+            PoolError::Emptied => {
+                write!(f, "the process lost its lock on the database meanwhile")
+            }
         }
     }
 }
@@ -55,6 +62,12 @@ impl std::error::Error for PoolError {}
 struct Shared {
     connector: Connector,
     idle: Mutex<Vec<Connected>>,
+    /// How many times the pool was emptied; changed and compared with `idle`
+    /// locked.
+    emptied: AtomicU64,
+    /// The tasks of the connections made and not known to have ended, each
+    /// with `emptied` as it was before the connection was made.
+    drivers: Mutex<Vec<(u64, AbortHandle)>>,
     slots: Arc<Semaphore>,
     size: u32,
     wait: Duration,
@@ -68,6 +81,11 @@ impl Shared {
         let held = lock_rank::take(Rank::Pool);
         let idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
         Ranked::new(held, idle)
+    }
+
+    /// Taken alone and for a moment, so it has no rank.
+    fn drivers(&self) -> MutexGuard<'_, Vec<(u64, AbortHandle)>> {
+        self.drivers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -91,6 +109,8 @@ impl fmt::Debug for Pool {
 pub(crate) struct Lease {
     connected: Option<Connected>,
     keep: bool,
+    /// [`Shared::emptied`] before the connection was taken or made.
+    emptied: u64,
     shared: Arc<Shared>,
     _slot: OwnedSemaphorePermit,
 }
@@ -126,6 +146,8 @@ impl Pool {
             shared: Arc::new(Shared {
                 connector,
                 idle: Mutex::new(Vec::new()),
+                emptied: AtomicU64::new(0),
+                drivers: Mutex::new(Vec::new()),
                 slots: Arc::new(Semaphore::new(permits)),
                 size,
                 wait,
@@ -135,7 +157,26 @@ impl Pool {
 
     /// A connection: a kept one that is still open, or a new one.
     pub(crate) async fn get(&self) -> Result<Lease, PoolError> {
+        self.get_since(self.emptied()).await
+    }
+
+    /// How many times the pool was emptied.
+    pub(crate) fn emptied(&self) -> u64 {
+        self.shared.emptied.load(Ordering::SeqCst)
+    }
+
+    /// [`Pool::get`], refused once the pool was emptied more than `emptied`
+    /// times. The caller then asked with a lock that is gone, also when its
+    /// place or its connection comes after that.
+    pub(crate) async fn get_since(&self, emptied: u64) -> Result<Lease, PoolError> {
         let shared = &self.shared;
+        let still = || {
+            if shared.emptied.load(Ordering::SeqCst) == emptied {
+                Ok(())
+            } else {
+                Err(PoolError::Emptied)
+            }
+        };
         let slot = tokio::time::timeout(shared.wait, shared.slots.clone().acquire_owned())
             .await
             .map_err(|_| PoolError::Busy {
@@ -143,6 +184,7 @@ impl Pool {
                 waited: shared.wait,
             })?
             .expect("the pool never closes its semaphore");
+        still()?;
         let kept = loop {
             let next = shared.idle().pop();
             match next {
@@ -152,15 +194,20 @@ impl Pool {
         };
         let connected = match kept {
             Some(connected) => connected,
-            None => shared
-                .connector
-                .connect()
-                .await
-                .map_err(PoolError::Connect)?,
+            None => {
+                let made = shared.connector.connect().await;
+                let made = made.map_err(PoolError::Connect)?;
+                let mut drivers = shared.drivers();
+                drivers.retain(|(_, driver)| !driver.is_finished());
+                drivers.push((emptied, made.driver.clone()));
+                made
+            }
         };
+        still()?;
         Ok(Lease {
             connected: Some(connected),
             keep: true,
+            emptied,
             shared: shared.clone(),
             _slot: slot,
         })
@@ -188,6 +235,29 @@ impl Pool {
             .iter()
             .filter(|c| c.client.is_closed())
             .count()
+    }
+
+    /// Closes the connections that wait unused, and each one in use when its
+    /// lease ends. A new one is checked as it is made.
+    pub(crate) fn empty(&self) {
+        let mut idle = self.shared.idle();
+        self.shared.emptied.fetch_add(1, Ordering::SeqCst);
+        idle.clear();
+    }
+
+    /// Closes the connections in use that were made before the pool was last
+    /// emptied. A call that waits on one fails, as when the server ends it:
+    /// the server may be gone without a word, and the call would keep its
+    /// place in the pool until the kernel gives up.
+    pub(crate) fn close_older(&self) {
+        let now = self.shared.emptied.load(Ordering::SeqCst);
+        self.shared.drivers().retain(|(emptied, driver)| {
+            let kept = *emptied == now;
+            if !kept {
+                driver.abort();
+            }
+            kept
+        });
     }
 
     /// How many connections wait unused.
@@ -236,7 +306,10 @@ impl Drop for Lease {
             && self.keep
             && !connected.client.is_closed()
         {
-            self.shared.idle().push(connected);
+            let mut idle = self.shared.idle();
+            if self.emptied == self.shared.emptied.load(Ordering::SeqCst) {
+                idle.push(connected);
+            }
         }
     }
 }

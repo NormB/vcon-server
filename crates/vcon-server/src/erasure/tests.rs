@@ -1961,6 +1961,28 @@ fn a_vcon_of_0_4_0_keeps_a_member_core_05_gave_a_meaning() {
     );
 }
 
+/// Redacted strings are looked for only in a vCon of 0.5.0 that loses
+/// something. Any other is not read again as JSON values, so a number that no
+/// value holds, which the scanner passes over, does not refuse the erasure.
+#[test]
+fn redacted_strings_are_looked_for_only_in_a_changed_vcon_of_0_5_0() {
+    let rest = r#""redacted_strings":[{"ref":1,"type":"X","orig":"Zed"}],"x":1e999"#;
+    let of_0_4_0 = format!(r#"{{"vcon":"0.4.0","parties":[{{"name":"Zed"}}],{rest}}}"#);
+    assert_eq!(
+        run(&of_0_4_0, 0, true).map(|erased| text(&erased).to_owned()),
+        Ok(format!(
+            r#"{{"vcon":"0.4.0","parties":[{{}}],{rest},"redacted":{{"type":"party-erasure"}}}}"#
+        )),
+        "the party of a vCon of 0.4.0 is erased, and the rest is kept as it is written"
+    );
+    let empty = format!(r#"{{"vcon":"0.5.0","parties":[{{}}],{rest}}}"#);
+    assert_eq!(
+        run(&empty, 0, true).map(|erased| (erased.changed, text(&erased).to_owned())),
+        Ok((false, empty.clone())),
+        "a party of 0.5.0 that is erased already is no refusal, and nothing changes"
+    );
+}
+
 #[test]
 fn an_erasure_that_changes_nothing_does_not_set_updated_at() {
     let once = done(RICH_0_5_0, 0, true);
