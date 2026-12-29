@@ -123,7 +123,7 @@ pub(crate) fn memory(text: &[u8], most: usize) -> Option<usize> {
 /// The place after the string whose inside starts at `at`.
 fn after_string(text: &[u8], mut at: usize) -> usize {
     while let Some(rest) = text.get(at..)
-        && let Some(found) = rest.iter().position(|b| matches!(b, b'"' | b'\\'))
+        && let Some(found) = memchr::memchr2(b'"', b'\\', rest)
     {
         at += found + 1;
         if rest[found] == b'"' {
@@ -296,6 +296,28 @@ mod tests {
         ];
         for (what, body) in cases {
             assert_eq!(parse_object(body), Err(Rejection::NotJson), "{what}");
+        }
+    }
+
+    proptest::proptest! {
+        /// The search for a string's end stops where looking at each byte in
+        /// turn does, for any bytes and from any place, also past the end.
+        #[test]
+        fn a_string_ends_where_each_byte_in_turn_says(
+            text in "[a\\\\\"\u{e9}]{0,40}a{0,40}[a\\\\\"]{0,3}",
+            at in 0_usize..90,
+        ) {
+            let text = text.as_bytes();
+            let mut place = at;
+            let end = loop {
+                match text.get(place) {
+                    None => break text.len(),
+                    Some(b'"') => break place + 1,
+                    Some(b'\\') => place += 2,
+                    Some(_) => place += 1,
+                }
+            };
+            proptest::prop_assert_eq!(after_string(text, at), end, "{:?} from {}", text, at);
         }
     }
 

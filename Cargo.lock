@@ -3971,6 +3971,7 @@ dependencies = [
  "aws-lc-rs",
  "base64",
  "flate2",
+ "memchr",
  "openssl",
  "proptest",
  "serde",

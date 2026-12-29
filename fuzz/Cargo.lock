@@ -2325,6 +2325,7 @@ dependencies = [
  "aws-lc-rs",
  "base64",
  "flate2",
+ "memchr",
  "serde",
  "serde_json",
  "sha1_smol",
