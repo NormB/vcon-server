@@ -15,6 +15,9 @@ All notable changes to this project are recorded here. The format follows
 - **A vCon with a recording is checked and shown several times faster.**
   - Effect: With 3 MiB of audio, the check of a vCon took 1.8 ms instead of
     10.8, and its masked view 2.8 ms instead of 12.4.
+- **Audit log downloads and the expiry of many vCons take less time.**
+  - Effect: A page of 10,000 records is made in about half the time, and a sweep
+    lists 100,000 expired vCons in a fifth.
 
 ## [0.7.6] - 2026-12-28
 

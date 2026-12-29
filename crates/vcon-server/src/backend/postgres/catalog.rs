@@ -3607,10 +3607,12 @@ impl CatalogTx for PgTx<'_> {
         after: Option<(i64, Uuid)>,
         rows: i64,
     ) -> Result<Vec<LiveClock>, StoreError> {
-        let after_at = after.map(|(at, _)| at);
-        let after_mac = after
-            .map(|(_, uuid)| self.uuid_mac(uuid).map(|mac| mac.to_vec()))
-            .transpose()?;
+        // The step starts where the last one ended, by the index. The first
+        // starts at the lowest place there is: no HMAC is empty.
+        let (after_at, after_mac) = match after {
+            Some((at, uuid)) => (at, self.uuid_mac(uuid)?.to_vec()),
+            None => (i64::MIN, Vec::new()),
+        };
         let found = self.query(
             "SELECT c.uuid_sealed, c.uuid_mac, c.hold <> 0, v.stored_at, c.renewed_at, c.stored_at
              FROM vcon.vcon c
@@ -3618,8 +3620,7 @@ impl CatalogTx for PgTx<'_> {
              WHERE c.tenant = $1 AND c.deleted_at IS NULL AND c.hold = 0
                AND c.stored_at <= $2 AND v.stored_at <= $2
                AND (c.renewed_at IS NULL OR c.renewed_at <= $2)
-               AND ($3::bigint IS NULL OR c.stored_at > $3
-                    OR (c.stored_at = $3 AND c.uuid_mac > $4))
+               AND (c.stored_at, c.uuid_mac) > ($3, $4)
              ORDER BY c.stored_at, c.uuid_mac
              LIMIT $5",
             &[
