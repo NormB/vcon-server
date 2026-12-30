@@ -19,19 +19,19 @@ use bytes::Bytes;
 use serde::de::DeserializeOwned;
 
 use super::{
-    App, NewKeyBody, Problem, UriPath, admit, blocking, json_answer, new_key_answer, refusal,
+    App, NewKeyBody, Problem, UriPath, admit_with_body, blocking, json_answer, new_key_answer,
+    refusal,
 };
 use crate::access::Scope;
 use crate::audit::{Action, Actor};
 use crate::ids::{KeyId, TenantId};
 use crate::tenants::TenantError;
 
-/// A request admitted to one of these routes: the key that asked, its
-/// tenant, and the body.
+/// A request admitted to one of these routes: the key that asked, and its
+/// tenant.
 struct Asked {
     key: KeyId,
     tenant: TenantId,
-    body: Bytes,
 }
 
 impl Asked {
@@ -41,19 +41,30 @@ impl Asked {
 }
 
 /// Admits a request as every tenant route is admitted, for a key that
-/// holds `tenant_admin`.
+/// holds `tenant_admin`. A body is let go.
 async fn asked(
     app: &Arc<App>,
     headers: &HeaderMap,
     body: Body,
     action: Action,
 ) -> Result<Asked, Problem> {
-    let admitted = admit(app, headers, body, Scope::TenantAdmin, action).await?;
-    Ok(Asked {
+    let (asked, _) = asked_with_body(app, headers, body, action).await?;
+    Ok(asked)
+}
+
+/// [`asked`], for a route that takes a body.
+async fn asked_with_body(
+    app: &Arc<App>,
+    headers: &HeaderMap,
+    body: Body,
+    action: Action,
+) -> Result<(Asked, Bytes), Problem> {
+    let (admitted, body) = admit_with_body(app, headers, body, Scope::TenantAdmin, action).await?;
+    let asked = Asked {
         key: admitted.caller.key,
         tenant: admitted.tenant,
-        body: admitted.body,
-    })
+    };
+    Ok((asked, body))
 }
 
 /// The body as JSON of the kind the route takes, or the refusal, recorded
@@ -61,9 +72,10 @@ async fn asked(
 async fn json_body<T: DeserializeOwned>(
     app: &Arc<App>,
     asked: &Asked,
+    body: &Bytes,
     action: Action,
 ) -> Result<T, Problem> {
-    match crate::small_json::read(&asked.body) {
+    match crate::small_json::read(body) {
         Some(read) => Ok(read),
         None => {
             let refused = Problem::InvalidBody;
@@ -128,8 +140,8 @@ pub(super) async fn settings_set(
 ) -> Response {
     let action = Action::SettingsSet;
     let set = async {
-        let asked = asked(&app, &headers, body, action).await?;
-        let change: serde_json::Value = json_body(&app, &asked, action).await?;
+        let (asked, body) = asked_with_body(&app, &headers, body, action).await?;
+        let change: serde_json::Value = json_body(&app, &asked, &body, action).await?;
         let tenants = app.tenants.clone();
         // Tenants records its own outcomes.
         blocking(move || tenants.set_settings(asked.who(), asked.tenant, &change))
@@ -155,8 +167,8 @@ pub(super) async fn key_create(
 ) -> Response {
     let action = Action::KeyCreate;
     let made = async {
-        let asked = asked(&app, &headers, body, action).await?;
-        let new: NewKeyBody = json_body(&app, &asked, action).await?;
+        let (asked, body) = asked_with_body(&app, &headers, body, action).await?;
+        let new: NewKeyBody = json_body(&app, &asked, &body, action).await?;
         let (scopes, life) = match new.asked() {
             Ok(asked) => asked,
             Err(refused) => {

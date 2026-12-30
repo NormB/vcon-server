@@ -70,7 +70,7 @@ CMD ["serve", "--config", "/etc/vcon-server/vcon-server.toml"]
 Build it, naming the version. `export` is for Compose, which reads `VERSION` later:
 
 ```sh
-VERSION=0.7.6
+VERSION=0.7.7
 export VERSION
 docker build -q --build-arg VERSION=$VERSION -t vcon-server:$VERSION . >/dev/null
 docker run --rm vcon-server:$VERSION -V

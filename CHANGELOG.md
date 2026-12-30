@@ -10,6 +10,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.7] - 2026-12-30
+
 ### Changed
 
 - **A vCon with a recording is checked and shown several times faster.**
@@ -23,6 +25,14 @@ All notable changes to this project are recorded here. The format follows
     The soname stays `libvcon.so.0.1`.
   - Do: Nothing. A program that uses it need not be compiled again.
   - Docs: [libvcon for C](https://vcon-server.com/docs/libvcon/)
+
+### Fixed
+
+- **A read that is sent a large body it does not need is answered.**
+  - Was: The answer could be 503 `unavailable` with `Retry-After`, and sending
+    it again never helped.
+  - Docs: [The bodies held at
+    once](https://vcon-server.com/docs/configuration/#the-bodies-held-at-once)
 
 ## [0.7.6] - 2026-12-28
 
@@ -3455,7 +3465,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.6...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.7...HEAD
+[0.7.7]: https://github.com/NormB/vcon-server/releases/tag/v0.7.7
 [0.7.6]: https://github.com/NormB/vcon-server/releases/tag/v0.7.6
 [0.7.5]: https://github.com/NormB/vcon-server/releases/tag/v0.7.5
 [0.7.4]: https://github.com/NormB/vcon-server/releases/tag/v0.7.4

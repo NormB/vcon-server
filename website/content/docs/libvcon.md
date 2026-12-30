@@ -18,7 +18,7 @@ clock. It does not send a vCon anywhere: that waits on a network, and is your
 program's to do ([HTTP API](@/docs/http-api.md), [producers](@/docs/producers.md)).
 
 The library is new in release 0.7.0. It has a version of its own, apart from the
-server's: 0.1.3 in release 0.7.6, and 0.1.4 after it. Its interface may change in
+server's: 0.1.3 in release 0.7.6, and 0.1.4 in 0.7.7. Its interface may change in
 any 0.y version. A changed interface has a new soname, so a program never runs
 with the wrong one.
 

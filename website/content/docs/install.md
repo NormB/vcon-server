@@ -62,7 +62,7 @@ dnf install -y -q sudo curl tar gzip
 
 <!-- docs-test: only release -->
 ```sh
-VERSION=0.7.6
+VERSION=0.7.7
 ARCHIVE=vcon-server-$VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$VERSION/$ARCHIVE
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$VERSION/SHA256SUMS.txt

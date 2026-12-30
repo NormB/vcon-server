@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::header::{CONTENT_TYPE, ETAG};
 use axum::http::{HeaderMap, StatusCode};
@@ -19,8 +19,8 @@ use uuid::Uuid;
 
 use super::bodies::counted;
 use super::{
-    Admitted, App, Problem, StoreError, UriPath, admit, blocking, entity_tag, failed, if_match,
-    refusal, to_the_end,
+    Admitted, App, Problem, StoreError, UriPath, admit_with_body, blocking, entity_tag, failed,
+    if_match, refusal, to_the_end,
 };
 use crate::access::Scope;
 use crate::audit::{Action, Actor};
@@ -136,7 +136,8 @@ pub(super) async fn erase_party(
     body: Body,
 ) -> Response {
     let action = Action::EraseParty;
-    let admitted = match admit(&app, &headers, body, Scope::Delete, action).await {
+    let (admitted, body) = match admit_with_body(&app, &headers, body, Scope::Delete, action).await
+    {
         Ok(admitted) => admitted,
         Err(problem) => return problem.into_response(),
     };
@@ -149,7 +150,7 @@ pub(super) async fn erase_party(
     };
     let erasure = to_the_end(async move {
         let _erasing = erasing;
-        let (outcome, answer) = erase(&app, &uuid, &headers, admitted).await;
+        let (outcome, answer) = erase(&app, &uuid, &headers, admitted, body).await;
         app.tenants.metrics().erase_party(outcome);
         answer
     });
@@ -170,6 +171,7 @@ async fn erase(
     uuid: &str,
     headers: &HeaderMap,
     admitted: Admitted,
+    body: Bytes,
 ) -> (&'static str, Response) {
     let action = Action::EraseParty;
     let (shared, key, tenant) = (app, admitted.caller.key, admitted.tenant);
@@ -185,12 +187,12 @@ async fn erase(
         Some(None) => return refuse(Problem::Store(StoreError::PreconditionFailed)).await,
         Some(Some(current)) => current,
     };
-    let Some(request) = parse(&admitted.body) else {
+    let Some(request) = parse(&body) else {
         return refuse(Problem::InvalidBody).await;
     };
     // Its few bytes count as the tenant's, and a vCon larger than what the
     // tenant's reads may have is read only when the tenant holds nothing.
-    drop(admitted.body);
+    drop(body);
     // Store records what it erased or refused.
     match erased(app, admitted.store, (key, tenant), uuid, current, request).await {
         Ok(done) => (

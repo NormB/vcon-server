@@ -9,19 +9,21 @@
 
 use std::sync::Arc;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
-use super::{Admitted, App, Problem, StoreCaller, UriPath, admit, blocking, failed, refusal};
+use super::{
+    Admitted, App, Problem, StoreCaller, UriPath, admit_with_body, blocking, failed, refusal,
+};
 use crate::access::Scope;
 use crate::audit::Action;
 use crate::consent::Consent;
 
 /// The route's shared start: the key, its scope, then the path's uuid;
-/// each refusal is recorded as `action`.
+/// each refusal is recorded as `action`. A body is let go.
 async fn admitted(
     app: &Arc<App>,
     headers: &HeaderMap,
@@ -30,13 +32,26 @@ async fn admitted(
     action: Action,
     uuid: &str,
 ) -> Result<(Admitted, uuid::Uuid), Problem> {
-    let admitted = admit(app, headers, body, scope, action).await?;
+    let (admitted, uuid, _) = admitted_with_body(app, headers, body, scope, action, uuid).await?;
+    Ok((admitted, uuid))
+}
+
+/// [`admitted`], for the route that takes a body.
+async fn admitted_with_body(
+    app: &Arc<App>,
+    headers: &HeaderMap,
+    body: Body,
+    scope: Scope,
+    action: Action,
+    uuid: &str,
+) -> Result<(Admitted, uuid::Uuid, Bytes), Problem> {
+    let (admitted, body) = admit_with_body(app, headers, body, scope, action).await?;
     let Some(uuid) = vcon::parse_uuid(uuid) else {
         let refused = Problem::BadPathUuid;
         let entry = refusal(admitted.caller.key, action, refused);
         return Err(app.refuse(Some(admitted.tenant), entry, refused).await);
     };
-    Ok((admitted, uuid))
+    Ok((admitted, uuid, body))
 }
 
 /// A record as an answer: its JSON, as it is kept.
@@ -58,11 +73,12 @@ pub(super) async fn set(
     body: Body,
 ) -> Response {
     let action = Action::ConsentSet;
-    let (admitted, uuid) = match admitted(&app, &headers, body, Scope::Write, action, &uuid).await {
+    let found = admitted_with_body(&app, &headers, body, Scope::Write, action, &uuid).await;
+    let (admitted, uuid, body) = match found {
         Ok(found) => found,
         Err(refused) => return refused.into_response(),
     };
-    let Ok(record) = Consent::from_request(&admitted.body) else {
+    let Ok(record) = Consent::from_request(&body) else {
         let refused = Problem::InvalidBody;
         let entry = refusal(admitted.caller.key, action, refused);
         return app

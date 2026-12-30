@@ -322,19 +322,16 @@ async fn openapi(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
 /// `POST /vcons`: stores a new vCon, or answers 200 when the same bytes
 /// are already current.
 async fn create(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Response {
-    let admitted = match admit(&app, &headers, body, Scope::Write, Action::Create).await {
+    let action = Action::Create;
+    let (admitted, body) = match admit_with_body(&app, &headers, body, Scope::Write, action).await {
         Ok(admitted) => admitted,
         Err(refused) => return refused.into_response(),
     };
-    let (found, signer) = match inspect(&app, &admitted, &headers, Action::Create).await {
+    let (found, signer) = match inspect(&app, &admitted, &body, &headers, action).await {
         Ok(inspected) => inspected,
         Err(refused) => return refused.into_response(),
     };
-    let (store, body, key) = (
-        admitted.store.clone(),
-        admitted.body.clone(),
-        admitted.caller.key,
-    );
+    let (store, key) = (admitted.store.clone(), admitted.caller.key);
     let quota = app.quotas.of(&admitted.limits);
     // Store records its own outcomes; the inspection comes back for the
     // answer.
@@ -794,6 +791,7 @@ pub(crate) fn stored_unchecked(
 async fn inspect(
     app: &Arc<App>,
     admitted: &Admitted,
+    body: &Bytes,
     headers: &HeaderMap,
     action: Action,
 ) -> Result<(Inspection, Option<crate::audit::chain::Signer>), Problem> {
@@ -804,7 +802,7 @@ async fn inspect(
         read_vcon(
             app,
             Some(admitted.tenant),
-            admitted.body.clone(),
+            body.clone(),
             content_type,
             admitted.limits.allow,
         )
@@ -817,7 +815,7 @@ async fn inspect(
             app,
             admitted.tenant,
             admitted.limits,
-            admitted.body.clone(),
+            body.clone(),
             &found,
             None,
         )
@@ -1312,7 +1310,8 @@ async fn replace(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let admitted = match admit(&app, &headers, body, Scope::Write, Action::Replace).await {
+    let action = Action::Replace;
+    let (admitted, body) = match admit_with_body(&app, &headers, body, Scope::Write, action).await {
         Ok(admitted) => admitted,
         Err(refused) => return refused.into_response(),
     };
@@ -1332,18 +1331,14 @@ async fn replace(
         Some(None) => return refuse(Problem::Store(StoreError::PreconditionFailed)).await,
         Some(Some(current)) => current,
     };
-    let (found, signer) = match inspect(&app, &admitted, &headers, Action::Replace).await {
+    let (found, signer) = match inspect(&app, &admitted, &body, &headers, action).await {
         Ok(inspected) => inspected,
         Err(refused) => return refused.into_response(),
     };
     if found.uuid != uuid {
         return refuse(Problem::PathUuidMismatch).await;
     }
-    let (store, body, key) = (
-        admitted.store.clone(),
-        admitted.body.clone(),
-        admitted.caller.key,
-    );
+    let (store, key) = (admitted.store.clone(), admitted.caller.key);
     let quota = app.quotas.of(&admitted.limits);
     // Store records its own outcomes; the inspection comes back for the
     // answer.
@@ -2270,12 +2265,11 @@ fn is_vcon_media_type(content_type: &str) -> bool {
     .any(|taken| essence.eq_ignore_ascii_case(taken))
 }
 
-/// A request the pipeline let through, with its body read.
+/// A request the pipeline let through.
 struct Admitted {
     caller: Caller,
     tenant: TenantId,
     store: Arc<Store>,
-    body: Bytes,
     /// The tenant's own limits the request was rated under, whose quota
     /// its write is held to.
     limits: crate::limits::TenantLimits,
@@ -2285,6 +2279,9 @@ struct Admitted {
 /// order: authenticate, check the scope, open the caller's tenant, read
 /// the body within the limits. A refusal at any step is recorded here,
 /// since Store never sees the request.
+///
+/// For a route that takes no body: one that is sent all the same is let go
+/// here, so it takes no room beside the vCon that the route reads.
 async fn admit(
     app: &Arc<App>,
     headers: &HeaderMap,
@@ -2292,6 +2289,18 @@ async fn admit(
     scope: Scope,
     action: Action,
 ) -> Result<Admitted, Problem> {
+    let (admitted, _) = admit_with_body(app, headers, body, scope, action).await?;
+    Ok(admitted)
+}
+
+/// [`admit`], for a route that takes a body.
+async fn admit_with_body(
+    app: &Arc<App>,
+    headers: &HeaderMap,
+    body: Body,
+    scope: Scope,
+    action: Action,
+) -> Result<(Admitted, Bytes), Problem> {
     let (caller, limits) = authenticated_with_limits(app, headers).await?;
     let entry = |refused| refusal(caller.key, action, refused);
     let Ok(tenant) = access::tenant_for(&caller, scope) else {
@@ -2307,13 +2316,15 @@ async fn admit(
         }
     };
     match app.read_body(body, headers, Some(tenant)).await {
-        Ok(body) => Ok(Admitted {
-            caller,
-            tenant,
-            store,
-            body,
-            limits,
-        }),
+        Ok(body) => {
+            let admitted = Admitted {
+                caller,
+                tenant,
+                store,
+                limits,
+            };
+            Ok((admitted, body))
+        }
         Err(refused) => Err(app.refuse(Some(tenant), entry(refused), refused).await),
     }
 }
