@@ -574,6 +574,17 @@ mod tests {
         world.run(CRASH);
     }
 
+    /// The input CI's run 52755160534 ended on: a legal read that sends a
+    /// body, which with the vCon was more than a tenant's reads may hold.
+    #[test]
+    fn a_read_that_sends_a_body_is_answered() {
+        let dir = Dir::new("read-body");
+        let world = World::new(&dir.0);
+        world.run(include_bytes!(
+            "../seeds/http_request/legal-read-with-a-body"
+        ));
+    }
+
     #[test]
     fn a_revoked_key_of_the_world_is_made_again() {
         let dir = Dir::new("revoked");

@@ -1051,6 +1051,247 @@ mod tests {
         }
     }
 
+    /// `uuid` with a subject that makes its body `size` bytes long.
+    fn vcon_of(uuid: &str, size: usize) -> String {
+        let with = |subject: String| {
+            serde_json::json!({
+                "vcon": "0.4.0", "uuid": uuid, "subject": subject,
+                "created_at": "2026-10-23T12:00:00Z", "parties": [],
+            })
+            .to_string()
+        };
+        with("x".repeat(size - with(String::new()).len()))
+    }
+
+    const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
+
+    /// Each route that takes no body answers as it does without one when it is
+    /// sent the largest there may be: the body takes no room beside the vCon
+    /// that is read. The description names the routes: those that can answer
+    /// 413 read what they are sent.
+    #[tokio::test]
+    async fn a_body_that_a_route_does_not_take_changes_no_answer() {
+        use std::collections::BTreeSet;
+
+        use crate::access::{Scope, Scopes};
+        use crate::api::description::document;
+        use crate::api::tests::pipeline::{LIMIT, server};
+        use crate::audit::Actor;
+
+        let vcon = format!("/vcons/{UUID}");
+        let legal = format!("/legal/vcons/{UUID}");
+        // The method, the route, what stands for its last part or its query,
+        // and the answer, in an order in which each finds what it needs.
+        let table = [
+            ("GET", "/vcons", "", 200),
+            ("GET", "/vcons/{uuid}", "", 200),
+            ("GET", "/vcons/{uuid}", "?view=masked", 200),
+            ("GET", "/vcons/{uuid}", "?reveal=all", 200),
+            ("POST", "/vcons/{uuid}/renew", "", 204),
+            ("GET", "/vcons/{uuid}/consent", "", 404),
+            ("DELETE", "/vcons/{uuid}/consent", "", 404),
+            ("GET", "/legal/vcons/{uuid}", "", 200),
+            ("GET", "/legal/vcons/{uuid}", "?view=masked", 200),
+            ("GET", "/legal/vcons/{uuid}/versions", "", 200),
+            ("GET", "/legal/vcons/{uuid}/versions/{version}", "", 200),
+            ("PUT", "/legal/vcons/{uuid}/hold", "", 204),
+            ("DELETE", "/legal/vcons/{uuid}/hold", "", 204),
+            ("DELETE", "/vcons/{uuid}", "", 204),
+            ("POST", "/legal/vcons/{uuid}/restore", "", 200),
+            ("GET", "/audit", "", 200),
+            ("GET", "/audit/checkpoints", "", 200),
+            ("GET", "/audit/checkpoint-keys", "", 200),
+            ("GET", "/tenant/settings", "", 200),
+            ("GET", "/tenant/usage", "", 200),
+            ("GET", "/tenant/memberships", "", 200),
+            ("GET", "/tenant/keys", "", 200),
+            ("DELETE", "/tenant/keys/{id}", "", 204),
+            ("GET", "/admin/audit", "", 200),
+            ("GET", "/admin/audit/checkpoints", "", 200),
+            ("GET", "/admin/audit/checkpoint-keys", "", 200),
+            ("GET", "/admin/tenants", "", 200),
+            ("GET", "/admin/tenants/{id}/limits", "", 200),
+            ("GET", "/admin/tenants/{id}/keys", "", 200),
+            ("DELETE", "/admin/keys/{id}", "", 204),
+            ("DELETE", "/admin/tenants/{id}", "", 204),
+        ];
+        let described = document();
+        let mut routes = BTreeSet::new();
+        for (path, methods) in described["paths"].as_object().expect("paths") {
+            for (method, route) in methods.as_object().expect("methods") {
+                if route["responses"].get("413").is_some() && route.get("requestBody").is_none() {
+                    routes.insert((method.to_uppercase(), path.clone()));
+                }
+            }
+        }
+        let asked: BTreeSet<_> = table
+            .iter()
+            .map(|(method, path, ..)| ((*method).to_owned(), (*path).to_owned()))
+            .collect();
+        assert_eq!(asked, routes, "every such route is in the table");
+
+        for sent in [0, LIMIT] {
+            let s = server().await;
+            let token = s.key(&[
+                Scope::Write,
+                Scope::Read,
+                Scope::Delete,
+                Scope::Legal,
+                Scope::Audit,
+                Scope::TenantAdmin,
+            ]);
+            let made = |of, scope, label| {
+                let scopes = Scopes::of(&[scope]);
+                let made = s.tenants.create_key(Actor::Cli, of, scopes, label);
+                made.expect("a key")
+            };
+            let operator = made(None, Scope::Admin, "operator").token;
+            let spare = s.tenants.create(Actor::Cli, "spare", None);
+            let spare = spare.expect("a tenant");
+            let stored = s
+                .client()
+                .post(s.url("/vcons"))
+                .bearer_auth(&token)
+                .header("content-type", "application/vcon")
+                .body(vcon_of(UUID, LIMIT / 2))
+                .send()
+                .await
+                .expect("an answer");
+            assert_eq!(stored.status(), 201, "stored");
+            let tag = stored.headers()["etag"].to_str().expect("text").to_owned();
+            for (method, route, query, expected) in &table {
+                let path = route
+                    .replace("/legal/vcons/{uuid}", &legal)
+                    .replace("/vcons/{uuid}", &vcon)
+                    .replace("{version}", tag.trim_matches('"'))
+                    .replace("/tenants/{id}", &format!("/tenants/{spare}"));
+                let path = if path.contains("{id}") {
+                    let key = made(Some(s.tenant), Scope::Read, "spare").id;
+                    path.replace("{id}", &key.to_string())
+                } else {
+                    path
+                };
+                let key = if route.starts_with("/admin") {
+                    &operator
+                } else {
+                    &token
+                };
+                let answer = s
+                    .client()
+                    .request(method.parse().expect("a method"), s.url(&path) + query)
+                    .bearer_auth(key)
+                    .body(vec![b'x'; sent])
+                    .send()
+                    .await
+                    .expect("an answer");
+                assert_eq!(
+                    answer.status().as_u16(),
+                    *expected,
+                    "{method} {route}{query} with a body of {sent} bytes"
+                );
+                answer.bytes().await.expect("the whole answer");
+            }
+        }
+    }
+
+    /// While a read that was sent a body is still at work, the same tenant's
+    /// other reads and writes have the room that they have without it.
+    #[tokio::test]
+    async fn a_body_that_a_read_does_not_take_keeps_no_other_request_out() {
+        use crate::access::Scope;
+        use crate::api::tests::pipeline::{LIMIT, server};
+
+        let s = server().await;
+        let token = s.key(&[Scope::Write, Scope::Read]);
+        let post = async |uuid: &str, size: usize| {
+            s.client()
+                .post(s.url("/vcons"))
+                .bearer_auth(&token)
+                .header("content-type", "application/vcon")
+                .body(vcon_of(uuid, size))
+                .send()
+                .await
+                .expect("an answer")
+                .status()
+                .as_u16()
+        };
+        let size = LIMIT * 3 / 20;
+        assert_eq!(post(UUID, size).await, 201, "stored");
+        // A masked view waits for a turn with its vCon in memory, and all
+        // turns are another tenant's.
+        let mut turns = Vec::new();
+        for _ in 0..s.app.bodies.turns {
+            turns.push(s.app.bodies.turn(tenant(9)).await);
+        }
+        let read = |query: &str, body: usize| {
+            s.client()
+                .get(s.url(&format!("/vcons/{UUID}{query}")))
+                .bearer_auth(&token)
+                .body(vec![b'x'; body])
+                .send()
+        };
+        let waiting = tokio::spawn(read("?view=masked", LIMIT * 2 / 5));
+        tokio::time::timeout(PATIENCE, async {
+            while s.app.bodies.in_line(Some(s.tenant)) == 0 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("it waits for its turn");
+
+        let held = s.app.bodies.held().of(Some(s.tenant));
+        assert_eq!(held, size, "the vCon alone is counted, not the body");
+        let other = read("", 0).await.expect("an answer");
+        assert_eq!(other.status(), 200, "another read of the tenant");
+
+        turns.clear();
+        let first = waiting.await.expect("no panic").expect("an answer");
+        assert_eq!(first.status(), 200, "and the first one");
+    }
+
+    /// The room is for right requests of the largest size: a body counts
+    /// twice, and one of `limits.body` is stored and replaced.
+    #[tokio::test]
+    async fn a_vcon_of_the_largest_size_is_stored_replaced_and_read() {
+        use crate::access::Scope;
+        use crate::api::tests::pipeline::{LIMIT, server};
+
+        let s = server().await;
+        let token = s.key(&[Scope::Write, Scope::Read]);
+        let mut tag = None;
+        for (method, path, status) in [
+            ("POST", "/vcons".to_owned(), 201),
+            ("PUT", format!("/vcons/{UUID}"), 200),
+        ] {
+            let mut body = vcon_of(UUID, LIMIT);
+            if tag.is_some() {
+                body = body.replacen("xx", "yy", 1);
+            }
+            assert_eq!(body.len(), LIMIT, "as large as may be");
+            let mut request = s
+                .client()
+                .request(method.parse().expect("a method"), s.url(&path))
+                .bearer_auth(&token)
+                .header("content-type", "application/vcon")
+                .body(body);
+            if let Some(tag) = &tag {
+                request = request.header("if-match", tag);
+            }
+            let answer = request.send().await.expect("an answer");
+            assert_eq!(answer.status().as_u16(), status, "{method}");
+            tag = Some(answer.headers()["etag"].to_str().expect("text").to_owned());
+        }
+        let read = s
+            .client()
+            .get(s.url(&format!("/vcons/{UUID}")))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("an answer");
+        assert_eq!(read.status(), 200, "read");
+        assert_eq!(read.bytes().await.expect("a body").len(), LIMIT, "whole");
+    }
+
     #[test]
     fn a_tenant_always_has_room_for_one_body() {
         let largest = counted(BODY);

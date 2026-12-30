@@ -53,6 +53,8 @@ What is different in 0.7.7:
 - **Audit log downloads and the expiry of many vCons** take less time.
 - **`libvcon` is 0.1.4.** It checks a vCon with a recording faster, and does what
   0.1.3 does. A program that uses the library need not be compiled again.
+- **A read that is sent a large body it does not need** is answered. Before, the
+  answer could be 503 `unavailable`.
 
 ## From 0.7.5 to 0.7.6
 

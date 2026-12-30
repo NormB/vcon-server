@@ -14,7 +14,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 
-use super::{App, Problem, admit, blocking, json_answer, purpose, refusal};
+use super::{App, Problem, admit_with_body, blocking, json_answer, purpose, refusal};
 use crate::access::Scope;
 use crate::audit::Action;
 use crate::consent::Asked;
@@ -194,7 +194,8 @@ pub(super) async fn search(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let admitted = match admit(&app, &headers, body, Scope::Read, Action::Search).await {
+    let action = Action::Search;
+    let (admitted, body) = match admit_with_body(&app, &headers, body, Scope::Read, action).await {
         Ok(admitted) => admitted,
         Err(refused) => return refused.into_response(),
     };
@@ -204,10 +205,10 @@ pub(super) async fn search(
     let (key, tenant) = (admitted.caller.key, admitted.tenant);
     let asked = if !is_json(&headers) {
         Err(Problem::UnsupportedMediaType)
-    } else if admitted.body.len() > BODY_LIMIT {
+    } else if body.len() > BODY_LIMIT {
         Err(Problem::BadQuery)
     } else {
-        serde_json::from_slice::<Value>(&admitted.body).map_err(|_| Problem::BadQuery)
+        serde_json::from_slice::<Value>(&body).map_err(|_| Problem::BadQuery)
     };
     let asked = asked.and_then(|body| Ok((body, purpose::asked(&admitted, &headers)?)));
     let outcome = match asked {

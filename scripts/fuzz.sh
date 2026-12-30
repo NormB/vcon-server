@@ -97,7 +97,10 @@ smoke() {
     if [ "$status" = passed ]; then
       echo "passed: $target ($(grep -E '^stat::number_of_executed_units' "$logs/$target.log" | tr -s ' '))"
     else
-      echo "FAILED: $target; the log ends:"
+      # The stack that follows a panic is longer than the end shown.
+      echo "FAILED: $target; its panic:"
+      grep -A 4 'panicked at' "$logs/$target.log" || echo "(the log has none)"
+      echo "the log ends:"
       tail -n 60 "$logs/$target.log"
       echo "::error title=fuzz $target failed::Its input is in this run's artifact fuzz-crashes; the job's log has the panic."
       failed=1

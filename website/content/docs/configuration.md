@@ -220,7 +220,8 @@ server counts the bytes of all bodies it holds, new in 0.7.4:
 - the body of each request with a key, from its first byte until the work on it
   has ended, also when the client is gone by then. It counts twice: a body that
   is stored has its sealed copy beside it. A message to `POST /mcp` counts until
-  its tool has ended;
+  its tool has ended. A body that the route does not take, such as one sent with
+  a `GET`, counts only until it has arrived;
 - each [vCon](@/docs/glossary.md#vcon) that is read, from before it is read until its answer is sent. The
   MCP tools `vcon_get` and `legal_get` count it until their result is made;
 - each vCon that a party is erased from, twice, from before it is read until the

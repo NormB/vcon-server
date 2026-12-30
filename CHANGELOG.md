@@ -26,6 +26,14 @@ All notable changes to this project are recorded here. The format follows
   - Do: Nothing. A program that uses it need not be compiled again.
   - Docs: [libvcon for C](https://vcon-server.com/docs/libvcon/)
 
+### Fixed
+
+- **A read that is sent a large body it does not need is answered.**
+  - Was: The answer could be 503 `unavailable` with `Retry-After`, and sending
+    it again never helped.
+  - Docs: [The bodies held at
+    once](https://vcon-server.com/docs/configuration/#the-bodies-held-at-once)
+
 ## [0.7.6] - 2026-12-28
 
 ### Added
