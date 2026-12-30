@@ -34,6 +34,26 @@ PostgreSQL 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 
+## From 0.7.6 to 0.7.7
+
+The upgrade is the binary alone: the catalogs stay at schema version 18, a
+PostgreSQL database at schema version 23, and no format version changes.
+Copy the data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.7.7 and start it. Your certificate, your configuration and your
+systemd unit stay.
+
+A downgrade is possible: install 0.7.6 again and start it on the same
+data directory.
+
+What is different in 0.7.7:
+
+- **A vCon with a recording is checked and shown several times faster.** What is
+  taken, what is refused and what is shown stays the same.
+- **Audit log downloads and the expiry of many vCons** take less time.
+- **`libvcon` is 0.1.4.** It checks a vCon with a recording faster, and does what
+  0.1.3 does. A program that uses the library need not be compiled again.
+
 ## From 0.7.5 to 0.7.6
 
 The upgrade is the binary alone: the catalogs stay at schema version 18, a
@@ -1945,7 +1965,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.7.6
+NEW_VERSION=0.7.7
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

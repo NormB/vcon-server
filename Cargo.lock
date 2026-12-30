@@ -3966,7 +3966,7 @@ dependencies = [
 
 [[package]]
 name = "vcon"
-version = "0.7.6"
+version = "0.7.7"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -3995,7 +3995,7 @@ dependencies = [
 
 [[package]]
 name = "vcon-client"
-version = "0.7.6"
+version = "0.7.7"
 dependencies = [
  "clap",
  "flate2",
@@ -4041,7 +4041,7 @@ dependencies = [
 
 [[package]]
 name = "vcon-server"
-version = "0.7.6"
+version = "0.7.7"
 dependencies = [
  "aws-config",
  "aws-lc-rs",

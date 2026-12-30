@@ -2054,6 +2054,7 @@ release!(release_0_7_2, "0.7.2");
 release!(release_0_7_3, "0.7.3");
 release!(release_0_7_4, "0.7.4");
 release!(release_0_7_5, "0.7.5");
+release!(release_0_7_6, "0.7.6");
 // release_list.py: end
 
 #[test]
@@ -4838,4 +4839,5 @@ pg_release!(pg_release_0_7_2, "0.7.2");
 pg_release!(pg_release_0_7_3, "0.7.3");
 pg_release!(pg_release_0_7_4, "0.7.4");
 pg_release!(pg_release_0_7_5, "0.7.5");
+pg_release!(pg_release_0_7_6, "0.7.6");
 // release_list.py: end
