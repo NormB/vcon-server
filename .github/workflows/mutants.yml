@@ -12,14 +12,15 @@ name: Mutation testing
 # hold some 1,100 mutants, and each one of vcon-server is a build of the
 # crate and a run of its unit tests, minutes apiece.
 #
-# No floor. A job fails only when its result would mislead: the tests fail
-# on the code as it is, cargo-mutants fails, or the time limit ends a run
-# before every mutant was tested. However many mutants are missed, the jobs
-# pass; each writes its counts and its missed mutants to its summary, and
-# the last job writes one list for the whole run to its summary and keeps
-# it as the artifact `surviving-mutants`. The development page
-# (website/content/docs/development.md, "Mutation testing") says how to
-# read it.
+# A job that tests mutants fails only when its result would mislead: the
+# tests fail on the code as it is, cargo-mutants fails, or the time limit
+# ends a run before every mutant was tested. Each writes its counts and its
+# missed mutants to its summary, and the last job writes one list for the
+# whole run to its summary and keeps it as the artifact `surviving-mutants`.
+# That job holds the floor: it fails when the list has a mutant that
+# scripts/mutants-accepted.txt has not (scripts/mutants_floor.py). The
+# development page (website/content/docs/development.md, "Mutation testing")
+# says how to read it.
 #
 # By hand, `group` runs one group and `shard` one part of it: `scope` with
 # `0/50` is a fiftieth of that group's mutants, about four, which is how
@@ -195,6 +196,9 @@ jobs:
             surviving-mutants.md
           retention-days: 90
           if-no-files-found: error
+      - name: Compare the missed mutants with the floor
+        # Last, so that a run below the floor still leaves its lists.
+        run: python3 -I scripts/mutants_floor.py scripts/mutants-accepted.txt surviving-mutants.txt
 
   night:
     name: report a failed nightly run

@@ -145,6 +145,7 @@ CI_ONLY = {
     "scripts/mutants.sh pin": "prints the pinned cargo-mutants for the step that downloads it",
     "scripts/mutants.sh matrix": "prints the jobs of a mutation testing run for the job matrix",
     "scripts/mutants.sh summary": "writes the counts and the missed mutants of the results a mutation testing job made",
+    "scripts/mutants_floor.py": "compares the missed mutants of a mutation testing run with the known ones; the hook runs its tests, scripts/test_mutants_floor.py",
     "scripts/mutants.sh missed": "lists the missed mutants of the results a mutation testing run made",
     "scripts/nextest.sh install": "installs the pinned cargo-nextest on the runner",
     "scripts/nextest.sh pin": "prints the pinned cargo-nextest for the step that downloads it",
