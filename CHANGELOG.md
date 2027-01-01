@@ -10,6 +10,17 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Each release has a container image, `ghcr.io/normb/vcon-server`, for amd64
+  and arm64.**
+  - Was: You built the image yourself.
+  - Effect: The server runs as not root, and the image has a health check. An
+    attestation says which workflow made it.
+  - Do: Nothing. The volumes of an image you built fit this one.
+  - Docs: [Run it in a
+    container](https://vcon-server.com/docs/container/#take-the-published-image)
+
 ## [0.7.7] - 2026-12-30
 
 ### Changed

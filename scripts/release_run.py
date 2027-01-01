@@ -41,6 +41,8 @@ PROVING = (
     "both builds identical",
     "run on each distribution (x86_64-unknown-linux-gnu)",
     "run on each distribution (aarch64-unknown-linux-gnu)",
+    "run the container image (amd64)",
+    "run the container image (arm64)",
     "SBOM, checksums and attestations",
 )
 

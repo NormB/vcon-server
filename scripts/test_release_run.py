@@ -116,6 +116,7 @@ class Find(unittest.TestCase):
         # Another name there, and every tag would build all again.
         jobs = yaml.safe_load((HERE.parent / ".github/workflows/release.yml").read_text())["jobs"]
         tried = [jobs["smoke"]["name"].replace("${{ matrix.target }}", leg["target"]) for leg in jobs["smoke"]["strategy"]["matrix"]["include"]]
+        tried += [jobs["image-try"]["name"].replace("${{ matrix.arch }}", leg["arch"]) for leg in jobs["image-try"]["strategy"]["matrix"]["include"]]
         self.assertEqual(sorted(rr.PROVING), sorted([jobs["reproduced"]["name"], *tried, jobs["attest"]["name"]]))
 
     def test_an_answer_that_cannot_be_read_is_asked_again_and_then_gives_none(self):
