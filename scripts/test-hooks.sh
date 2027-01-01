@@ -55,6 +55,11 @@ cp "$src/website/content/_index.md" website/content/
 # adds it.
 mkdir -p website/static/.well-known
 cp "$src/website/static/.well-known/security.txt" website/static/.well-known/
+# The site's script and styles, which scripts/test_check_site_links.py holds
+# to each other.
+mkdir -p website/static/js website/sass
+cp "$src/website/static/js/nav.js" website/static/js/
+cp "$src/website/sass/style.scss" website/sass/
 grep -v '^author = ' "$src/website/config.toml" > website/config.toml
 cp "$src/SECURITY.md" .
 # A workspace shaped like the real one: one crate under crates/, ready to

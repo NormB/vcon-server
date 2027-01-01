@@ -22,11 +22,9 @@ requires "license/cla" again is refused.
 ADVISORY names the checks that run on every pull request on purpose
 without being required. It holds `Contract` (.github/workflows/contract.yml),
 the comparison of the contract with the newest release, advisory until
-1.0, and `CI extended success`, ci.yml's tier 2, which a release tag needs
-through `CI full success` instead (scripts/ci_full_gate.py); the jobs it
-needs are gated by it as a required check's are. `DCO`
-(.github/workflows/dco.yml) left it on 2026-11-18, when the ruleset began
-to require it. A job whose condition holds one of SOME_PRS runs on some
+1.0. `DCO` (.github/workflows/dco.yml) left it on 2026-11-18 and
+`CI extended success`, ci.yml's tier 2, on 2026-12-30, when the ruleset
+began to require them. A job whose condition holds one of SOME_PRS runs on some
 pull requests only, and is judged as a job of a workflow that does not run
 on every pull request. A name there
 is refused when the ruleset requires it, when a required job needs it (it
@@ -53,7 +51,7 @@ import re
 import sys
 
 EXTERNAL = frozenset()
-ADVISORY = frozenset({"Contract", "CI extended success"})
+ADVISORY = frozenset({"Contract"})
 # A job whose condition names one of these runs on some pull requests only:
 # ci.yml's tier 3 with its verdict (the pull request of a release X.Y.0, and
 # ci-full.yml's call), the proof of a push to main, and a nightly run's issue.
