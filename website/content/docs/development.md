@@ -1602,13 +1602,12 @@ A squash has a message no pull request checked, so CI full's first job
 checks the messages of every push.
 
 Write the squash's message yourself. Without one, GitHub joins the messages of
-the commits, and adds a `Co-authored-by:` line with an email address when
-their author address is not the one you merge with. The check refuses that
-line, and the site is not deployed until the next push passes:
+the commits, and can add a `Co-authored-by:` line with an email address. The
+check refuses that line, and the site is not deployed until the next push
+passes:
 
 ```sh
-gh pr merge <N> --squash --match-head-commit <head sha> \
-  --author-email '<ID>+<login>@users.noreply.github.com' --body-file <file>
+gh pr merge <N> --squash --match-head-commit <head sha> --body-file <file>
 ```
 
 CI full's last job says in its name what happened, and
