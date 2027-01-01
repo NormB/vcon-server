@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_site_links.py: in the built site every internal
 link names a built file, every #fragment names an id on its page, and the
-problem types in openapi.json are exactly the built problems/ pages.
+problem types in openapi.json are exactly the built problems/ pages. And
+that a web font that comes late leaves the site's pages as they are.
 
 Run with: python3 -I scripts/test_check_site_links.py
 """
@@ -10,6 +11,7 @@ Run with: python3 -I scripts/test_check_site_links.py
 import importlib.util
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -198,6 +200,52 @@ class ProblemTypes(SiteCase):
     def test_a_site_without_openapi_json_is_reported(self):
         (self.site.root / "openapi.json").unlink()
         self.assertOneProblem("openapi.json")
+
+
+class Fonts(unittest.TestCase):
+    """A web font that misses the first paint must not change the page later."""
+
+    WEBSITE = HERE.parent / "website"
+    # nav.js in a page with both families, where the first paint finds the
+    # status of each as given; prints the classes of <html> after it.
+    PAGE = """
+        const [script, ...status] = process.argv.slice(1);
+        const classes = new Set();
+        const classList = { add: (c) => classes.add(c), toggle: (c, on) => on ? classes.add(c) : classes.delete(c) };
+        const fonts = ['Inter', '"JetBrains Mono"'].map((family, i) => ({ family, status: status[i] }));
+        const document = { documentElement: { classList }, fonts, readyState: 'loading', addEventListener() {} };
+        let painted;
+        class PerformanceObserver { constructor(f) { painted = f; } observe() {} disconnect() {} }
+        const window = { matchMedia: () => ({}) };
+        new Function('document', 'window', 'PerformanceObserver', script)(document, window, PerformanceObserver);
+        const paint = (name) => painted({ getEntriesByName: (n) => n === name ? [{}] : [] }, new PerformanceObserver(painted));
+        paint('first-paint');
+        const early = classes.size;
+        paint('first-contentful-paint');
+        console.log(early, [...classes].sort().join(' '));
+    """
+
+    def test_only_a_family_that_missed_the_first_paint_leaves_its_stack(self):
+        script = (self.WEBSITE / "static/js/nav.js").read_text()
+        for status, expected in [
+            (("loaded", "loaded"), "1 js"),
+            (("loading", "loaded"), "1 js system-sans"),
+            (("loaded", "unloaded"), "1 js system-mono"),
+            (("loading", "loading"), "1 js system-mono system-sans"),
+        ]:
+            with self.subTest(status=status):
+                done = subprocess.run(
+                    ["node", "-e", self.PAGE, script, *status], capture_output=True, text=True, check=True
+                )
+                self.assertEqual(done.stdout.strip(), expected)
+
+    def test_each_stack_starts_at_the_variable_that_nav_js_changes(self):
+        style = (self.WEBSITE / "sass/style.scss").read_text()
+        for name, web, after in [("sans", "Inter", "system-ui"), ("mono", "JetBrains Mono", "ui-monospace")]:
+            with self.subTest(name=name):
+                self.assertIn(f"--{name}: var(--web-{name}), {after},", style)
+                self.assertIn(f".system-{name} {{ --web-{name}: {after}; }}", style)
+                self.assertEqual(style.count(f'"{web}"'), 2, "its @font-face and its variable")
 
 
 if __name__ == "__main__":
