@@ -16,8 +16,8 @@ You may not need a script:
 
 - **You have files and want to send them once:** use
   [`vcon-client store`](@/docs/vcon-client.md).
-- **You want the calls of a SIP network:** [sipnab](@/docs/sipnab.md) records them and
-  sends them.
+- **You want the calls of a SIP network:** [sipnab](@/docs/sipnab.md) listens to
+  them and sends each one, with its sound when it can hear it.
 - **You are looking for the vCon [Conserver](@/docs/glossary.md#conserver):** that is
   another project, at
   [github.com/vcon-dev/vcon-server](https://github.com/vcon-dev/vcon-server).

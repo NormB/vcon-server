@@ -19,12 +19,23 @@ phones ⇄ SIP server          sipnab                         vcon-server
                                 │ 2. forwarder: sends each file ─► stores it
 ```
 
-sipnab only listens. The phones and the SIP server do not change. The vCon says who called whom
-and when, and holds the SIP messages.
-
 You set up two services: the capture, which writes each call to a directory, and the forwarder,
 which sends the files. If the server is down, the files wait. At the end you make a test call and
 read it back.
+
+## What the vCon holds
+
+sipnab only listens. The phones and the SIP server do not change. The vCon says who called whom
+and when, holds the SIP messages, and holds the sound of the call when sipnab can hear it:
+
+| The call | Its sound in the vCon |
+|---|---|
+| The sound passes the host of sipnab, not encrypted | yes, one channel for each side |
+| The phones send the sound straight to each other, past that host | no |
+| The sound is encrypted (SRTP), and sipnab has no key for it | no |
+| The call is longer than [about ten minutes](#long-calls) | no, until you raise two limits |
+
+A call without sound is stored all the same.
 
 ## Before you start
 
@@ -37,7 +48,7 @@ read it back.
   `ca.pem` there, and let it reach port 8443 of the server.
 - One shell for every step: later steps use variables that earlier steps set.
 
-This page uses sipnab 0.6.3 and, for the test call, SIPp 3.7.3 on Debian 13.
+This page uses sipnab 0.6.10 and, for the test call, SIPp 3.7.3 on Debian 13.
 
 ```sh
 URL=https://vcon.example.com:8443
@@ -49,18 +60,19 @@ TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG | jq -r 'select(.
 ## Install sipnab
 
 Download sipnab's Debian package for this machine and the checksums of its release, and compare
-them. The `-noaudio` package is the right one for a server. The other one can also play sound:
+them. Do not take the package whose name ends in `-noaudio`: it cannot write the small sound
+format (Opus) that this page uses.
 
 ```sh
-VERSION=0.6.3
-DEB=sipnab_${VERSION}_$(dpkg --print-architecture)-noaudio.deb
+VERSION=0.6.10
+DEB=sipnab_${VERSION}_$(dpkg --print-architecture).deb
 curl -fsSLO https://github.com/NormB/sipnab/releases/download/v$VERSION/$DEB
 curl -fsSLO https://github.com/NormB/sipnab/releases/download/v$VERSION/SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
 
 ```text
-sipnab_<version>_<cpu>-noaudio.deb: OK
+sipnab_<version>_<cpu>.deb: OK
 ```
 
 Install it. The package makes the account `sipnab` and installs the unit
@@ -70,16 +82,17 @@ Install it. The package makes the account `sipnab` and installs the unit
 sudo apt-get install -y -qq "./$DEB" >/dev/null
 ```
 
-`sipnab --version` lists `vcon` among the features:
+`sipnab --version` lists `vcon` and `opus` among the features:
 
 ```sh
 sipnab --version | head -n 1
-sipnab --version | head -n 1 | grep -o -w vcon
+sipnab --version | head -n 1 | grep -o -w -e vcon -e opus
 ```
 
 ```text
-sipnab 0.6.3 (v0.6.3 <commit>) features: <features>
+sipnab 0.6.10 (v0.6.10 <commit>) features: <features>
 vcon
+opus
 ```
 
 ## Make a key that may only write
@@ -114,7 +127,7 @@ sudo stat -c '%a %U %n' /etc/sipnab/vcon-forward.auth
 
 A capture rule, `[[vcon.rule]]`, picks the calls to write with a filter and
 names the directory they go to. This one writes every call that starts with
-an INVITE. sipnab writes a call once it has ended and been quiet for five
+an INVITE, with its sound. sipnab writes a call once it has ended and been quiet for five
 seconds, about ten seconds after its last message. Save it as
 `sipnab.toml`:
 
@@ -124,7 +137,23 @@ seconds, about ten seconds after its last message. Save it as
 name = "vcon-server"
 when = "method == 'INVITE'"
 dir = "/var/lib/sipnab/vcon"
+audio = "inline"
+audio_format = "opus"
+grouping = "call"
 ```
+
+- **`audio = "inline"`** puts the sound into the vCon. Without this line there is none.
+- **`audio_format = "opus"`** makes it about a fifth of the size of a WAV file.
+- **`grouping = "call"`** is for a telephone system (PBX) such as Asterisk or FreeSWITCH. There
+  each call has two parts: one from the caller to the PBX, one from the PBX to the other phone.
+  With this line both are in one vCon, each with its own recording. Without it you get two vCons
+  for each call.
+
+sipnab joins two parts when the PBX passes an identifier from one to the other. If yours passes
+none, sipnab goes by the time, and can join two calls that have nothing to do with each other.
+Look at some of your own calls first. sipnab's page
+[Calls through a PBX or a B2BUA](https://github.com/NormB/sipnab/blob/main/docs/vcon-rules.md#calls-through-a-pbx-or-a-b2bua)
+says how. If calls are joined wrongly, leave the line out.
 
 The packaged unit runs `sipnab -N -d any`, a capture of every interface, as
 the account `sipnab`, which may write only under `/var/lib/sipnab`. It reads
@@ -205,14 +234,17 @@ active
 ## Make a test call
 
 [SIPp](https://sipp.sourceforge.net/) places a call with no phone: one SIPp
-answers on port 5060, another calls it from port 5061, holds the call for a
-second and hangs up. Both are on the loopback interface, which the capture
-sees:
+answers on port 5060, another calls it from port 5061, plays a short recording
+and hangs up after about nine seconds. Both are on the loopback interface, which
+the capture sees. The caller needs `sudo`, because it sends the sound through a
+raw socket:
 
 ```sh
 sudo apt-get install -y -qq sip-tester >/dev/null
-sipp -sn uas -i 127.0.0.1 -p 5060 -nostdin >/dev/null &
-sipp -sn uac -i 127.0.0.1 -p 5061 -m 1 -d 1000 -nostdin 127.0.0.1:5060 >/dev/null 2>&1 && echo "1 call made"
+mkdir -p pcap
+ln -sf /usr/share/sip-tester/*.pcap pcap/
+sipp -sn uas -i 127.0.0.1 -p 5060 -min_rtp_port 7000 -rtp_echo -nostdin >/dev/null &
+sudo sipp -sn uac_pcap -i 127.0.0.1 -p 5061 -m 1 -nostdin 127.0.0.1:5060 >/dev/null 2>&1 && echo "1 call made"
 kill $!
 ```
 
@@ -253,16 +285,16 @@ the same bytes
 ```
 
 The parties are the caller and the callee as SIPp named them, and sipnab
-itself as an observer; the dialog is the call:
+itself as an observer. The dialog is the call, with its sound:
 
 ```sh
 jq -c '[.parties[] | .name // .role]' stored.vcon
-jq -c '[.dialog[] | .type]' stored.vcon
+jq -c '[.dialog[] | {type, mediatype, sound: ((.body // "") | length > 1000)}]' stored.vcon
 ```
 
 ```text
 ["sipp","service","observer"]
-["recording"]
+[{"type":"recording","mediatype":"audio/ogg","sound":true}]
 ```
 
 The forwarder's key holds `write` alone. It is refused a read:
@@ -298,7 +330,7 @@ sudo -u vcon vcon-server key list --tenant "$TENANT" --config $CONFIG \
 {"revoked":true}
 ```
 
-A second call is delivered with the new key:
+A second call is delivered with the new key. This one has no sound, which is enough for the test:
 
 ```sh
 sipp -sn uas -i 127.0.0.1 -p 5060 -nostdin >/dev/null &
@@ -354,7 +386,45 @@ timeout 60 sh -c 'until [ "$(sudo find /var/lib/sipnab/vcon/delivered -name "*.v
 delivered
 ```
 
+## Long calls
+
+Two limits say how long a call can be. Nothing warns you at the phone: a call over the first
+limit is stored **without its sound**.
+
+| Limit | Where | Default | Enough for |
+|---|---|---|---|
+| `max_inline_media_mib` | the rule in `sipnab.toml`, for each part of a call | 5 MiB | about 10 minutes as Opus, 2 minutes as WAV |
+| [`limits.body`](@/docs/configuration.md) | the server, for the whole vCon | 16 MiB | a PBX call with two parts of 5 MiB |
+
+For calls of up to an hour through a PBX, by calculation: set `max_inline_media_mib = 32` in the
+rule, and on the server
+
+```toml
+[limits]
+body = 67108864
+```
+
+Raise the server's limit first, and restart both. If the server's limit is too low, it refuses
+the vCon with `413`, and the forwarder puts it into `failed/`. If you
+[search](@/docs/search-text.md), raise `search.max_vcon_bytes` to the same number: a search leaves
+out a larger vCon, and counts it.
+
 ## When a step fails
+
+- **The vCon has no sound:** ask it why. This prints `carried` when the sound is there,
+  `refused-over-budget` when the call was [too long](#long-calls), and `not-considered` when the
+  rule has no `audio` line. Anything else means that sipnab saw no sound it could read: see
+  [what the vCon holds](#what-the-vcon-holds).
+
+  ```sh
+  jq -r '.attachments[] | select(.purpose == "sipnab-capture-completeness") | .body
+    | (if type == "string" then fromjson else . end) | .media' stored.vcon
+  ```
+
+  ```text
+  carried
+  ```
+
 
 - **`FAILED` after the download:** the file is not the one of the release. Download it again. If it
   fails again, do not install it.
@@ -381,6 +451,7 @@ The two services stay, and go on storing calls. Delete the files of this page:
 
 ```sh
 rm -f "$DEB" SHA256SUMS.txt sipnab.toml stored.vcon
+rm -r pcap
 unset VERSION DEB SENT READER OLD_ID KEY_ID
 ```
 

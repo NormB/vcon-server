@@ -27,6 +27,25 @@ explains what goes and what stays in detail.
 To remove a whole vCon instead, delete it: see
 [retention and legal holds](@/docs/retention-and-holds.md).
 
+## First, find the person's vCons
+
+This page starts with a vCon whose uuid you know. **The server has no command yet that lists
+every vCon of a person.** [Search](@/docs/search-text.md) finds many of them, but not all. Plan
+for what it leaves out:
+
+| Not found by a search | What you can do today |
+|---|---|
+| A number, name or address written in another form: a search for `+15555550101` does not find `+1-555-555-0101` | search for each form that your programs write |
+| vCons older than the window, 31 days for each call (up to 366, if you set it) | go through the years, window by window |
+| Where the tenant requires consent: vCons whose consent was **withdrawn** or has expired, that have none, or whose consent does not cover your purpose in full. A person who withdraws consent often asks for erasure next | [list the withdrawn ones](#find-vcons-with-withdrawn-consent) from the audit log, and read them with a `legal` key |
+| Encrypted vCons. The server cannot read them; the answer counts them | ask the program that holds the key |
+| What is in an attachment, and a recording that has no transcript | read the vCon |
+| Deleted vCons whose retention has not ended | look for the person in your own records |
+
+So also ask the systems that know the person, such as the telephone system or the customer
+records, for their calls. Write down what you could not look into, and say so in your answer to
+the person.
+
 ## Before you start
 
 You need the server from [getting started](@/docs/getting-started.md), with its tenant `acme`,
@@ -58,6 +77,20 @@ ERASER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope delete \
 LEGAL=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope legal \
   --label erase-legal --config $CONFIG | jq -r .token)
 ```
+
+## Find vCons with withdrawn consent
+
+Skip this if your tenant does not [require consent](@/docs/http-api.md#reading-under-consent). The
+audit log names each vCon whose consent was withdrawn. This prints their uuids, and nothing on a
+new server:
+
+```sh
+sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
+  | jq -r 'select(.action == "consent_revoke" and .status < 300) | .target' | sort -u
+```
+
+Read each with the `legal` key, at `GET /legal/vcons/{uuid}`, and look for the person. A legal read
+needs no consent, and the log records it. Consent that expired is not in this list.
 
 ## Store a vCon with two versions
 
@@ -325,6 +358,12 @@ person who is now at that place. For a record without a fingerprint, read the vC
 then give `--trust-index`.
 
 ## Complete the purge with a key rotation
+
+**Do this once for many requests, not once for each.** It stops the server, and it ends all
+backups from before. One rotation completes every erasure made since the last one. So erase each
+person's parts when they ask, and rotate on a fixed day, for example once a month. Choose the
+day so that the last step is done within the time that your law gives you to answer. Until then
+the old backups still hold the data.
 
 A backup holds the data as it was, sealed with the keys of that time. To make all old backups
 unreadable, you replace both keys and destroy the old master key.
