@@ -27,8 +27,12 @@ def job(name, **more):
     return {"name": name, "runs-on": "ubuntu-latest", "steps": [{"run": "true"}], **more}
 
 
+TIER2 = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
+
+
 def workflows(**changes):
-    """ci.yml, codeql.yml and osv-scanner.yml as they are shaped, and
+    """ci.yml, codeql.yml and osv-scanner.yml as they are shaped, ci.yml's
+    tier-2 verdict with a job it needs in a file of its own, tier2.yml, and
     sanitizers.yml, filtered by path. PyYAML reads the key `on` as True."""
     out = {
         "ci.yml": {True: {"push": {"branches": ["main"]}, "pull_request": None}, "jobs": {
@@ -45,17 +49,21 @@ def workflows(**changes):
                                    "with": {"category": "/language:${{ matrix.language }}"}}]),
         }},
         "osv-scanner.yml": {True: {"pull_request": None, "workflow_dispatch": None}, "jobs": {"scan": job("OSV (all lockfiles)")}},
+        "tier2.yml": {True: {"pull_request": None}, "jobs": {
+            "hooks": job("git hooks", **{"if": TIER2}),
+            "ci-extended-success": job("CI extended success", needs=["hooks"], **{"if": f"always() && ({TIER2})"}),
+        }},
         "sanitizers.yml": {True: {"pull_request": {"paths": ["crates/**"]}}, "jobs": {"asan": job("AddressSanitizer (vcon-server)")}},
     }
     out.update(changes)
     return out
 
 
-REQUIRED = ["fmt, clippy, tests", "CI success", "Analyze (actions)", "Analyze (rust)", "OSV (all lockfiles)", "CodeQL"]
-# Ruleset 25842923 ("main") from 2026-12-17, when CI's tiers left it `CI
-# success` of ci.yml's checks (it began to require `DCO` and stopped
-# requiring the CLA assistant's `license/cla` on 2026-11-18).
-LIVE = ["CI success", "Analyze (actions)", "Analyze (javascript-typescript)", "Analyze (rust)",
+REQUIRED = ["fmt, clippy, tests", "CI success", "CI extended success", "Analyze (actions)", "Analyze (rust)", "OSV (all lockfiles)", "CodeQL"]
+# Ruleset 25842923 ("main") from 2026-12-30, when `CI extended success`
+# joined `CI success` of ci.yml's checks (it began to require `DCO` and
+# stopped requiring the CLA assistant's `license/cla` on 2026-11-18).
+LIVE = ["CI success", "CI extended success", "Analyze (actions)", "Analyze (javascript-typescript)", "Analyze (rust)",
         "OSV (all lockfiles)", "CodeQL", "DCO"]
 NO_CLA = "the ruleset requires 'license/cla', which no workflow job reports"
 UNSCANNED = "the ruleset requires 'CodeQL', which code scanning reports only on a pull request whose CodeQL analysis is uploaded, and no workflow that runs on every pull request uploads one"
@@ -219,20 +227,9 @@ def dco(**more):
     return {"dco.yml": {True: {"pull_request": None}, "jobs": {"dco": job("DCO", **more)}}}
 
 
-TIER2 = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
-
-
 def contract(**more):
-    """contract.yml as it is shaped: one job, on every pull request; and
-    ADVISORY's other check, ci.yml's tier-2 verdict, in a file of its own
-    here, with the tier-2 job it needs."""
-    return {
-        "contract.yml": {True: {"pull_request": None}, "jobs": {"contract": job("Contract", **more)}},
-        "tier2.yml": {True: {"pull_request": None}, "jobs": {
-            "hooks": job("git hooks", **{"if": TIER2}),
-            "ci-extended-success": job("CI extended success", needs=["hooks"], **{"if": f"always() && ({TIER2})"}),
-        }},
-    }
+    """contract.yml as it is shaped: one job, on every pull request."""
+    return {"contract.yml": {True: {"pull_request": None}, "jobs": {"contract": job("Contract", **more)}}}
 
 
 ADVISORY_REQUIRED = "the ruleset requires 'DCO', which ADVISORY in scripts/check_required_checks.py still lists: remove it from ADVISORY"
@@ -243,7 +240,7 @@ DCO_UNNEEDED = "dco.yml: 'DCO' runs on every pull request, but no required check
 class Advisory(unittest.TestCase):
     """A job named in ADVISORY reports on every pull request without being
     required. The tests pass their own list; main passes ADVISORY, which
-    holds `Contract` (contract.yml); `DCO` left it on 2026-11-18."""
+    holds `Contract` (contract.yml)."""
 
     def test_an_advisory_job_may_run_on_every_pr_unrequired(self):
         self.assertEqual(check.problems(workflows(**dco()), REQUIRED, {"DCO"}), [])
@@ -292,10 +289,10 @@ class Advisory(unittest.TestCase):
 
     def test_the_list_holds_contract_and_is_kept(self):
         # Decision (ix): the advisory jobs are named here, and a name leaves
-        # when the ruleset requires it. `DCO` left on 2026-11-18; `Contract`
-        # (contract.yml) is advisory until 1.0; `CI extended success`
-        # (ci.yml's tier 2, 2026-12-17) is held by the release gate instead.
-        self.assertEqual(check.ADVISORY, frozenset({"Contract", "CI extended success"}))
+        # when the ruleset requires it. `DCO` left on 2026-11-18 and
+        # `CI extended success` on 2026-12-30; `Contract` (contract.yml) is
+        # advisory until 1.0.
+        self.assertEqual(check.ADVISORY, frozenset({"Contract"}))
         self.assertIsInstance(check.ADVISORY, frozenset)
 
     def test_the_list_allows_no_unrequired_job_but_contract(self):
@@ -307,10 +304,7 @@ class Advisory(unittest.TestCase):
 
     def test_the_list_without_a_contract_job_names_it_stale(self):
         found = check.problems(workflows(), REQUIRED, check.ADVISORY)
-        self.assertEqual(found, [
-            "ADVISORY lists 'CI extended success', which no job that runs on every pull request reports",
-            "ADVISORY lists 'Contract', which no job that runs on every pull request reports",
-        ])
+        self.assertEqual(found, ["ADVISORY lists 'Contract', which no job that runs on every pull request reports"])
 
     def test_a_required_contract_while_listed_is_refused(self):
         found = check.problems(workflows(**contract()), REQUIRED + ["Contract"], check.ADVISORY)
@@ -395,11 +389,10 @@ class Retired(unittest.TestCase):
 
 
 class Tiers(unittest.TestCase):
-    """ci.yml's tiers: tier 2 is gated by `CI extended success`, which
-    ADVISORY lists; tier 3 and ci-full.yml's jobs run on some pull requests
-    only."""
+    """ci.yml's tiers: tier 2 is gated by `CI extended success`; tier 3 and
+    ci-full.yml's jobs run on some pull requests only."""
 
-    def test_a_tier_2_job_its_verdict_needs_may_run_unrequired(self):
+    def test_a_tier_2_job_its_verdict_needs_is_gated(self):
         self.assertEqual(check.problems(workflows(**contract()), REQUIRED, check.ADVISORY), [])
 
     def test_a_tier_2_job_no_verdict_needs_is_refused(self):

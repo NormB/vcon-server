@@ -6,9 +6,10 @@ name: CI
 # job-level condition of scripts/ci_success.py:
 #
 # - Tier 1, every pull request: no condition. `CI success` needs each of
-#   them and is the one check of this workflow the ruleset requires.
+#   them, and the ruleset requires it.
 # - Tier 2, a pull request from a branch of this repository: TIER2.
-#   `CI extended success` needs each of them and is not required.
+#   `CI extended success` needs each of them, and the ruleset requires it
+#   too; on a fork's pull request it is skipped, which counts as passed.
 # - Tier 3, the pull request of a release X.Y.0, and ci-full.yml's call of
 #   this workflow with `full` (the nightly run, a run by hand, a push to
 #   main whose tree no pull request proved): TIER3, and the how-to
@@ -1765,7 +1766,7 @@ jobs:
         timeout-minutes: 15
         run: docker exec debian13 scripts/nextest.sh run -p vcon --locked --features openssl --no-fail-fast
 
-  # The one check of this workflow the main branch's ruleset must name. It
+  # The main branch's ruleset must name this check. It
   # needs every tier-1 job above, so the how-to scenarios, whose check
   # names change with their matrix and which start only after docs-binary,
   # gate a merge as well. It runs even when a job failed (a skipped check
@@ -1789,7 +1790,7 @@ jobs:
 
   # Tier 2's verdict, beside CI success on a pull request from a branch of
   # this repository, by the same rule: every tier-2 job succeeded. The
-  # ruleset does not require it; a release tag does (release.yml, job version).
+  # ruleset requires it, and a release tag does (release.yml, job version).
   ci-extended-success:
     name: CI extended success
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)

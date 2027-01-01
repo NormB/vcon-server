@@ -7,14 +7,15 @@ ci-full.yml.
 ci.yml's jobs are in three tiers (website/content/docs/development.md,
 "CI's three tiers"), told apart by their job-level condition alone:
 
-  tier 1  no condition: every pull request runs it. "CI success", the one
-          check of ci.yml the main branch's ruleset names, needs each of
+  tier 1  no condition: every pull request runs it. "CI success", which
+          the main branch's ruleset requires, needs each of
           them, so a job whose check name changes with its matrix (the
           how-to scenarios) or that starts only after another job still
           gates the merge.
   tier 2  `if: TIER2`: a pull request from a branch of this repository,
           never a fork's (two of them run on self-hosted runners). "CI
-          extended success" needs each of them; it is not required.
+          extended success" needs each of them; the ruleset requires it
+          too, and GitHub counts it as passed where it is skipped.
   tier 3  `if: TIER3`: THE RULE for what takes long and has found nothing
           that another check did not find. It runs every night and by hand
           (ci-full.yml's call of ci.yml with `full`), and on the pull

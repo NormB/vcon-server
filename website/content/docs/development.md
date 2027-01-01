@@ -1642,8 +1642,9 @@ target must be on the list.
 
 ### CI's three tiers
 
-A pull request waits for one required check of `ci.yml`, `CI success`,
-and the jobs it needs took from 11 to 32 minutes in the pull requests'
+A pull request waits for two required checks of `ci.yml`, `CI success` and,
+from a branch of this repository, `CI extended success`. The jobs that
+`CI success` needs took from 11 to 32 minutes in the pull requests'
 green runs of 2026-12-18, by how busy GitHub's runners were: the account runs
 20 jobs at once, over all its repositories, so a job saved is a wait saved.
 Each job of `ci.yml` is in one tier, by its job-level condition
@@ -1652,7 +1653,7 @@ Each job of `ci.yml` is in one tier, by its job-level condition
 | Tier | Runs | Verdict | Jobs |
 |---|---|---|---|
 | 1 | every pull request | `CI success`, required | fmt, clippy, tests; the client examples; the perf gate; the scan, with commit messages, the logo files and the CI images; cargo-deny; the website (two parts); the console; the Lean model; the JOSE cross-check; `libvcon`; the how-to scenarios of `PULL_REQUEST_JOBS`, in two jobs |
-| 2 | a pull request from a branch of this repository, never a fork's | `CI extended success`, not required | the `postgres` and `fleet` features' tests, the package check and the git hooks, on aarch64; coverage, RustFS, MinIO, the PostgreSQL catalog (18), the key backends (OpenBao and Vault transit), the API schema fuzz, the scale harness, and the server on the system's OpenSSL (Debian 13) |
+| 2 | a pull request from a branch of this repository, never a fork's | `CI extended success`, required; a fork's pull request skips it, which counts as passed | the `postgres` and `fleet` features' tests, the package check and the git hooks, on aarch64; coverage, RustFS, MinIO, the PostgreSQL catalog (18), the key backends (OpenBao and Vault transit), the API schema fuzz, the scale harness, and the server on the system's OpenSSL (Debian 13) |
 | 3 | the pull request of a release X.Y.0 (head branch `release/X.Y.0` or `release-X.Y.0` of this repository), and `ci-full.yml`: each night at 02:07 UTC, by hand, and a push to `main` that no pull request proved | `CI full success` | every job of tiers 1 and 2; the planted panic of each fuzz target; the how-to scenarios of `NIGHT_SCENARIOS` (Let's Encrypt, and the install with cargo and from source) |
 
 **The rule for tier 3** is at the top of `scripts/ci_success.py`: a check goes
