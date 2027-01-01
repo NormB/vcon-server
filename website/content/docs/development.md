@@ -1601,6 +1601,16 @@ tree, a missing, skipped or red check, an answer that cannot be read.
 A squash has a message no pull request checked, so CI full's first job
 checks the messages of every push.
 
+Write the squash's message yourself. Without one, GitHub joins the messages of
+the commits, and adds a `Co-authored-by:` line with an email address when
+their author address is not the one you merge with. The check refuses that
+line, and the site is not deployed until the next push passes:
+
+```sh
+gh pr merge <N> --squash --match-head-commit <head sha> \
+  --author-email '<ID>+<login>@users.noreply.github.com' --body-file <file>
+```
+
 CI full's last job says in its name what happened, and
 `scripts/ci_success.py round` fails it when the name and the results
 differ:
