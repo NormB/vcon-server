@@ -15,16 +15,6 @@ before release 1.0. This page says what works
 today; each other page describes only what is built, unless it says
 otherwise.
 
-## On `main` only
-
-The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.7.7 does not have this; it comes in the next
-one:
-
-- **Find a person:** `vcon-client person find` lists the vCons of a person,
-  with the new route `POST /legal/person-find`. See
-  [Find a person](@/docs/vcon-client.md#find-a-person).
-
 ## Feature status
 
 Each cargo feature and each client below has one of two statuses:
@@ -915,11 +905,14 @@ once, for every entry here:
 ## On `main` only
 
 The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.7.7 does not have this:
+release holds yet. Release 0.7.7 does not have these:
 
 - **A container image of each release:** `ghcr.io/normb/vcon-server`, for
   amd64 and arm64. See
   [take the published image](@/docs/container.md#take-the-published-image).
+- **Find a person:** `vcon-client person find` lists the vCons of a person,
+  with the new route `POST /legal/person-find`. See
+  [Find a person](@/docs/vcon-client.md#find-a-person).
 
 ## Being built
 

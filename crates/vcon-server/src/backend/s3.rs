@@ -1237,11 +1237,13 @@ mod tests {
     #[test]
     fn an_unreadable_ca_file_is_refused_without_its_content() {
         use crate::tls::broken_pem::{assert_no_content, unreadable};
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("authorities.pem");
         for (fault, text) in unreadable("CERTIFICATE") {
-            let (_dir, path) = secret_in(text.as_bytes());
+            std::fs::write(&path, text).expect("writes the file");
             let error = crate::tls::read_ca(&path, "storage.s3").expect_err(fault);
             assert!(
-                error.contains("storage.s3.ca_file") && error.contains("s3.secret"),
+                error.contains("storage.s3.ca_file") && error.contains("authorities.pem"),
                 "{fault}: the error names the key and the file: {error}"
             );
             assert_no_content(&error, fault);
