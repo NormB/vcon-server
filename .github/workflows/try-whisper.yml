@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
+# A trial on a branch of its own, never merged: how long whisper.cpp needs on
+# four processors for speech in telephone quality, and how many words it
+# gets wrong.
+name: Try whisper
+on:
+  push:
+    branches: [try/whisper-speed]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - name: Build whisper.cpp
+        timeout-minutes: 30
+        run: |
+          git clone -q --depth 1 -b v1.9.6 https://github.com/ggml-org/whisper.cpp w
+          cmake -S w -B w/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF > /dev/null
+          cmake --build w/build -j 4 --target whisper-cli > /dev/null
+          for m in tiny base small; do
+            (cd w && sh models/download-ggml-model.sh $m > /dev/null 2>&1)
+          done
+          (cd w && sh models/download-vad-model.sh silero-v5.1.2 > /dev/null 2>&1) || true
+          ls -l w/models/*.bin
+          lscpu | grep -E 'Model name|^CPU\(s\)'
+      - name: Make the calls
+        timeout-minutes: 20
+        run: |
+          sudo timeout 300 apt-get -o Acquire::Retries=3 install -y -q ffmpeg > /dev/null
+          pip install -q --break-system-packages jiwer whisper-normalizer
+          curl --retry 5 --retry-all-errors -sSfL https://www.openslr.org/resources/12/dev-clean.tar.gz | tar xz
+          cat > calls.py <<'P'
+          # Twelve speakers, six calls: what each says goes to its side of
+          # the call, and the other side is silent meanwhile.
+          import glob, os, subprocess
+          speakers = sorted(glob.glob("LibriSpeech/dev-clean/*"))[:12]
+          for n in range(6):
+              sides, texts = ([], []), ([], [])
+              for side in (0, 1):
+                  chapter = sorted(glob.glob(speakers[2 * n + side] + "/*"))[0]
+                  for line in open(glob.glob(chapter + "/*.txt")[0]).read().splitlines()[:12]:
+                      name, text = line.split(" ", 1)
+                      sides[side].append(f"{chapter}/{name}.flac")
+                      texts[side].append(text)
+              for side in (0, 1):
+                  parts, filters = [], []
+                  for turn in range(min(map(len, sides))):
+                      for who in (0, 1):
+                          parts += ["-i", sides[who][turn]]
+                          loud = "1" if who == side else "0"
+                          filters.append(f"[{len(filters)}]volume={loud}[a{len(filters)}]")
+                  count = len(filters)
+                  graph = ";".join(filters) + ";" + "".join(f"[a{i}]" for i in range(count))
+                  graph += f"concat=n={count}:v=0:a=1[o]"
+                  out = f"call{n}-{side}.wav"
+                  # mu-law at 8 kHz is what a telephone line carries.
+                  subprocess.run(["ffmpeg", "-v", "error", "-y", *parts, "-filter_complex", graph,
+                      "-map", "[o]", "-ar", "8000", "-ac", "1", "-c:a", "pcm_mulaw", "line.wav"], check=True)
+                  subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", "line.wav", "-c:a", "pcm_s16le", out], check=True)
+                  turns = min(map(len, sides))
+                  open(f"call{n}-{side}.ref", "w").write(" ".join(texts[side][:turns]))
+          P
+          python3 calls.py
+          ls -l call*.wav
+      - name: Measure
+        run: |
+          cat > measure.py <<'P'
+          import glob, os, subprocess, time, wave
+          import jiwer
+          from whisper_normalizer.english import EnglishTextNormalizer
+          plain = EnglishTextNormalizer()
+          vad = glob.glob("w/models/ggml-silero*.bin")
+          ways = {"all": []}
+          if vad:
+              ways["speech only"] = ["--vad", "-vm", vad[0]]
+          print("model | way | threads | seconds of sound | seconds needed | share | words wrong in 100 | worst channel")
+          for model in ("tiny", "base", "small"):
+              for way, flags in ways.items():
+                  for threads in (2, 4):
+                      needed = sound = 0.0
+                      refs, hyps, shares = [], [], []
+                      for path in sorted(glob.glob("call*.wav")):
+                          with wave.open(path) as w:
+                              length = w.getnframes() / w.getframerate()
+                          start = time.monotonic()
+                          ran = subprocess.run(["w/build/bin/whisper-cli", "-m", f"w/models/ggml-{model}.bin",
+                              "-t", str(threads), "-l", "en", "-nt", "-np", *flags, path],
+                              capture_output=True, text=True, check=True)
+                          took = time.monotonic() - start
+                          needed += took; sound += length; shares.append(took / length)
+                          refs.append(plain(open(path[:-4] + ".ref").read()))
+                          hyps.append(plain(ran.stdout))
+                      wrong = 100 * jiwer.wer(refs, hyps)
+                      print(f"{model} | {way} | {threads} | {sound:.0f} | {needed:.1f} | {needed / sound:.3f} | {wrong:.1f} | {max(shares):.3f}", flush=True)
+          P
+          python3 measure.py | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Listen to silence
+        run: |
+          ffmpeg -v error -y -f lavfi -i anullsrc=r=8000:cl=mono -t 60 silence.wav
+          ffmpeg -v error -y -f lavfi -i anoisesrc=r=8000:a=0.005 -t 60 noise.wav
+          for f in silence noise; do for m in tiny base small; do
+            echo "== $f $m"; w/build/bin/whisper-cli -m w/models/ggml-$m.bin -l en -np -t 4 $f.wav
+          done; done
