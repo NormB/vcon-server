@@ -54,7 +54,7 @@ These are facts about the project as it stands, not plans.
     --bundle vcon-server-$VERSION.intoto.jsonl --repo NormB/vcon-server
   ```
 
-- A release goes to three places, each published by a job of
+- A release goes to four places, each published by a job of
   `.github/workflows/release.yml`, and each controlled by the maintainer's
   accounts:
 
@@ -62,6 +62,7 @@ These are facts about the project as it stands, not plans.
   |---|---|---|
   | [GitHub Releases](https://github.com/NormB/vcon-server/releases) | `publish` | The archives, the Debian packages of `libvcon`, the checksums, their signature and the build provenance |
   | [crates.io](https://crates.io/crates/vcon-server) | `crates-io` | The crates `vcon` and `vcon-server`, and `vcon-client` from its first release |
+  | [GitHub's container registry](https://github.com/NormB/vcon-server/pkgs/container/vcon-server) | `image-tag` | The image of the server, from 0.7.8 on |
   | [vcon-server.com](https://vcon-server.com/) | `site` | The documentation, deployed to GitHub Pages |
 
 - Only the newest release receives fixes
