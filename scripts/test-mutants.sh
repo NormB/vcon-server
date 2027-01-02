@@ -160,7 +160,7 @@ case " $line " in *" --test-tool "*) bad "vcon's doc tests judge its mutants too
 case " $line " in *" --file crates/vcon/src/**/*.rs "*) ok ;; *) bad "a glob reaches cargo-mutants as written: $line" ;; esac
 [ -f "$work/out/vcon/mutants.out/mutants.json" ] && ok || bad "a whole group's results are under its name"
 
-# No floor: missed mutants and timeouts pass. What misleads fails.
+# A shard has no floor: missed mutants and timeouts pass. What misleads fails.
 fresh
 FAKE_MODE=missed fake bash "$here/mutants.sh" run vcon > "$work/stdout" 2> "$work/err" && grep -q "2 caught, 1 missed" "$work/stdout" && ok || bad "a run with a missed mutant passes and counts it"
 FAKE_MODE=timeout fake bash "$here/mutants.sh" run vcon > "$work/stdout" 2> "$work/err" && grep -q "1 timed out" "$work/stdout" && ok || bad "a run with a mutant out of time passes and counts it"
@@ -220,8 +220,8 @@ fi
 # Nothing in this script fetches a release asset except fetch-pinned.sh.
 if grep -qE '\b(curl|wget)\b' <<<"$(grep -vE '^\s*#' "$here/mutants.sh")"; then bad "mutants.sh runs curl or wget itself"; else ok; fi
 
-# The workflow never runs on a pull request or a push, and has no floor to
-# trip: its triggers are the schedule and a run by hand.
+# The workflow never runs on a pull request or a push: its triggers are the
+# schedule and a run by hand.
 if python3 -I - "$here/../.github/workflows/mutants.yml" <<'PY' 2> "$work/err"
 import sys, yaml
 doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))

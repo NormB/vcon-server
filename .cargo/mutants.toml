@@ -28,6 +28,10 @@ exclude_re = [
   'RsaPublic::bits',
   # The fields of a uuid have no bit in common: `|` and `^` are one number.
   'replace \| with \^ in uuid_v8',
+  # A byte is a letter or a figure, or it is `d62`, or it is `d63`: every caller
+  # gives two different signs for these, `-` and `_` or `+` and `/`, so no two
+  # of the three are true at once, and `|` and `^` are one answer.
+  'replace \| with \^ in only_digits',
   # With no place found, the pass that `>=` adds finds none either and
   # changes nothing.
   'replace > with >= in Vcon::replace_with',

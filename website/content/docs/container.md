@@ -78,6 +78,9 @@ in `compose.yaml`:
     security_opt: ["no-new-privileges:true"]
 ```
 
+The image has Debian's packages of the day of its release, and the image of an older release is never built again. For the
+newest packages, take the next release or build the image yourself.
+
 ### Build the image
 
 Save this as `Dockerfile`. The first stage downloads the release for the
