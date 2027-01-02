@@ -786,6 +786,11 @@ mod tests {
     #[test]
     fn a_prefix_that_starts_inside_another_is_found() {
         assert_eq!(
+            found("__REDACTED_REF__REDACTED_REF_7"),
+            [("__REDACTED_REF_", None), ("__REDACTED_REF_7", Some(7))],
+            "the two share one underscore"
+        );
+        assert_eq!(
             found("__REDACTED_REF___REDACTED_REF_7"),
             [("__REDACTED_REF_", None), ("__REDACTED_REF_7", Some(7))],
             "a prefix with no digit, then a reference"
