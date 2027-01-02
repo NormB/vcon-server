@@ -1249,8 +1249,9 @@ with a version.
 
 The steps of a release are therefore: land the release commit (its Pages
 run ends held), push the signed tag, and let `release.yml` run to its end,
-its job `site` included; the site names the release when that job has
-passed. The merge itself starts the release's builds: `release.yml` runs on
+its jobs `site` and `image-tag` included; the site names the release when
+the first has passed, and the second gives [the container
+image](#the-container-image) its version. The merge itself starts the release's builds: `release.yml` runs on
 `main` when the version has no tag yet, and attests what it built. The tag's
 run waits for CI full and for that run (`scripts/release_run.py` finds it,
 and asks that its latest attempt compared, tried and attested the files),
@@ -2335,6 +2336,35 @@ From 0.7.2 `scripts/client-package.sh` packs the client: `archive` makes its
 archive from the release build, and `deb` the Debian package of that archive.
 `reproduced` installs the package on each run, and `attest` makes the ones that
 are released, with their checksums, attestations and SBOM.
+
+### The container image
+
+`scripts/server-image.sh` makes `ghcr.io/normb/vcon-server` from `packaging/Dockerfile` and the binaries in the release
+archives, for both CPUs at once, and compiles nothing. Two builds of one commit have the same digest. In `release.yml`:
+
+| Job | What it does | When |
+|---|---|---|
+| `image` | makes the image as a file | in each run that builds |
+| `image-try` | starts it on each CPU, as not root, with a read-only file system and no capability; stores a vCon, stops, starts, and reads it | after `image` |
+| `attest` | waits for both, and attests the file with the archives | not on a pull request |
+| `image-push` | verifies the file's attestation, uploads the image without a tag, and attests it in the registry | on a tag, after `sign` |
+| `image-tag` | names it by its version | on a tag, when the GitHub release and the crates exist |
+
+A tag that names another image already is not moved: the job fails. When `image-push` or `image-tag` fails, the
+release is complete but for the image: run the failed job again.
+
+To try a change on your machine, with the archives of a release in `dist/` (it needs Docker, and `skopeo` for `load`):
+
+```sh
+scripts/server-image.sh build dist "$VERSION" image.tar
+scripts/server-image.sh load image.tar vcon-server:tried
+scripts/server-image.sh try vcon-server:tried "$VERSION"
+```
+
+GitHub makes a new package private. After the first release with an image, its owner sets `vcon-server` to public once, in
+the package's settings. Until then nobody else can pull it.
+
+### What a build's log proves
 
 What a run that built proves is in its log: an `identical:` line for each binary and target,
 with the digest of the binary in that run's archive. Release 0.4.6 was

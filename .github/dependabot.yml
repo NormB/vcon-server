@@ -108,9 +108,12 @@ updates:
     commit-message:
       prefix: "deps"
 
-  # The ClusterFuzzLite builder image, pinned by digest.
+  # The ClusterFuzzLite builder image and the base of the server's image,
+  # pinned by digest.
   - package-ecosystem: "docker"
-    directory: "/.clusterfuzzlite"
+    directories:
+      - "/.clusterfuzzlite"
+      - "/packaging"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 2

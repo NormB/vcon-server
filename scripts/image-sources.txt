@@ -16,3 +16,4 @@ ubuntu                   mirror.gcr.io/library/ubuntu public.ecr.aws/docker/libr
 hashicorp/vault          mirror.gcr.io/hashicorp/vault public.ecr.aws/hashicorp/vault docker.io/hashicorp/vault
 ghcr.io/openbao/openbao  ghcr.io/openbao/openbao quay.io/openbao/openbao docker.io/openbao/openbao
 ghcr.io/rustfs/rustfs    ghcr.io/rustfs/rustfs quay.io/rustfs/rustfs docker.io/rustfs/rustfs
+moby/buildkit            mirror.gcr.io/moby/buildkit docker.io/moby/buildkit
