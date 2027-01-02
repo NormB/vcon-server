@@ -45,6 +45,7 @@ To look through vCons in a browser, open the [console](@/docs/console.md). It ne
 | let a department manage its own keys | [Administer a tenant with a key](@/docs/tenant-administration.md) |
 | limit which keys that department may make | [Roles, scopes and a tenant's role cap](@/docs/roles-and-scopes.md) |
 | see who read a vCon | [Read the audit logs](@/docs/read-audit-logs.md) |
+| find the vCons of a person | [Find a person](@/docs/vcon-client.md#find-a-person) |
 | erase one person's data | [Erase one party's data from a stored vCon](@/docs/erase-party.md) |
 
 ## Keep it running

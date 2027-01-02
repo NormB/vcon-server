@@ -606,6 +606,13 @@ pub trait CatalogTx {
         since: Option<i64>,
         until: Option<i64>,
     ) -> Result<Vec<ExportedRow>, StoreError>;
+    /// Up to `rows` kept versions, as `exported` lists them, after the one
+    /// stored at `after`'s time with its id.
+    fn exported_after(
+        &mut self,
+        after: Option<(i64, VersionId)>,
+        rows: u32,
+    ) -> Result<Vec<ExportedRow>, StoreError>;
     /// The times of every successful purge recorded, as stored.
     fn purge_times(&mut self) -> Result<Vec<String>, StoreError>;
     /// Starts a nested part that `rollback_part` undoes and `release_part`

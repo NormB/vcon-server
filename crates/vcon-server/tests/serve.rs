@@ -29,6 +29,8 @@ use vcon_server::retention::Retention;
 use vcon_server::store::Caller;
 use vcon_server::tenants::Tenants;
 
+#[path = "support/broken_pem.rs"]
+mod broken_pem;
 #[path = "support/joined.rs"]
 mod joined;
 #[cfg(all(feature = "backend-tests", feature = "postgres"))]
@@ -5072,5 +5074,97 @@ fn a_start_with_plain_http_storage_warns_before_it_reaches_it() {
         );
         at(" WARN vcon_server::plain_http: storage.s3.access_key_id is not set: ");
         assert!(proxy.accept().is_err(), "{start}: the proxy got nothing");
+    }
+}
+
+/// A certificate or key file that is not PEM stops the start: the server
+/// names the file and the kind of fault, and shows nothing of the file.
+#[test]
+fn an_unreadable_certificate_or_key_is_named_without_its_content() {
+    let s = setup();
+    let cert = s.dir.path().join("cert.pem");
+    for (path, label, named) in [
+        (&cert, "CERTIFICATE", "tls.cert"),
+        (&s.tls_key, "PRIVATE KEY", "tls.key"),
+    ] {
+        let good = std::fs::read(path).expect("read");
+        for (fault, text) in broken_pem::unreadable(label) {
+            std::fs::write(path, text).expect("write");
+            let message = stderr(&refused(serve(&s)));
+            named_with_its_fault(&message, named, path, fault);
+        }
+        std::fs::write(path, good).expect("write");
+    }
+}
+
+/// The message names the file by its setting and its path, says what is
+/// wrong with it, and shows nothing of it.
+fn named_with_its_fault(message: &str, named: &str, path: &std::path::Path, fault: &str) {
+    let file = format!("{named} {}: ", path.display());
+    let why = message.split_once(&file).map(|(_, why)| why);
+    assert!(
+        why.is_some_and(
+            |w| w.starts_with("not PEM that can be read") || w.starts_with("the file holds no")
+        ),
+        "{named}, {fault}: {message}"
+    );
+    broken_pem::assert_no_content(message, fault);
+}
+
+/// The operator listener's files are named in the same way.
+#[test]
+fn an_unreadable_operator_certificate_or_key_is_named_without_its_content() {
+    let s = setup();
+    let (cert, key) = (
+        s.dir.path().join("operator.pem"),
+        s.dir.path().join("operator.key"),
+    );
+    let mut text = std::fs::read_to_string(&s.config).expect("read");
+    text.push_str(&format!(
+        "\n[operator]\nlisten = \"127.0.0.1:0\"\n[operator.tls]\ncert = {cert:?}\nkey = {key:?}\n"
+    ));
+    std::fs::write(&s.config, text).expect("write");
+    for (path, label, named) in [
+        (&cert, "CERTIFICATE", "operator.tls.cert"),
+        (&key, "PRIVATE KEY", "operator.tls.key"),
+    ] {
+        for (from, to) in [
+            (s.dir.path().join("cert.pem"), &cert),
+            (s.tls_key.clone(), &key),
+        ] {
+            std::fs::copy(from, to).expect("copied");
+        }
+        for (fault, text) in broken_pem::unreadable(label) {
+            std::fs::write(path, text).expect("write");
+            let message = stderr(&refused(serve(&s)));
+            assert!(
+                message.contains("the operator listener's TLS"),
+                "{fault}: {message}"
+            );
+            named_with_its_fault(&message, named, path, fault);
+        }
+    }
+}
+
+/// `jwk` names the file it cannot read, and prints nothing of it.
+#[test]
+fn jwk_names_an_unreadable_file_and_shows_no_content() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let file = dir.path().join("key.pem");
+    for label in ["PRIVATE KEY", "PUBLIC KEY", "CERTIFICATE"] {
+        for (fault, text) in broken_pem::unreadable(label) {
+            std::fs::write(&file, text).expect("write");
+            let output = Command::new(env!("CARGO_BIN_EXE_vcon-server"))
+                .arg("jwk")
+                .arg(&file)
+                .output()
+                .expect("runs");
+            assert!(!output.status.success(), "{label}, {fault}: refused");
+            let message = stderr(&output);
+            assert!(message.contains("key.pem: "), "{label}, {fault}: {message}");
+            broken_pem::assert_no_content(&message, fault);
+            let printed = String::from_utf8_lossy(&output.stdout);
+            broken_pem::assert_no_content(&printed, fault);
+        }
     }
 }

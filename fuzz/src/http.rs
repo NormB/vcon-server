@@ -152,6 +152,7 @@ impl World {
             // and `[limits.quota]`.
             rates: vcon_server::limits::Gate::new(vcon_server::config::RateLimits::default()),
             quotas: vcon_server::limits::Quotas::default(),
+            persons: vcon_server::person::Turns::default(),
             // No public origin: the listener serves no session, so a
             // request with a session cookie is refused before the registry
             // is read.

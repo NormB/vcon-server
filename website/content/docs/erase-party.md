@@ -29,22 +29,26 @@ To remove a whole vCon instead, delete it: see
 
 ## First, find the person's vCons
 
-This page starts with a vCon whose uuid you know. **The server has no command yet that lists
-every vCon of a person.** [Search](@/docs/search-text.md) finds many of them, but not all. Plan
-for what it leaves out:
+This page starts with a vCon whose uuid you know. To find every uuid, use
+[`vcon-client person find`](@/docs/vcon-client.md#find-a-person). It goes through every version the
+server keeps, and needs a key with the scope `legal`. It is on `main` only, for the next release.
 
-| Not found by a search | What you can do today |
+It finds a number in any way of writing it, and also vCons that were deleted or whose consent was
+withdrawn. Plan for what it cannot find. Each run says how much of this there was:
+
+| Not found | What you can do |
 |---|---|
-| A number, name or address written in another form: a search for `+15555550101` does not find `+1-555-555-0101` | search for each form that your programs write |
-| vCons older than the window, 31 days for each call (up to 366, if you set it) | go through the years, window by window |
-| Where the tenant requires consent: vCons whose consent was **withdrawn** or has expired, that have none, or whose consent does not cover your purpose in full. A person who withdraws consent often asks for erasure next | [list the withdrawn ones](#find-vcons-with-withdrawn-consent) from the audit log, and read them with a `legal` key |
-| Encrypted vCons. The server cannot read them; the answer counts them | ask the program that holds the key |
-| What is in an attachment, and a recording that has no transcript | read the vCon |
-| Deleted vCons whose retention has not ended | look for the person in your own records |
+| What was said in a recording that has no transcript | listen to it, or write it down |
+| What is in an encrypted vCon | ask the program that holds the key |
+| What is in a picture, or in a file held at a `url` | look at it |
+| What is in backups, in exports and in other systems | look there, and [rotate the keys](#complete-the-purge-with-a-key-rotation) for the backups |
 
-So also ask the systems that know the person, such as the telephone system or the customer
-records, for their calls. Write down what you could not look into, and say so in your answer to
-the person.
+A line with `not_attributed` names a part that holds the person's data but belongs to nobody, such
+as an analysis that names no dialog. The erasure below leaves it: store a new version without it first.
+
+A line that says `possible` can be another person. **Read the vCon before you erase from it.** And
+ask the systems that know the person, such as the telephone system or the customer records, for
+their calls. Write down what you could not look into, and say so in your answer to the person.
 
 ## Before you start
 
@@ -77,20 +81,6 @@ ERASER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope delete \
 LEGAL=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope legal \
   --label erase-legal --config $CONFIG | jq -r .token)
 ```
-
-## Find vCons with withdrawn consent
-
-Skip this if your tenant does not [require consent](@/docs/http-api.md#reading-under-consent). The
-audit log names each vCon whose consent was withdrawn. This prints their uuids, and nothing on a
-new server:
-
-```sh
-sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
-  | jq -r 'select(.action == "consent_revoke" and .status < 300) | .target' | sort -u
-```
-
-Read each with the `legal` key, at `GET /legal/vcons/{uuid}`, and look for the person. A legal read
-needs no consent, and the log records it. Consent that expired is not in this list.
 
 ## Store a vCon with two versions
 

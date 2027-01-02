@@ -45,6 +45,8 @@
     "metadata",
     "metrics",
     "openapi",
+    "person_find",
+    "person_find_hit",
     "purge",
     "rate_limited",
     "read",

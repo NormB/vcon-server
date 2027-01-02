@@ -273,6 +273,44 @@ pub enum Refusal {
 pub fn erase_party(body: &[u8], request: Request, now: OffsetDateTime) -> Result<Erased, Refusal> {
     let src = std::str::from_utf8(body).map_err(|_| Refusal::NotAnObject)?;
     let root = Parser::parse(src).ok_or(Refusal::NotAnObject)?;
+    erase_from(body, src, &root, request, now)
+}
+
+/// Whether [`erase_party`] would take each of `parties` out of the vCon in
+/// `body`, with no word about shared parts: `Ok`, or why not. The body is
+/// read once for all of them. The answer ends early, after one party at
+/// least, when `stop` says so.
+pub fn erasable(
+    body: &str,
+    parties: &[usize],
+    stop: &dyn Fn() -> bool,
+) -> Vec<Result<(), Refusal>> {
+    let Some(root) = Parser::parse(body) else {
+        return parties.iter().map(|_| Err(Refusal::NotAnObject)).collect();
+    };
+    let mut answers = Vec::with_capacity(parties.len());
+    for &party in parties {
+        if !answers.is_empty() && stop() {
+            break;
+        }
+        let request = Request {
+            party,
+            ..Request::default()
+        };
+        let now = OffsetDateTime::UNIX_EPOCH;
+        answers.push(erase_from(body.as_bytes(), body, &root, request, now).map(drop));
+    }
+    answers
+}
+
+/// [`erase_party`] of `body`, which is `src`, read as `root`.
+fn erase_from(
+    body: &[u8],
+    src: &str,
+    root: &Node,
+    request: Request,
+    now: OffsetDateTime,
+) -> Result<Erased, Refusal> {
     let Kind::Object(top) = &root.kind else {
         return Err(Refusal::NotAnObject);
     };
@@ -332,7 +370,7 @@ pub fn erase_party(body: &[u8], request: Request, now: OffsetDateTime) -> Result
         })
         .collect();
     if gone.iter().any(|&d| d) {
-        remove_members(&mut edits, &root, top, &gone);
+        remove_members(&mut edits, root, top, &gone);
     }
 
     let changed = !edits.is_empty();
@@ -360,7 +398,7 @@ pub fn erase_party(body: &[u8], request: Request, now: OffsetDateTime) -> Result
         if find(src, top, marker).is_none() {
             added.push((marker, Added::Marker));
         }
-        edits.extend(last_members(src, &root, top, &added));
+        edits.extend(last_members(src, root, top, &added));
     }
 
     let body = apply(body, &mut edits)?;

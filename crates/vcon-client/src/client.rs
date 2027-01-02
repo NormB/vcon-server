@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! The requests a client makes, and what comes back.
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -98,6 +100,38 @@ pub struct List<'a> {
     page: std::vec::IntoIter<Entry>,
     /// The cursor of the next page; `None` when there is none.
     next: Option<Option<String>>,
+}
+
+/// What one call of [`Client::person_find`] found.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct Found {
+    /// The versions the person is in, or may be in, as the server describes
+    /// them: where, how sure, and whether an erasure is possible.
+    pub found: Vec<Value>,
+    /// How many versions were looked at.
+    pub looked_at: u64,
+    /// The versions that were not looked into, by the reason.
+    pub not_looked_into: BTreeMap<String, Vec<Unread>>,
+    /// The recordings, and other sound, that have no transcript.
+    pub recordings_without_text: u64,
+    /// The bodies that are neither sound nor text, such as pictures, and
+    /// those that are encrypted or in a code that is not read.
+    pub files: u64,
+    /// The bodies that are held at a `url` and not in the vCon.
+    pub elsewhere: u64,
+    /// Where the next call goes on; `None` at the end.
+    pub next: Option<String>,
+}
+
+/// A version that the server could not look into.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct Unread {
+    /// The vCon's uuid.
+    pub uuid: Uuid,
+    /// The version.
+    pub version: String,
 }
 
 /// Bytes compared with what the server returns for their uuid.
@@ -306,6 +340,35 @@ impl Client {
             page: Vec::new().into_iter(),
             next: Some(None),
         }
+    }
+
+    /// Looks for a person in the next of the versions the server keeps:
+    /// live, replaced and deleted. `person` is an object with one or more of
+    /// the lists `tel`, `mailto`, `sip`, `name` and `did`, and optionally
+    /// `country`, the country code of numbers written without one. `after`
+    /// is `next` of the call before. The key needs the scope `legal`.
+    ///
+    /// # Errors
+    ///
+    /// Any [`Error`] but [`Error::Settings`] and [`Error::NotAVcon`].
+    pub fn person_find(&self, person: &Value, after: Option<&str>) -> Result<Found, Error> {
+        let mut asked = serde_json::json!({ "person": person });
+        if let Some(after) = after {
+            asked["after"] = after.into();
+        }
+        let body = asked.to_string();
+        let request = Request {
+            path: "/legal/person-find",
+            headers: &[(CONTENT_TYPE, "application/json")],
+            body: Some(body.as_bytes()),
+            ..Request::default()
+        };
+        let found: Found = json(&self.http.send(&request, &[200])?.body)?;
+        // The same place again would be asked for without end.
+        if found.next.is_some() && found.next.as_deref() == after {
+            return Err(Error::Protocol("it does not go on".to_owned()));
+        }
+        Ok(found)
     }
 
     /// The id of the key's tenant; `None` for an operator's key.

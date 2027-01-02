@@ -500,7 +500,7 @@ mod refused {
         w.config.tls_cert = w.dir.path().join("missing.pem");
         let ran = refused(&w.config, tenants(&w));
         assert!(
-            matches!(ran.ended, Err(ServeError::Tls(TlsError::Certificate))),
+            matches!(ran.ended, Err(ServeError::Tls(TlsError::Certificate(_)))),
             "refused for its certificate: {:?}",
             ran.ended.err()
         );
@@ -515,7 +515,7 @@ mod refused {
         w.config.tls_cert = empty;
         let ran = refused(&w.config, tenants(&w));
         assert!(
-            matches!(ran.ended, Err(ServeError::Tls(TlsError::Certificate))),
+            matches!(ran.ended, Err(ServeError::Tls(TlsError::Certificate(_)))),
             "refused for its certificate: {:?}",
             ran.ended.err()
         );
@@ -545,7 +545,7 @@ mod refused {
         std::fs::write(&w.config.tls_key, "not a key").expect("write");
         let ran = refused(&w.config, tenants(&w));
         assert!(
-            matches!(ran.ended, Err(ServeError::Tls(TlsError::Key))),
+            matches!(ran.ended, Err(ServeError::Tls(TlsError::Key(_)))),
             "refused for its key: {:?}",
             ran.ended.err()
         );
@@ -596,7 +596,7 @@ mod refused {
         assert!(
             matches!(
                 ran.ended,
-                Err(ServeError::OperatorTls(TlsError::Certificate))
+                Err(ServeError::OperatorTls(TlsError::Certificate(_)))
             ),
             "refused for the operator certificate: {:?}",
             ran.ended.err()

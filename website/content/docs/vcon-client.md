@@ -217,6 +217,60 @@ A signature is not verified, and nothing is decrypted. For a signed or an
 signature, whoever made it. So the client does not look at a `crit` parameter
 either; the server does, where it checks signatures or has the tenant's key.
 
+## Find a person
+
+A person asks what you hold about them, or asks you to erase it. This goes through every vCon the
+server keeps, also the replaced and the deleted ones and those without consent. It lists each one
+that has a number, an address or a name of the person, and says what it could not read. It
+changes nothing.
+
+It needs a key with the [scope](@/docs/glossary.md#scope) `legal`. Put that key into a file of its
+own, as above. Write who you look for into a file too. **Do not put a number on the command
+line:** other users of the machine can see it there, and the shell keeps it.
+
+<!-- page-test: skip needs a key with the scope legal -->
+```sh
+(umask 077; cat > person.json <<'END'
+{"tel": ["+15555550101"], "mailto": ["caller@example.com"], "name": ["Caller Example"],
+ "country": "1"}
+END
+)
+vcon-client --client ~/.config/vcon-client/client.toml --key-file ~/.config/vcon-client/legal.token \
+  person find --person person.json --out found.jsonl
+```
+
+Write each number with `+` and its country code. `country` is the country of the numbers that are
+stored without one: **all** of them are then read as numbers of that country, and a match is
+`certain`. Leave it out if your calls come from several countries. Give every number and address
+that you know of the person, and an old name or another spelling as well.
+
+The list has one line for each version, and says how sure the match is:
+
+| `match` | Do |
+|---|---|
+| `certain` | It is the same address, or the same number, and one of the two numbers has its country code. |
+| `possible` | Read the vCon and decide: it can be another person. It is a number without its country code, an extension, a SIP account at another provider, or the same name. |
+| `mentioned` | The person is no party, but a text, a transcript or an attachment names them. |
+
+[The HTTP API](@/docs/http-api.md#find-a-person) explains each member of a line. Then
+[erase the person](@/docs/erase-party.md) from each vCon.
+
+The last line of the list, and the report, say what was **not** searched, in `notes`. Read them:
+what was said in a recording without a transcript is not searched, and backups and other systems
+are not either. In a text, a name in another order, a number in words and a number of fewer than
+eight digits can be missed. `complete` is `true` only if the run came to its end and every version
+could be read. If not, the exit code is not 0. An encrypted vCon, for example, has a line
+`not-looked-into`.
+
+If a run ends before its end, its last line has `next`. Give that with `--after` to another run,
+which lists the rest. A list without a last line comes from a run that was stopped: run it again
+from the start. Two tenants can search at once, one run each, and a run keeps its turn to its end.
+Another one waits for a minute, or as long as `--retry-for` says.
+
+The list names vCons of a person, so it is personal data. With `--out` the file is for you only;
+with `>` the shell decides who can read it. Delete it and `person.json` when you have answered the
+person. The server's audit log [keeps something too](@/docs/audit-log-records.md#what-a-search-for-a-person-leaves).
+
 ## Settings
 
 Each setting is a line of the client file or an option, and the option wins:
@@ -245,6 +299,7 @@ No option takes the key itself, because other users can see the command line.
 | 7 | No answer in time, or a server that is too busy or failed. Run the command again. |
 | 8 | The answer is not one of a vcon-server. |
 | 9 | Something is to be repaired first: the certificate is not trusted, or a vCon is damaged on the server. |
+| 10 | `person find`: the list is there, but not everything could be looked into. |
 
 ## When a step fails
 
@@ -269,6 +324,9 @@ own [refusal](@/problems/_index.md).
   of one vCon, and about 100 bytes for each line of the journal.
 - A vCon of up to 64 MiB, and a gzipped one that inflates to up to 64 MiB;
   `--max-size` and `--max-inflated` set other limits.
+- `person find`: two runs at once on a server, of two tenants. No setting
+  changes that, and a run has no longest time: two tenants that search one
+  time after the other can keep a third one waiting.
 - It uses no proxy and follows no redirect.
 - `Retry-After` is read as a number of seconds, not as a date.
 

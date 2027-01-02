@@ -311,6 +311,12 @@ pub enum Action {
     Search,
     /// A vCon a search answered as a hit, under its version.
     SearchHit,
+    /// A look for a person in every version kept (`POST
+    /// /legal/person-find`), with a keyed fingerprint of what was asked; its
+    /// target says in numbers what was found and left out.
+    PersonFind,
+    /// A version the person is in, or may be in.
+    PersonFindHit,
     /// The first record of a log's hash tree, written before the first
     /// record of a log that holds records from before the tree: its count
     /// is how many those are. It answers no request.
@@ -414,6 +420,8 @@ impl Action {
             Action::SessionEnd => "session_end",
             Action::Search => "search",
             Action::SearchHit => "search_hit",
+            Action::PersonFind => "person_find",
+            Action::PersonFindHit => "person_find_hit",
             Action::AuditChainStart => "audit_chain_start",
             Action::CountClosed => "count_closed",
             Action::CheckpointKey => "checkpoint_key",
@@ -1451,6 +1459,8 @@ mod tests {
             Action::SessionEnd => "session_end",
             Action::Search => "search",
             Action::SearchHit => "search_hit",
+            Action::PersonFind => "person_find",
+            Action::PersonFindHit => "person_find_hit",
             Action::AuditChainStart => "audit_chain_start",
             Action::CountClosed => "count_closed",
             Action::CheckpointKey => "checkpoint_key",
@@ -1537,6 +1547,8 @@ mod tests {
             Action::SessionEnd,
             Action::Search,
             Action::SearchHit,
+            Action::PersonFind,
+            Action::PersonFindHit,
             Action::AuditChainStart,
             Action::CountClosed,
             Action::CheckpointKey,

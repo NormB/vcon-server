@@ -133,7 +133,7 @@ fn the_page_and_the_help_list_the_same_exit_codes() {
         .filter(|word| word.parse::<u8>().is_ok())
         .collect();
     assert_eq!(on_page, in_help, "the same codes in the same order");
-    assert_eq!(on_page.len(), 10, "0 to 9");
+    assert_eq!(on_page.len(), 11, "0 to 10");
 }
 
 #[test]

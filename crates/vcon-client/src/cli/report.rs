@@ -29,6 +29,7 @@ pub(crate) enum Exit {
     NoAnswer = 7,
     Protocol = 8,
     Broken = 9,
+    LeftOut = 10,
 }
 
 /// Why a run ends before its end.

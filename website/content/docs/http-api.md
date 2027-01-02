@@ -597,6 +597,7 @@ All need the `legal` scope. See [retention and legal holds](@/docs/retention-and
 
 | Route | Answers |
 |---|---|
+| `POST /legal/person-find` | `200`: where a person is; see [find a person](#find-a-person) |
 | `GET /legal/vcons/{uuid}` | `200`: the current version, or the latest kept version of a deleted uuid, with `ETag` and `Vcon-State: live` or `deleted`; with `view=masked`, its [masked view](#masked-view) |
 | `GET /legal/vcons/{uuid}/versions` | `200`: JSON array, oldest first, of `{"version", "stored_at", "hidden_at", "current"}` |
 | `GET /legal/vcons/{uuid}/versions/{version}` | `200`: that kept version, as stored, with `ETag` and `Vcon-State`; with `view=masked`, its [masked view](#masked-view) |
@@ -609,6 +610,66 @@ A malformed version id is [`bad-path-version`](@/problems/bad-path-version.md)
 
 `GET /legal/vcons/{uuid}` and `GET /legal/vcons/{uuid}/versions/{version}`
 take the optional `reveal` parameter; see [reveals](#reveals).
+
+### Find a person
+
+`POST /legal/person-find` looks for a person in every version the tenant keeps: live, replaced
+or deleted, also where consent was withdrawn. It finds their numbers, addresses, names and DIDs in
+the parties, the texts, the transcripts and the attachments, and counts what it cannot read. It is for a person who asks what you hold, or asks
+you to erase it. It changes nothing. [`vcon-client person find`](@/docs/vcon-client.md#find-a-person)
+makes all the calls for you.
+
+```json
+{"person": {"tel": ["+15555550101"], "mailto": ["caller@example.com"], "country": "1"}}
+```
+
+`person` has one or more of the lists `tel`, `mailto`, `sip`, `name` and `did`, 100 entries at
+most together. `country` is the country code of numbers that are written without one: every such
+number, asked or stored, is then read as one of that country.
+
+One call looks at 10,000 versions at most, or for about 10 seconds. While `next` in the answer is
+not `null`, send the same person again with `"after": "<next>"`. Only then have you seen all.
+What is stored meanwhile comes at the end, and is looked into too, unless the clock of the server
+was set back. `next` is of this person alone. A version can be listed twice when a party of its
+vCon was erased meanwhile.
+
+| `match` | Means |
+|---|---|
+| `certain` | The same address, or the same number, however it is written: `+1 555 555 0101`, `001-555-555-0101` and `sip:+15555550101@pbx.example.com` are one. One side at least has the country code. With `country`, `(555) 555-0101` too. |
+| `possible` | Look yourself, since it can be another person: a number without its country code, also when both sides have the same digits; an extension; the same name; a SIP user at another host. |
+| `mentioned` | No party matches, but the subject, a text, a transcript or an attachment names the person. |
+
+Each entry of `found` is one version:
+
+| Member | Means |
+|---|---|
+| `uuid`, `version`, `stored_at` | Which one it is, and when it was stored. |
+| `state` | `live`: what a read returns. `old`: it was replaced. `deleted`: its vCon is deleted. |
+| `form` | `unsigned` or `signed`. |
+| `held` | `true`: a [legal hold](@/docs/retention-and-holds.md#legal-holds) keeps it. |
+| `match` | The surest match in it. |
+| `parties` | The parties that match, 100 at most. `party` is the place in `parties`, and `by` names the members it was found by; `other` is any member but `tel`, `mailto`, `sip`, `name` and `did`. |
+| `more_parties` | How many more parties match. |
+| `mentioned` | The other parts that name the person: their places in `dialog`, `analysis` and the like, or `true` for another member. |
+| `not_attributed` | Those of them in `analysis` and `attachments` that belong to no party, dialog or session. **Look at them yourself:** `erase-party` leaves them as they are. |
+
+A party of a live version has `erase`: whether [`erase-party`](@/docs/erase-party.md) would take it
+out (`ready`), or what is in the way (`shared`, `signed`, `held`, `unsupported`). `unknown` means
+that there was no time to find out. No answer holds the number, the address or the name.
+
+What was not searched is said beside `found`:
+
+| Member | Means |
+|---|---|
+| `not_looked_into` | Each version that could not be read, by the reason: `encrypted`, `too_large`, `damaged`, `not_a_vcon`, or `changed` for one that was rewritten twice during the call. |
+| `recordings_without_text` | Recordings and other sound with no transcript. |
+| `files` | Parts that are no text that can be read: pictures, encrypted parts, and mail with a part in code. |
+| `elsewhere` | Parts that are held at a `url`. |
+
+A search of many calls keeps its turn from its first call to its last. One tenant has one turn, and
+a server two. Another search is refused meanwhile with
+[`search-busy`](@/problems/search-busy.md) (503). A turn ends 10 seconds after a call that no other
+follows.
 
 ## Admin
 

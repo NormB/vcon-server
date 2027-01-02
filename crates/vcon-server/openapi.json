@@ -3480,6 +3480,147 @@
         }
       }
     },
+    "/legal/person-find": {
+      "post": {
+        "operationId": "personFind",
+        "summary": "Find the versions a person is in, for a request for access or erasure",
+        "description": "Needs a key with the legal scope. Looks into every version the tenant keeps, live, replaced or deleted, whatever its consent record says, in the order they were stored. One call looks at some of them; while next is not null, send the same person again with next as after. The answer says where the person is and how sure that is, and never the number, address or name. It changes nothing. Each call and each version found is recorded, with a keyed fingerprint of who was asked for.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Who to look for, at most 16384 bytes",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonFindRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the versions looked at hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonFindResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad request: bad-query, bad-body or key-and-session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid bearer key: unauthorized, or key-expired for a key past its expiry",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not allow this, or this listener does not serve this kind of key: forbidden, wrong-listener",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The body did not arrive in time: timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than limits.body: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not sent as application/json: unsupported-media-type",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed: internal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service cannot answer now: search-busy, unavailable, audit-rolled-back or audit-failed",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/legal/vcons/{uuid}": {
       "parameters": [
         {
@@ -7827,6 +7968,364 @@
             "type": "string",
             "format": "date-time",
             "description": "When its current version was stored"
+          }
+        }
+      },
+      "PersonFindRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "person"
+        ],
+        "description": "Rules the schema cannot state, each answered with bad-query: the lists hold 1 to 100 entries together, and each entry reads as what its list is for.",
+        "properties": {
+          "person": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "tel": {
+                "type": "array",
+                "maxItems": 100,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Telephone numbers, in any common way of writing"
+              },
+              "mailto": {
+                "type": "array",
+                "maxItems": 100,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Mail addresses"
+              },
+              "sip": {
+                "type": "array",
+                "maxItems": 100,
+                "items": {
+                  "type": "string"
+                },
+                "description": "SIP addresses; one whose user is a number is that number too"
+              },
+              "name": {
+                "type": "array",
+                "maxItems": 100,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Names; a name alone is only a possible match"
+              },
+              "did": {
+                "type": "array",
+                "maxItems": 100,
+                "items": {
+                  "type": "string"
+                },
+                "description": "DIDs"
+              },
+              "country": {
+                "type": "string",
+                "pattern": "^\\+?[1-9][0-9]{0,2}$",
+                "description": "The country code that numbers written without one are read under"
+              }
+            }
+          },
+          "after": {
+            "type": "string",
+            "description": "next of the call before"
+          }
+        }
+      },
+      "PersonFindResult": {
+        "type": "object",
+        "required": [
+          "found",
+          "looked_at",
+          "not_looked_into",
+          "recordings_without_text",
+          "files",
+          "elsewhere",
+          "next"
+        ],
+        "properties": {
+          "found": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "uuid",
+                "version",
+                "state",
+                "stored_at",
+                "form",
+                "held",
+                "match",
+                "parties",
+                "more_parties",
+                "mentioned",
+                "not_attributed"
+              ],
+              "properties": {
+                "uuid": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "live",
+                    "old",
+                    "deleted"
+                  ]
+                },
+                "stored_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "form": {
+                  "type": "string",
+                  "enum": [
+                    "unsigned",
+                    "signed"
+                  ]
+                },
+                "held": {
+                  "type": "boolean",
+                  "description": "Whether the vCon is under a legal hold"
+                },
+                "match": {
+                  "type": "string",
+                  "enum": [
+                    "certain",
+                    "possible",
+                    "mentioned"
+                  ],
+                  "description": "The surest match; mentioned when no party matches"
+                },
+                "parties": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "party",
+                      "match",
+                      "by"
+                    ],
+                    "properties": {
+                      "party": {
+                        "type": "integer",
+                        "description": "Its place in parties, from 0"
+                      },
+                      "match": {
+                        "type": "string",
+                        "enum": [
+                          "certain",
+                          "possible"
+                        ]
+                      },
+                      "by": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "did",
+                            "mailto",
+                            "name",
+                            "other",
+                            "sip",
+                            "tel"
+                          ]
+                        }
+                      },
+                      "erase": {
+                        "type": "string",
+                        "enum": [
+                          "ready",
+                          "shared",
+                          "signed",
+                          "held",
+                          "unsupported",
+                          "unknown"
+                        ],
+                        "description": "What POST /vcons/{uuid}/erase-party would meet, or unknown when there was no time to find out; only for a live version"
+                      }
+                    }
+                  }
+                },
+                "more_parties": {
+                  "type": "integer",
+                  "description": "How many parties match beside those in parties, which names 100 at most"
+                },
+                "mentioned": {
+                  "type": "object",
+                  "description": "The other parts that mention the person: places in an array of parts, or true for another member",
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "integer"
+                        }
+                      },
+                      {
+                        "type": "boolean"
+                      }
+                    ]
+                  }
+                },
+                "not_attributed": {
+                  "type": "object",
+                  "description": "Those of mentioned that belong to no party, dialog or session: erase-party leaves them as they are",
+                  "properties": {
+                    "analysis": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "attachments": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "looked_at": {
+            "type": "integer",
+            "description": "Versions looked at, those not looked into included"
+          },
+          "not_looked_into": {
+            "type": "object",
+            "required": [
+              "encrypted",
+              "too_large",
+              "damaged",
+              "not_a_vcon",
+              "changed"
+            ],
+            "properties": {
+              "encrypted": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "uuid",
+                    "version"
+                  ],
+                  "properties": {
+                    "uuid": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "too_large": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "uuid",
+                    "version"
+                  ],
+                  "properties": {
+                    "uuid": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "damaged": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "uuid",
+                    "version"
+                  ],
+                  "properties": {
+                    "uuid": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "not_a_vcon": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "uuid",
+                    "version"
+                  ],
+                  "properties": {
+                    "uuid": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "changed": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "uuid",
+                    "version"
+                  ],
+                  "properties": {
+                    "uuid": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "recordings_without_text": {
+            "type": "integer",
+            "description": "Recordings, and other sound, with no transcript: what was said in them was not searched"
+          },
+          "files": {
+            "type": "integer",
+            "description": "Bodies that are neither sound nor text, are encrypted, or are in a code that is not read"
+          },
+          "elsewhere": {
+            "type": "integer",
+            "description": "Bodies held at a url"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "after of the next call; null at the end"
           }
         }
       },

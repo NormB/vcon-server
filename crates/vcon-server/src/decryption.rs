@@ -149,6 +149,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_unreadable_key_file_is_refused_without_its_content() {
+        use crate::tls::broken_pem::{assert_no_content, unreadable};
+        let name = format!("{}.pem", TenantId([7; 16]));
+        for (fault, text) in unreadable("PRIVATE KEY") {
+            let dir = tempfile::tempdir().expect("temp dir");
+            write(dir.path(), &name, &text, 0o600);
+            let refused = Keys::load(Some(dir.path())).expect_err(fault);
+            assert!(
+                refused.contains(&name),
+                "{fault}: it names the file: {refused}"
+            );
+            assert_no_content(&refused, fault);
+        }
+    }
+
+    #[test]
     fn a_bad_file_stops_the_load_and_names_it() {
         let tenant = TenantId([7; 16]);
         let cases = [

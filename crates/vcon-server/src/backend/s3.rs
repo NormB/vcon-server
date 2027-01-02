@@ -1235,6 +1235,20 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_ca_file_is_refused_without_its_content() {
+        use crate::tls::broken_pem::{assert_no_content, unreadable};
+        for (fault, text) in unreadable("CERTIFICATE") {
+            let (_dir, path) = secret_in(text.as_bytes());
+            let error = crate::tls::read_ca(&path, "storage.s3").expect_err(fault);
+            assert!(
+                error.contains("storage.s3.ca_file") && error.contains("s3.secret"),
+                "{fault}: the error names the key and the file: {error}"
+            );
+            assert_no_content(&error, fault);
+        }
+    }
+
+    #[test]
     fn a_ca_file_without_a_valid_certificate_is_refused_by_name() {
         let made = pki();
         for (text, why) in [

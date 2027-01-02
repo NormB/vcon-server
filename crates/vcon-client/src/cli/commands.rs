@@ -13,6 +13,7 @@ use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
 use super::inputs::{self, Input, Inputs, Skipped};
+use super::person::Find;
 use super::report::{self, Exit, Failure, Members};
 use crate::http::base;
 use crate::journal::{Digest, digest, hex};
@@ -45,6 +46,7 @@ Exit status:
    8  The answer is not one of a vcon-server
    9  Something is to be repaired first: the certificate is not trusted, or a vCon is
       damaged on the server
+  10  person find: the list is there, but not everything could be looked into
 
 This program is for github.com/NormB/vcon-server. It does not work with the Conserver,
 the vcon-server of vcon-dev, whose API differs.";
@@ -135,6 +137,17 @@ enum Command {
     /// Compare files with the server, with a journal, or with both, byte for
     /// byte. No signature is verified and nothing is decrypted
     Verify(Verify),
+    /// Find the vCons of a person who asks for access or erasure
+    #[command(subcommand)]
+    Person(PersonCommand),
+}
+
+#[derive(Subcommand)]
+enum PersonCommand {
+    /// Look for a person in every version the server keeps: live, replaced
+    /// and deleted, also where consent was withdrawn. It changes nothing.
+    /// The key needs the scope legal
+    Find(Find),
 }
 
 #[derive(Args)]
@@ -235,14 +248,14 @@ fn uuid(text: &str) -> Result<Uuid, String> {
 
 /// The outcome of a command: what the report counts, and how it ended.
 #[derive(Default)]
-struct Done {
-    members: Members,
-    partly: Option<Exit>,
-    stopped: Option<Failure>,
+pub(super) struct Done {
+    pub(super) members: Members,
+    pub(super) partly: Option<Exit>,
+    pub(super) stopped: Option<Failure>,
 }
 
 impl Done {
-    fn count(&mut self, name: &str, count: u64) {
+    pub(super) fn count(&mut self, name: &str, count: u64) {
         self.members.insert(name.to_owned(), count.into());
     }
 
@@ -276,6 +289,12 @@ impl Cli {
             Command::List(options) => ("list", self.connection.list(options)),
             Command::Check(options) => ("check", self.connection.check(options)),
             Command::Verify(options) => ("verify", self.connection.verify(options)),
+            Command::Person(PersonCommand::Find(options)) => (
+                "person find",
+                self.connection
+                    .open()
+                    .and_then(|client| options.run(&client)),
+            ),
         };
         let mut done = done.unwrap_or_else(|failure| Done {
             stopped: Some(failure),

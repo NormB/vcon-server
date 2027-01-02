@@ -49,6 +49,7 @@ mod erase_routes;
 mod inventory_route;
 mod listen;
 mod metrics_route;
+mod person_route;
 pub(crate) mod purpose;
 mod renew_routes;
 mod report_gate;
@@ -105,6 +106,8 @@ pub struct App {
     /// Whether search is on, its bounds, and the rate and running searches
     /// the route and the MCP tool share.
     pub search: crate::search::Search,
+    /// Whose turn it is to look for a person (`POST /legal/person-find`).
+    pub persons: crate::person::Turns,
     /// What fetches the files of a vCon for a tenant whose `url_fetch` is
     /// `require` (`[url_fetch]`).
     pub fetcher: crate::fetch::Fetcher,
@@ -146,6 +149,7 @@ pub fn router(app: Arc<App>) -> Router {
             get(admin_checkpoint_keys_read),
         )
         .route("/openapi.json", get(openapi))
+        .route("/legal/person-find", post(person_route::find))
         .route("/legal/vcons/{uuid}", get(legal_read))
         .route("/legal/vcons/{uuid}/versions", get(legal_versions))
         .route("/legal/vcons/{uuid}/versions/{version}", get(legal_version))
@@ -3399,10 +3403,13 @@ impl IntoResponse for Problem {
 /// Why the TLS configuration could not be made.
 #[derive(Debug)]
 pub enum TlsError {
-    /// The certificate file could not be read, or holds no certificate.
-    Certificate,
-    /// The key file could not be read, or holds no key.
-    Key,
+    /// The certificate file could not be read, or holds no certificate. The
+    /// text names the configuration key, the file and the kind of fault,
+    /// and nothing of what is in the file.
+    Certificate(String),
+    /// The key file is not PEM, or holds no key; the text is as that of
+    /// `Certificate`.
+    Key(String),
     /// The key file breaks the secret-file rule or cannot be opened; the
     /// text names the configuration key, the file and the fix.
     KeyFile(String),
@@ -3443,19 +3450,24 @@ pub(crate) fn listener_tls(
     named: &str,
     profile: crate::tls::Profile,
 ) -> Result<crate::tls::Listening, TlsError> {
-    let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(certificate)
-        .map_err(|_| TlsError::Certificate)?
+    let refused = |why: &str| {
+        let named = named.strip_suffix("key").unwrap_or(named);
+        TlsError::Certificate(format!("{named}cert {}: {why}", certificate.display()))
+    };
+    let pem = std::fs::read(certificate).map_err(|e| refused(&e.to_string()))?;
+    let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(&pem)
         .collect::<Result<_, _>>()
-        .map_err(|_| TlsError::Certificate)?;
+        .map_err(|_| refused(crate::tls::NOT_PEM))?;
     if chain.is_empty() {
-        return Err(TlsError::Certificate);
+        return Err(refused("the file holds no certificate"));
     }
     let bytes = crate::secret_file::read(key, named).map_err(TlsError::KeyFile)?;
+    let refused = |why: &str| TlsError::Key(format!("{named} {}: {why}", key.display()));
     let keys: Vec<PrivateKeyDer<'static>> = PrivateKeyDer::pem_slice_iter(&bytes)
         .collect::<Result<_, _>>()
-        .map_err(|_| TlsError::Key)?;
+        .map_err(|_| refused(crate::tls::NOT_PEM))?;
     if keys.is_empty() {
-        return Err(TlsError::Key);
+        return Err(refused("the file holds no private key"));
     }
     let mut tls = profile.server_config(chain, keys).map_err(|e| match e {
         crate::tls::Refusal::Profile(why) => TlsError::Profile(why),
@@ -3557,19 +3569,23 @@ pub(crate) mod tests {
             <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600),
         )
         .expect("chmod 0600");
-        assert!(matches!(
-            tls_config(&missing, &c.key),
-            Err(TlsError::Certificate)
-        ));
-        assert!(matches!(
-            tls_config(&empty, &c.key),
-            Err(TlsError::Certificate)
-        ));
+        for (file, why) in [
+            (&missing, "No such file"),
+            (&empty, "the file holds no certificate"),
+        ] {
+            assert!(
+                matches!(tls_config(file, &c.key), Err(TlsError::Certificate(t)) if t.starts_with(&format!("tls.cert {}: {why}", file.display()))),
+                "the file and why: {why}"
+            );
+        }
         assert!(
             matches!(tls_config(&c.cert, &missing), Err(TlsError::KeyFile(t)) if t.starts_with(&format!("tls.key {}: No such file", missing.display()))),
             "a missing key file is named with the key and the path"
         );
-        assert!(matches!(tls_config(&c.cert, &empty), Err(TlsError::Key)));
+        assert!(
+            matches!(tls_config(&c.cert, &empty), Err(TlsError::Key(t)) if t == format!("tls.key {}: the file holds no private key", empty.display())),
+            "the key file and why"
+        );
         assert!(matches!(
             tls_config(&c.cert, &other.key),
             Err(TlsError::Refused(_))
@@ -3902,6 +3918,7 @@ pub(crate) mod tests {
                     settings: search,
                     gate: crate::search::Gate::default(),
                 },
+                persons: crate::person::Turns::default(),
                 fetcher,
                 decryption: decryption
                     .map(|key| crate::decryption::Keys::with(tenant, key))
@@ -8559,6 +8576,8 @@ mod jose_routes;
 #[cfg(test)]
 mod reveal_routes;
 
+#[cfg(test)]
+mod person_tests;
 #[cfg(test)]
 mod search_tests;
 

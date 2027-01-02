@@ -21,6 +21,19 @@ All notable changes to this project are recorded here. The format follows
   - Docs: [Run it in a
     container](https://vcon-server.com/docs/container/#take-the-published-image)
 
+- **Find the vCons of a person.**
+  - Effect: `vcon-client person find` lists the live, replaced and deleted vCons
+    of a person, says which are only possible, and names what it could not read.
+  - Do: Give it a key with the scope `legal`. Programs can use the new route
+    `POST /legal/person-find`.
+  - Docs: <https://vcon-server.com/docs/vcon-client/#find-a-person>
+
+### Changed
+
+- **A start that cannot use its TLS certificate or key names the file.**
+  - Effect: The message has the setting, the path and the kind of fault, such as
+    `not PEM that can be read`, for both listeners.
+
 ## [0.7.7] - 2026-12-30
 
 ### Changed

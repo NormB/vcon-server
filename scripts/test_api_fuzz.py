@@ -533,7 +533,9 @@ ADDED = {
     "400": {("GET", "/vcons/{uuid}"), ("GET", "/legal/vcons/{uuid}"),
             ("GET", "/legal/vcons/{uuid}/versions/{version}"),
             # The search's own rules (search.rs Query::from_json).
-            ("POST", "/vcons/search")},
+            ("POST", "/vcons/search"),
+            # What can be looked for (person.rs).
+            ("POST", "/legal/person-find")},
     "422": {("POST", "/vcons"), ("PUT", "/vcons/{uuid}"), ("PUT", "/tenant/settings"),
             ("POST", "/admin/tenants/{id}/keys"), ("POST", "/tenant/keys"),
             ("PUT", "/admin/tenants/{id}/limits")},

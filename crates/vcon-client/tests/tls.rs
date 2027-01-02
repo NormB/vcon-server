@@ -5,6 +5,9 @@
 
 mod common;
 
+#[path = "../../vcon-server/tests/support/broken_pem.rs"]
+mod broken_pem;
+
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -308,4 +311,34 @@ fn a_redirect_to_plain_http_is_not_followed() {
         0,
         "nothing connected to the plain address"
     );
+}
+
+/// The program says that the file of authorities cannot be read, and shows
+/// nothing of it.
+#[test]
+fn an_unreadable_file_of_authorities_is_refused_without_its_content() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (ca, key) = (dir.path().join("ca.pem"), dir.path().join("key"));
+    private(&key, b"made-up-token\n");
+    for label in ["CERTIFICATE", "PRIVATE KEY"] {
+        for (fault, text) in broken_pem::unreadable(label) {
+            std::fs::write(&ca, text).expect("written");
+            let output = program()
+                .args(["--url", "https://localhost:1", "--ca"])
+                .arg(&ca)
+                .arg("--key-file")
+                .arg(&key)
+                .args(["store", "call.vcon.json"])
+                .output()
+                .expect("it runs");
+            assert!(!output.status.success(), "{label}, {fault}: refused");
+            let message = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                message.contains("not PEM") || message.contains("no certificate"),
+                "{label}, {fault}: {message}"
+            );
+            broken_pem::assert_no_content(&message, fault);
+            broken_pem::assert_no_content(&String::from_utf8_lossy(&output.stdout), fault);
+        }
+    }
 }
