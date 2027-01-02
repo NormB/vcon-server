@@ -34,13 +34,13 @@
 #                                        and each one that ran out of time
 #   scripts/mutants.sh missed DIR...     the missed mutants alone, one a line
 #
-# There is no floor: `run` succeeds however many mutants are missed. A
-# missed mutant is something to read, not a verdict: some are equivalent to
-# the code (a `<` for a `<=` where the two never differ), and the list says
-# where to look. `run` fails when the result would mislead: the tests fail
-# before any mutant is made, cargo-mutants itself fails, or the time limit
-# ($MUTANTS_TIME_LIMIT, as `timeout` reads it; none by default) ends the run
-# before every mutant was tested.
+# `run` succeeds however many mutants are missed: one shard says nothing
+# about the others. The floor is held over the whole run, by
+# scripts/mutants_floor.py in .github/workflows/mutants.yml. `run` fails when
+# the result would mislead: the tests fail before any mutant is made,
+# cargo-mutants itself fails, or the time limit ($MUTANTS_TIME_LIMIT, as
+# `timeout` reads it; none by default) ends the run before every mutant was
+# tested.
 #
 # Which tests judge a mutant: for vcon-server, the library's unit tests
 # (`--lib`), since a build and a run of its integration tests for each of
@@ -256,7 +256,7 @@ for arg in sys.argv[1:]:
         short.append(f"{label}: {total - counts[1]} of {total} mutants were not tested")
 print("## Mutation testing\n")
 print("A missed mutant is a change to the code that no test noticed. "
-      "There is no floor: the lists below are for reading.\n")
+      "The run fails for one that scripts/mutants-accepted.txt does not have.\n")
 print("| Run | Mutants | Tested | Caught | Missed | Timed out | Unviable |")
 print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
 for label, counts in sorted(rows) + ([("all", sums)] if len(rows) > 1 else []):

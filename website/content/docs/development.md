@@ -721,19 +721,23 @@ artifact `surviving-mutants` (`surviving-mutants.txt`, a mutant a line,
 and `surviving-mutants.md`). Each job's own artifact holds the diff of
 every mutant for 30 days.
 
-There is no floor: a run passes however many mutants are missed, and no
-check of a pull request reads the list. A job fails only when its result
-would mislead: the tests fail on the code as it is, cargo-mutants fails,
-or a job reaches five hours before every mutant was tested, in which case
-it still publishes what it found and the group needs more jobs.
+`scripts/mutants-accepted.txt` is the floor: the missed mutants that stay,
+without their lines. The last job fails when a run misses a mutant that is
+not there (`scripts/mutants_floor.py`), and names each accepted one that
+the run did not miss, so that its line can go. No check of a pull request
+reads the list. A job that tests mutants fails only when its result would
+mislead: the tests fail on the code as it is, cargo-mutants fails, or it
+reaches five hours before every mutant was tested, in which case it still
+publishes what it found and the group needs more jobs.
 
 To read the list, take a line such as
 `crates/vcon-server/src/signature.rs:33:9: replace Policy::checking -> bool with true`,
 make that change, and ask which test should have failed. Then one of
 three is true. A test is missing: write it, see it fail on the mutant,
 and the mutant is caught from then on. The mutant is equivalent, a change
-that alters no answer (a bound no input reaches): leave it, or leave it
-out by an `exclude_re` line that says why in `.cargo/mutants.toml`. Or
+that alters no answer (a bound no input reaches): leave it out by an
+`exclude_re` line that says why in `.cargo/mutants.toml`, or, where such a
+line would hide others, add it to `scripts/mutants-accepted.txt`. Or
 the tests that would catch it are not the ones that judged it, which is
 the first limit below.
 
