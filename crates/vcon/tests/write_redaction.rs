@@ -9,7 +9,7 @@ use proptest::prelude::{Strategy, prop, prop_assert, prop_assert_eq, proptest};
 use serde_json::{Value, json};
 use uuid::Uuid;
 use vcon::Form;
-use vcon::read::{Limits, inspect};
+use vcon::read::{Limits, RedactedStrings, inspect};
 use vcon::write::{
     Analysis, Attachment, Body, Channel, CivicAddress, Content, ContentHash, Date, Dialog,
     DialogIndex, DialogType, Disposition, Event, Parties, Party, PartyIndex, RedactedSegment,
@@ -923,6 +923,19 @@ fn a_segments_party_that_does_not_exist_is_refused_with_its_path() {
             path: "/dialog/0/redacted_segments/1/parties/1".into()
         }),
         "party 2 of two does not exist"
+    );
+}
+
+/// The prefix ends with the character it starts with, so the `_` that ends
+/// one without a number can start the next.
+#[test]
+fn a_reference_that_shares_an_underscore_with_a_prefix_is_read() {
+    let vcon = json!({"vcon": "0.5.0", "redacted_strings": [{"ref": 7, "type": "LOC_INFO"}]});
+    let entries = RedactedStrings::of(vcon.as_object().expect("an object"));
+    assert_eq!(
+        entries.shown("__REDACTED_REF__REDACTED_REF_7"),
+        "__REDACTED_REF[redacted LOC_INFO]",
+        "the reference is found, and only the text before it is left"
     );
 }
 
