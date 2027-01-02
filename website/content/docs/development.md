@@ -72,6 +72,7 @@ crates/
         ├── audit.rs       the audit log
         ├── retention.rs   calendar retention periods
         ├── search.rs      what a text search matches, its bounds and its gate
+        ├── person.rs      whether a party is the person asked for
         ├── config.rs      the configuration file
         ├── secret_file.rs  the one rule for every secret file the configuration names
         ├── crypto.rs      the one place that calls a cryptographic library

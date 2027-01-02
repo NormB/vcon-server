@@ -88,6 +88,7 @@ impl Server {
                 &[Scope::Write, Scope::Read, Scope::Delete][..],
             ),
             ("read.token", &[Scope::Read]),
+            ("legal.token", &[Scope::Legal]),
             ("admin.token", &[Scope::TenantAdmin]),
         ] {
             let made = tenants

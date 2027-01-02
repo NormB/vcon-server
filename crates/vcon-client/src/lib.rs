@@ -22,7 +22,7 @@ mod tls;
 mod toml_file;
 
 pub use check::{Checked, Rules, Warning, check};
-pub use client::{Client, Entry, Fetched, Filter, List, Page, Stored, Verified};
+pub use client::{Client, Entry, Fetched, Filter, Found, List, Page, Stored, Unread, Verified};
 pub use error::{Error, Problem};
 pub use journal::{Confirmed, Journal, JournalError, Records};
 pub use key::Key;

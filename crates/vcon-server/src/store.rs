@@ -69,6 +69,9 @@ pub(crate) mod packer;
 #[cfg(test)]
 mod parts_tests;
 pub(crate) mod pending;
+mod person;
+#[cfg(test)]
+mod person_tests;
 mod purge;
 #[cfg(test)]
 mod read_race_tests;
@@ -101,6 +104,7 @@ pub use export::KeptVersion;
 pub use legal::{Legal, VersionInfo};
 pub(crate) use list::time_bound;
 pub use list::{Cursor, ListQuery, Listed, Listing};
+pub use person::{Bounds, LeftOut, Place, Standing, Walked};
 pub use purge::{Kept, PurgeReport, due};
 pub(crate) use sealing::SendError;
 pub use search::{Found, Hit, Stopped};

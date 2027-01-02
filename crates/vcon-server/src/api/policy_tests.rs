@@ -87,6 +87,7 @@ const POLICY: &[(&str, &str, Needs)] = &[
         "/admin/audit/checkpoint-keys",
         Needs::Scope(Scope::Admin),
     ),
+    ("POST", "/legal/person-find", Needs::Scope(Scope::Legal)),
     ("GET", "/legal/vcons/{uuid}", Needs::Scope(Scope::Legal)),
     (
         "GET",
@@ -374,7 +375,7 @@ fn the_roles_reach_the_routes_the_plan_gives_them() {
     };
     assert_eq!(
         Role::ALL.map(opened),
-        [4, 5, 2, 6, 3, 7, 13],
+        [4, 5, 2, 7, 3, 7, 13],
         "reader, producer, records, legal, auditor, tenant-admin, operator"
     );
 }

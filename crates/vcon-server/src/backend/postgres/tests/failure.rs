@@ -225,6 +225,30 @@ fn a_client_certificate_file_of_broken_pem_is_refused_without_its_text() {
     assert!(!message.contains(body), "never the file's text: {message}");
 }
 
+#[test]
+fn unreadable_client_files_are_refused_without_their_content() {
+    use crate::tls::broken_pem::{assert_no_content, unreadable};
+    let dir = tempfile::tempdir().expect("dir");
+    let made = pki();
+    let mut s = settings_with_password_file(dir.path(), b"p\n", 0o600);
+    for (label, named) in [
+        ("CERTIFICATE", "catalog.postgres.client_cert_file "),
+        ("PRIVATE KEY", "catalog.postgres.client_key_file "),
+    ] {
+        for (fault, text) in unreadable(label) {
+            let (cert, key) = match label {
+                "CERTIFICATE" => (&text, &made.key),
+                _ => (&made.cert, &text),
+            };
+            s.client_cert_file = Some(file(dir.path(), "c.pem", cert.as_bytes(), 0o600));
+            s.client_key_file = Some(file(dir.path(), "c.key", key.as_bytes(), 0o600));
+            let message = unread(&s);
+            assert!(message.starts_with(named), "{label}, {fault}: {message}");
+            assert_no_content(&message, fault);
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_refused_connection_names_its_host_and_port() {
     let dir = tempfile::tempdir().expect("dir");

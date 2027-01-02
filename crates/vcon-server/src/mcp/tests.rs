@@ -165,6 +165,7 @@ async fn serving_with(
             settings: search,
             gate: crate::search::Gate::default(),
         },
+        persons: crate::person::Turns::default(),
         fetcher: api::tests::pipeline::no_fetch(),
         decryption: Default::default(),
         #[cfg(feature = "fleet")]

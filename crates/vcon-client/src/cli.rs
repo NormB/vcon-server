@@ -7,6 +7,7 @@
 mod command_line;
 mod commands;
 mod inputs;
+mod person;
 mod report;
 
 use std::process::ExitCode;

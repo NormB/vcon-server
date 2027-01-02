@@ -142,7 +142,7 @@ pub(crate) fn json(text: &str) -> Option<Value> {
 
 /// Base64url JSON as an object, or none when it is anything else. A
 /// leading byte order mark is dropped, as a browser's text decoder drops it.
-fn decoded(value: Option<&Value>) -> Option<Map<String, Value>> {
+pub(crate) fn decoded(value: Option<&Value>) -> Option<Map<String, Value>> {
     let text = value?.as_str()?;
     // The decoder refuses every other byte that is not of the alphabet.
     if text.is_empty() || text.as_bytes().contains(&b'=') {

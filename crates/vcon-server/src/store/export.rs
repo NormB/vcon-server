@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::packed::Unread;
 use super::{Store, StoreError, key_failed, read_failed};
-use crate::backend::ObjectError;
+use crate::backend::{ExportedRow, ObjectError};
 use crate::envelope::{self, Context};
 use crate::ids::{TenantId, VersionId};
 
@@ -34,6 +34,22 @@ pub struct KeptVersion {
     pub(crate) place: Option<crate::backend::Packed>,
 }
 
+impl KeptVersion {
+    fn of(row: ExportedRow) -> KeptVersion {
+        KeptVersion {
+            version: row.version,
+            uuid: row.uuid,
+            form: row.form,
+            gzip: row.gzip,
+            size: row.size,
+            stored_at: row.stored_at,
+            live: row.live,
+            wrapped: row.wrapped,
+            place: row.place,
+        }
+    }
+}
+
 impl Store {
     /// The tenant this Store holds.
     pub fn tenant(&self) -> TenantId {
@@ -49,20 +65,18 @@ impl Store {
         until: Option<i64>,
     ) -> Result<Vec<KeptVersion>, StoreError> {
         let rows = self.read(|tx| tx.exported(since, until))?;
-        Ok(rows
-            .into_iter()
-            .map(|row| KeptVersion {
-                version: row.version,
-                uuid: row.uuid,
-                form: row.form,
-                gzip: row.gzip,
-                size: row.size,
-                stored_at: row.stored_at,
-                live: row.live,
-                wrapped: row.wrapped,
-                place: row.place,
-            })
-            .collect())
+        Ok(rows.into_iter().map(KeptVersion::of).collect())
+    }
+
+    /// The next `rows` kept versions, in the same order, after the version
+    /// stored at `after`'s time with its id; the first ones without it.
+    pub(crate) fn kept_after(
+        &self,
+        after: Option<(i64, VersionId)>,
+        rows: u32,
+    ) -> Result<Vec<KeptVersion>, StoreError> {
+        let rows = self.read(|tx| tx.exported_after(after, rows))?;
+        Ok(rows.into_iter().map(KeptVersion::of).collect())
     }
 
     /// The sealed blob of a version `kept_versions` listed, from its object

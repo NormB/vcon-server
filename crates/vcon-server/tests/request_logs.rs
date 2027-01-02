@@ -24,6 +24,9 @@ const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
 const HIT_TERM: &str = "Alice";
 const MISS_TERM: &str = "zebra-term-7c1d";
 const REFUSED_TERM: &str = "quokka-term-91e4";
+/// Who is looked for, and who in a request that is refused.
+const PERSON: &str = "5550187";
+const REFUSED_PERSON: &str = "5550188";
 
 /// Collects what the log writes.
 #[derive(Clone, Default)]
@@ -73,7 +76,7 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
         .create_key(
             Actor::Cli,
             Some(tenant),
-            Scopes::of(&[Scope::Write, Scope::Read, Scope::Delete]),
+            Scopes::of(&[Scope::Write, Scope::Read, Scope::Delete, Scope::Legal]),
             "test",
         )
         .expect("a key");
@@ -101,6 +104,7 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
             },
             gate: vcon_server::search::Gate::default(),
         },
+        persons: vcon_server::person::Turns::default(),
         decryption: Default::default(),
         fetcher: vcon_server::fetch::Fetcher::new(
             vcon_server::fetch::Settings::default(),
@@ -160,6 +164,13 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
             .header("content-type", "application/json")
             .body(asked.to_string())
     };
+    let look = |number: String| {
+        client
+            .post(url("/legal/person-find"))
+            .bearer_auth(&token)
+            .header("content-type", "application/json")
+            .body(serde_json::json!({"person": {"tel": [number]}}).to_string())
+    };
     let requests = [
         client
             .post(url("/vcons"))
@@ -171,6 +182,8 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
         search(serde_json::json!({"text": HIT_TERM, "since": since})),
         search(serde_json::json!({"text": MISS_TERM, "since": since})),
         search(serde_json::json!({"text": REFUSED_TERM, "since": since, "limit": 1})),
+        look(format!("+1555{PERSON}")),
+        look(format!("call {REFUSED_PERSON}")),
         client
             .put(url(&format!("/vcons/{UUID}")))
             .bearer_auth(&token)
@@ -193,8 +206,9 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
     }
     assert_eq!(
         statuses,
-        [201, 200, 200, 200, 400, 412, 204, 200, 404],
-        "store, read, a search that hits, one that misses, a refused search, a put whose \
+        [201, 200, 200, 200, 400, 200, 400, 412, 204, 200, 404],
+        "store, read, a search that hits, one that misses, a refused search, a look \
+         for a person, a refused one, a put whose \
          if-match is not the version, delete, health, an unknown path"
     );
     assert!(
@@ -221,6 +235,8 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
         ("POST", "/vcons/search", 200),
         ("POST", "/vcons/search", 200),
         ("POST", "/vcons/search", 400),
+        ("POST", "/legal/person-find", 200),
+        ("POST", "/legal/person-find", 400),
         ("PUT", "/vcons/{uuid}", 412),
         ("DELETE", "/vcons/{uuid}", 204),
         ("GET", "/health", 200),
@@ -242,6 +258,8 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
         ("the text of a search that hit", HIT_TERM),
         ("the text of a search that missed", MISS_TERM),
         ("the text of a refused search", REFUSED_TERM),
+        ("the number of a person", PERSON),
+        ("the number in a refused request", REFUSED_PERSON),
     ] {
         assert!(!logged.contains(secret), "{what} is in the log");
     }

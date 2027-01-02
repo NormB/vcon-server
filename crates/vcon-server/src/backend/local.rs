@@ -1620,42 +1620,26 @@ impl CatalogTx for LocalTx<'_> {
         since: Option<i64>,
         until: Option<i64>,
     ) -> Result<Vec<ExportedRow>, StoreError> {
-        let mut rows = self
-            .conn
-            .prepare_cached(&format!(
-                "SELECT v.version, v.uuid, v.form, v.gzip, v.size, v.stored_at,
-                            c.current IS v.version AND c.deleted_at IS NULL, v.wrapped_key,
-                            {PLACE}
-                     FROM version v JOIN vcon c ON c.uuid = v.uuid {PLACE_JOIN}
-                     WHERE (?1 IS NULL OR v.stored_at >= ?1) AND (?2 IS NULL OR v.stored_at < ?2)
-                     ORDER BY v.stored_at, v.version"
-            ))
-            .map_err(io)?;
-        rows.query_map(params![since, until], |r| {
-            Ok((
-                ExportedRow {
-                    version: VersionId(r.get(0)?),
-                    uuid: Uuid::from_bytes(r.get(1)?),
-                    form: r.get(2)?,
-                    gzip: r.get(3)?,
-                    size: r.get(4)?,
-                    stored_at: r.get(5)?,
-                    live: r.get(6)?,
-                    wrapped: r.get(7)?,
-                    place: None,
-                },
-                raw_place(r, 8)?,
-            ))
-        })
-        .map_err(io)?
-        .map(|row| {
-            let (row, place) = row.map_err(io)?;
-            Ok(ExportedRow {
-                place: packed(place)?,
-                ..row
-            })
-        })
-        .collect()
+        self.exported_rows(
+            "(?1 IS NULL OR v.stored_at >= ?1) AND (?2 IS NULL OR v.stored_at < ?2)",
+            "",
+            params![since, until],
+        )
+    }
+
+    fn exported_after(
+        &mut self,
+        after: Option<(i64, VersionId)>,
+        rows: u32,
+    ) -> Result<Vec<ExportedRow>, StoreError> {
+        match after {
+            None => self.exported_rows("TRUE", "LIMIT ?1", params![rows]),
+            Some((at, version)) => self.exported_rows(
+                "(v.stored_at, v.version) > (?1, ?2)",
+                "LIMIT ?3",
+                params![at, version.0, rows],
+            ),
+        }
     }
 
     fn purge_times(&mut self) -> Result<Vec<String>, StoreError> {
@@ -1786,6 +1770,51 @@ impl CatalogTx for LocalTx<'_> {
 }
 
 impl LocalTx<'_> {
+    /// The kept versions that `which` takes, in the order they were stored.
+    fn exported_rows(
+        &self,
+        which: &str,
+        limit: &str,
+        values: &[&dyn rusqlite::ToSql],
+    ) -> Result<Vec<ExportedRow>, StoreError> {
+        let mut rows = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT v.version, v.uuid, v.form, v.gzip, v.size, v.stored_at,
+                            c.current IS v.version AND c.deleted_at IS NULL, v.wrapped_key,
+                            {PLACE}
+                     FROM version v JOIN vcon c ON c.uuid = v.uuid {PLACE_JOIN}
+                     WHERE {which}
+                     ORDER BY v.stored_at, v.version {limit}"
+            ))
+            .map_err(io)?;
+        rows.query_map(values, |r| {
+            Ok((
+                ExportedRow {
+                    version: VersionId(r.get(0)?),
+                    uuid: Uuid::from_bytes(r.get(1)?),
+                    form: r.get(2)?,
+                    gzip: r.get(3)?,
+                    size: r.get(4)?,
+                    stored_at: r.get(5)?,
+                    live: r.get(6)?,
+                    wrapped: r.get(7)?,
+                    place: None,
+                },
+                raw_place(r, 8)?,
+            ))
+        })
+        .map_err(io)?
+        .map(|row| {
+            let (row, place) = row.map_err(io)?;
+            Ok(ExportedRow {
+                place: packed(place)?,
+                ..row
+            })
+        })
+        .collect()
+    }
+
     /// COMMIT, numbered for the group sync with `Group`, and the
     /// connection let go: the commit's number, for its wait, or None when
     /// there is nothing to wait for.

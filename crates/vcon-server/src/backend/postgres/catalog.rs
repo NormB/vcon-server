@@ -3776,40 +3776,43 @@ impl CatalogTx for PgTx<'_> {
         since: Option<i64>,
         until: Option<i64>,
     ) -> Result<Vec<ExportedRow>, StoreError> {
-        let rows = self.query(
-            &format!(
-                "SELECT v.version, c.uuid_sealed, c.uuid_mac, v.form_sealed, v.gzip_sealed,
-                        v.size_sealed, v.stored_at,
-                        c.current IS NOT DISTINCT FROM v.version AND c.deleted_at IS NULL,
-                        v.wrapped_key, {PLACE}
-                 FROM vcon.version v {VCON_JOIN} {PLACE_JOIN}
-                 WHERE v.tenant = $1 AND ($2::bigint IS NULL OR v.stored_at >= $2)
-                   AND ($3::bigint IS NULL OR v.stored_at < $3)
-                 ORDER BY v.stored_at, v.version"
-            ),
+        let tenant = self.tenant;
+        self.exported_rows(
+            "($2::bigint IS NULL OR v.stored_at >= $2)
+                   AND ($3::bigint IS NULL OR v.stored_at < $3)",
+            "",
             &[
-                (&self.tenant.0.as_slice(), Type::BYTEA),
+                (&tenant.0.as_slice(), Type::BYTEA),
                 (&since, Type::INT8),
                 (&until, Type::INT8),
             ],
-        )?;
-        rows.iter()
-            .map(|row| {
-                let version = VersionId(id_of(&row.try_get::<_, Vec<u8>>(0).map_err(io)?)?);
-                let (form, gzip, size) = self.row_sealed(row, version, 3)?;
-                Ok(ExportedRow {
-                    version,
-                    uuid: self.row_uuid(row, 1, 2)?,
-                    form,
-                    gzip,
-                    size,
-                    stored_at: row.try_get(6).map_err(io)?,
-                    live: row.try_get(7).map_err(io)?,
-                    wrapped: row.try_get(8).map_err(io)?,
-                    place: PgTx::row_place(row, 9)?,
-                })
-            })
-            .collect()
+        )
+    }
+
+    fn exported_after(
+        &mut self,
+        after: Option<(i64, VersionId)>,
+        rows: u32,
+    ) -> Result<Vec<ExportedRow>, StoreError> {
+        let tenant = self.tenant;
+        let rows = i64::from(rows);
+        match after {
+            None => self.exported_rows(
+                "TRUE",
+                "LIMIT $2",
+                &[(&tenant.0.as_slice(), Type::BYTEA), (&rows, Type::INT8)],
+            ),
+            Some((at, version)) => self.exported_rows(
+                "(v.stored_at, v.version) > ($2, $3)",
+                "LIMIT $4",
+                &[
+                    (&tenant.0.as_slice(), Type::BYTEA),
+                    (&at, Type::INT8),
+                    (&version.0.as_slice(), Type::BYTEA),
+                    (&rows, Type::INT8),
+                ],
+            ),
+        }
     }
 
     fn purge_times(&mut self) -> Result<Vec<String>, StoreError> {
@@ -3917,6 +3920,45 @@ impl CatalogTx for PgTx<'_> {
 }
 
 impl PgTx<'_> {
+    /// The kept versions that `which` takes, in the order they were stored.
+    /// `$1` is the tenant.
+    fn exported_rows(
+        &self,
+        which: &str,
+        limit: &str,
+        values: &[Param<'_>],
+    ) -> Result<Vec<ExportedRow>, StoreError> {
+        let rows = self.query(
+            &format!(
+                "SELECT v.version, c.uuid_sealed, c.uuid_mac, v.form_sealed, v.gzip_sealed,
+                        v.size_sealed, v.stored_at,
+                        c.current IS NOT DISTINCT FROM v.version AND c.deleted_at IS NULL,
+                        v.wrapped_key, {PLACE}
+                 FROM vcon.version v {VCON_JOIN} {PLACE_JOIN}
+                 WHERE v.tenant = $1 AND {which}
+                 ORDER BY v.stored_at, v.version {limit}"
+            ),
+            values,
+        )?;
+        rows.iter()
+            .map(|row| {
+                let version = VersionId(id_of(&row.try_get::<_, Vec<u8>>(0).map_err(io)?)?);
+                let (form, gzip, size) = self.row_sealed(row, version, 3)?;
+                Ok(ExportedRow {
+                    version,
+                    uuid: self.row_uuid(row, 1, 2)?,
+                    form,
+                    gzip,
+                    size,
+                    stored_at: row.try_get(6).map_err(io)?,
+                    live: row.try_get(7).map_err(io)?,
+                    wrapped: row.try_get(8).map_err(io)?,
+                    place: PgTx::row_place(row, 9)?,
+                })
+            })
+            .collect()
+    }
+
     /// A commit's outcome, on its way to the caller: after an unknown one
     /// the connection's state is not known either, so it is closed and
     /// not kept.

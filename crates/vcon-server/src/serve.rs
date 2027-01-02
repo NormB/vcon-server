@@ -161,7 +161,9 @@ impl fmt::Display for ServeError {
                  objects; vcon-server check names the tenants"
             ),
             ServeError::Tls(
-                crate::api::TlsError::KeyFile(why) | crate::api::TlsError::Pairs(why),
+                crate::api::TlsError::KeyFile(why)
+                | crate::api::TlsError::Key(why)
+                | crate::api::TlsError::Pairs(why),
             ) => {
                 write!(f, "the TLS certificate or key cannot be used: {why}")
             }
@@ -170,16 +172,18 @@ impl fmt::Display for ServeError {
                 "the TLS certificate or key (tls.cert, tls.key) cannot be used with \
                  tls.profile: {why}"
             ),
-            ServeError::Tls(crate::api::TlsError::Certificate) => write!(
+            ServeError::Tls(crate::api::TlsError::Certificate(why)) => write!(
                 f,
-                "the TLS certificate cannot be used: the file tls.cert names cannot be read or \
-                 holds no certificate; {}",
+                "the TLS certificate cannot be used: {why}; {}",
                 crate::config::NEEDS_CERTIFICATE
             ),
             ServeError::Tls(e) => write!(f, "the TLS certificate or key cannot be used: {e:?}"),
             ServeError::Listen(e) => write!(f, "the listening address cannot be bound: {e}"),
             ServeError::OperatorTls(
-                crate::api::TlsError::KeyFile(why) | crate::api::TlsError::Pairs(why),
+                crate::api::TlsError::Certificate(why)
+                | crate::api::TlsError::KeyFile(why)
+                | crate::api::TlsError::Key(why)
+                | crate::api::TlsError::Pairs(why),
             ) => write!(
                 f,
                 "the operator listener's TLS certificate or key cannot be used: {why}"
@@ -1241,6 +1245,7 @@ fn app_from(
             settings: config.search,
             gate: crate::search::Gate::default(),
         },
+        persons: crate::person::Turns::default(),
         fetcher: fetcher.clone(),
         decryption: decryption.clone(),
         #[cfg(feature = "fleet")]

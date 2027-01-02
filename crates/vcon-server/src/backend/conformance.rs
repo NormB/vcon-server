@@ -107,7 +107,7 @@ type Check = (&'static str, fn(&dyn Harness));
 
 /// Every check, in order; each panics with its name on failure.
 pub(crate) fn run(harness: &dyn Harness) {
-    let checks: [Check; 45] = [
+    let checks: [Check; 46] = [
         ("create_then_get", create_then_get),
         (
             "reads_at_once_are_each_answered_and_recorded",
@@ -152,6 +152,10 @@ pub(crate) fn run(harness: &dyn Harness) {
             expiry_and_renewal_live_with_the_vcon_row,
         ),
         ("list_pages", list_pages),
+        (
+            "the_kept_versions_in_steps_are_the_kept_versions",
+            the_kept_versions_in_steps_are_the_kept_versions,
+        ),
         ("audit_records_and_pages", audit_records_and_pages),
         (
             "audit_records_state_purpose_and_signer",
@@ -2230,6 +2234,48 @@ fn list_pages(h: &dyn Harness) {
     }
     let newest_first: Vec<String> = (1..=5).rev().map(uuid).collect();
     assert_eq!(seen, newest_first, "list_pages: seen");
+}
+
+/// Steps of any size pass over no version and repeat none, also where many
+/// versions have one store time, and a replaced, a deleted and a later one
+/// are among them.
+fn the_kept_versions_in_steps_are_the_kept_versions(h: &dyn Harness) {
+    let clock = TestClock::at(START);
+    let f = h.fresh(clock.clone());
+    let who = caller();
+    let (first, _) = new_version(&f.store, &who, &uuid(1), "first");
+    for n in 2..=5 {
+        new_version(&f.store, &who, &uuid(n), "at the same time");
+    }
+    let id = Uuid::parse_str(&uuid(2)).expect("uuid");
+    f.store
+        .delete(&who, id, Retention::Years(7))
+        .expect("deletes");
+    clock.set(START + time::Duration::seconds(1));
+    let (found, body) = vcon(&uuid(1), "second");
+    f.store
+        .replace(&who, first, &found, &body)
+        .expect("replaces");
+    let all: Vec<VersionId> = f
+        .store
+        .kept_versions(None, None)
+        .expect("lists")
+        .iter()
+        .map(|kept| kept.version)
+        .collect();
+    assert_eq!(all.len(), 6, "every version is kept");
+    for rows in [1, 2, 4, 6, 7] {
+        let mut seen = Vec::new();
+        let mut after = None;
+        loop {
+            let step = f.store.kept_after(after, rows).expect("lists");
+            let Some(last) = step.last() else { break };
+            assert!(step.len() <= rows as usize, "no more than {rows}");
+            after = Some((last.stored_at, last.version));
+            seen.extend(step.iter().map(|kept| kept.version));
+        }
+        assert_eq!(seen, all, "in steps of {rows}");
+    }
 }
 
 fn audit_records_and_pages(h: &dyn Harness) {

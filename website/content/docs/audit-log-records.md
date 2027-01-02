@@ -30,7 +30,7 @@ shows how to read them.
 | `closes` | the place `n` of the counted record this record closes; `null` for every other record |
 | `purpose` | the purpose a read named; absent unless the record is of a read that named one. See [what a record states](#what-a-record-states-about-a-read-and-a-store) |
 | `signer` | an object of `alg`, `kid` and, when signature checking is on, `check`; absent unless the record is of an accepted store of a signed vCon |
-| `fingerprint` | the [fingerprint of the party](#the-fingerprint-of-an-erased-party) an `erase_party` record erased; absent from every other record, from a refusal, and from an erasure of a party that was already `{}` |
+| `fingerprint` | the [fingerprint of the party](#the-fingerprint-of-an-erased-party) an `erase_party` record erased, or of the person a `person_find` record looked for; absent from every other record, from a refusal, and from an erasure of a party that was already `{}` |
 
 ## The fingerprint of an erased party
 
@@ -118,7 +118,7 @@ byte 0. There are three forms:
 |---|---|---|
 | `vcon-server/audit-leaf/1` followed by a zero byte | a record with no purpose and no signer: every record written before 0.4.23, and every record written since that has none | nothing |
 | `vcon-server/audit-leaf/2` followed by a zero byte | a record with a purpose, a signer or both, and no fingerprint | four members as above: `purpose`, the signer's `kid`, the signer's `alg`, the signer's `check` |
-| `vcon-server/audit-leaf/3` followed by a zero byte | a record with a fingerprint: an `erase_party` record written after 0.4.25 | the four members of form 2, then `fingerprint` |
+| `vcon-server/audit-leaf/3` followed by a zero byte | a record with a fingerprint: an `erase_party` record written after 0.4.25, or a `person_find` record | the four members of form 2, then `fingerprint` |
 
 A verifier that knows only form 1 reads a record with a `purpose` or a
 `signer` as one that has neither, computes a different leaf, and reports a
@@ -127,6 +127,17 @@ break at the first such record. It does not skip the member. See
 knows forms 1 and 2 reports a break, in the same way, at the first record
 with a `fingerprint`; see
 [upgrading](@/docs/upgrading.md#from-0-4-25-to-0-4-26).
+
+## What a search for a person leaves
+
+A `person_find` record has a `fingerprint` too. It is made with the same key as that of an
+erased party, of the numbers, addresses, names and DIDs as the server read them. So the same person has the same fingerprint however a number is written,
+and nobody can tell from it who it was without the tenant key and a guess.
+
+The `person_find_hit` records beside it name the vCons that the person is in. **They stay after
+the vCons are erased**, as every record does, and [an export of the log](@/docs/audit-logs.md)
+has them too. So the log tells for good that one person, whose name it does not hold, was in
+these vCons. If you have to erase that as well, ask your lawyer what the log must keep.
 
 ## Every action
 
@@ -151,6 +162,8 @@ action through MCP is recorded as its HTTP route records it.
 | `list` | a page of the vCon list (`GET /vcons`) | the tenant's |
 | `search` | a [search of vCon text](@/docs/search-text.md) (`POST /vcons/search`); its target is the window searched as `<since>/<until>`, never the text | the tenant's |
 | `search_hit` | a vCon a search answered as a hit, under its version; one record each, before the answer is sent | the tenant's |
+| `person_find` | a [look for a person](@/docs/http-api.md#find-a-person) (`POST /legal/person-find`), one record for each call; its target says in numbers what was found and left out, such as `certain=2 possible=1 mentioned=0 looked_at=500 left_out=0 more=false`, and its `fingerprint` says [who was looked for](#what-a-search-for-a-person-leaves). The number or name is in no record | the tenant's |
+| `person_find_hit` | a version that the person is in, or may be in, under its uuid and version; one record each, before the answer is sent | the tenant's |
 | `purge` | a version erased, by the purge sweep (actor `sweep`), or at once by a delete when the period is `0d` | the tenant's |
 | `legal_read` | a read through the legal routes of the latest kept version or of one version (`GET /legal/vcons/{uuid}`, `GET /legal/vcons/{uuid}/versions/{version}`) | the tenant's |
 | `legal_read_masked` | the [masked view](@/docs/http-api.md#masked-view) of that version read through a legal route, which holds no content (`?view=masked` on either legal read route); new in 0.4.8. A refusal after the read is recorded as for `read_masked` | the tenant's |

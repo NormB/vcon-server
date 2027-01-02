@@ -94,6 +94,7 @@ pub mod masked;
 pub mod mcp;
 pub mod metrics;
 pub(crate) mod perf_inputs;
+pub mod person;
 pub mod plain_http;
 pub mod query;
 pub(crate) mod ready;

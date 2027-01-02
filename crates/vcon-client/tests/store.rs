@@ -655,7 +655,7 @@ fn the_command_line_takes_no_key_and_has_no_command_that_administers() {
         .collect();
     assert_eq!(
         commands,
-        ["store", "get", "list", "check", "verify", "help"],
+        ["store", "get", "list", "check", "verify", "person", "help"],
         "these and no other"
     );
     assert!(!help.contains("--key "), "the key is never an option");

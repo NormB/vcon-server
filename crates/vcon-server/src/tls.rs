@@ -1100,6 +1100,9 @@ pub(crate) fn refused_requirement(
 #[cfg(test)]
 mod approved_tests;
 #[cfg(test)]
+#[path = "../tests/support/broken_pem.rs"]
+pub(crate) mod broken_pem;
+#[cfg(test)]
 mod cnsa2_tests;
 #[cfg(test)]
 mod no_classical_tests;

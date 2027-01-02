@@ -17,7 +17,7 @@ could do was limited from the start.
 | a report or an AI agent that reads them | `read` |
 | a program that adds a transcript to a stored vCon | `read` and `write` |
 | a program that deletes vCons, or erases a person's data | `delete` |
-| the legal department: old versions, deleted vCons, holds | `legal` |
+| the legal department: old versions, deleted vCons, holds, the search for a person | `legal` |
 | an auditor | `audit` |
 | a department that manages its own keys | `tenant_admin`: see [its guide](@/docs/tenant-administration.md) |
 | you, to manage tenants | an operator key with `admin` |

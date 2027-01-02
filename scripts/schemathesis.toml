@@ -52,6 +52,13 @@ checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401",
 include-name = "POST /vcons/search"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "412", "429", "5xx"]
 
+# 400: what makes a number, an address or a name one that can be looked for,
+# and that `after` is a place in the walk for the same person, are rules in
+# words (person.rs); the server's tests hold them.
+[[operations]]
+include-name = "POST /legal/person-find"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "412", "429", "5xx"]
+
 # 422: a vCon body is checked by the vCon's own rules
 # (draft-ietf-vcon-vcon-core), which the vcon crate's tests hold; the
 # schema says only that it is an object.
