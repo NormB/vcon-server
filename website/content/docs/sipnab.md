@@ -64,10 +64,10 @@ them. Do not take the package whose name ends in `-noaudio`: it cannot write the
 format (Opus) that this page uses.
 
 ```sh
-VERSION=0.6.10
-DEB=sipnab_${VERSION}_$(dpkg --print-architecture).deb
-curl -fsSLO https://github.com/NormB/sipnab/releases/download/v$VERSION/$DEB
-curl -fsSLO https://github.com/NormB/sipnab/releases/download/v$VERSION/SHA256SUMS.txt
+SIPNAB_VERSION=0.6.10
+DEB=sipnab_${SIPNAB_VERSION}_$(dpkg --print-architecture).deb
+curl -fsSLO https://github.com/NormB/sipnab/releases/download/v$SIPNAB_VERSION/$DEB
+curl -fsSLO https://github.com/NormB/sipnab/releases/download/v$SIPNAB_VERSION/SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
 
@@ -452,7 +452,7 @@ The two services stay, and go on storing calls. Delete the files of this page:
 ```sh
 rm -f "$DEB" SHA256SUMS.txt sipnab.toml stored.vcon
 rm -r pcap
-unset VERSION DEB SENT READER OLD_ID KEY_ID
+unset SIPNAB_VERSION DEB SENT READER OLD_ID KEY_ID
 ```
 
 ## Next
