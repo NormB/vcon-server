@@ -12,7 +12,11 @@ name: Release
 # (scripts/release_run.py), verifies that each was attested by this workflow
 # for this commit, and signs their checksums. Then it publishes the GitHub
 # release and, at the same time, vcon, vcon-server and vcon-client on
-# crates.io by trusted publishing. With no such run, or one that failed, the
+# crates.io by trusted publishing. The container image
+# (scripts/server-image.sh) goes the same way: main's run makes it of the
+# archives, tries it on both CPUs and attests it, and the tag's run uploads it
+# to ghcr.io/normb/vcon-server, and names it by its version when the release
+# and the crates exist. With no such run, or one that failed, the
 # tag's own run builds and attests everything first.
 #
 # A run started by hand builds and attests the same way and keeps the files
@@ -42,6 +46,8 @@ on:
       - 'scripts/openssl-branches.toml'
       - 'scripts/release_run.py'
       - 'scripts/run-clients.sh'
+      - 'packaging/Dockerfile'
+      - 'scripts/server-image.sh'
       - '.github/workflows/release.yml'
   workflow_dispatch:
     inputs:
@@ -67,6 +73,7 @@ env:
   # The oldest glibc the release binaries run on: RHEL 9 and AlmaLinux 9
   # (2.34); Ubuntu 22.04 has 2.35, Debian 12 2.36.
   GLIBC_FLOOR: '2.34'
+  IMAGE: ghcr.io/normb/vcon-server
 
 jobs:
   version:
@@ -394,9 +401,70 @@ jobs:
           done
           [ "${#failed[@]}" -eq 0 ] || { printf '::error::failed on %s\n' "${failed[@]}"; exit 1; }
 
+  # The container image, one for both CPUs, of the binaries in the archives.
+  image:
+    name: container image
+    needs: [version, build]
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: dist
+          merge-multiple: true
+      - name: Put the image for both platforms together
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir image
+          scripts/server-image.sh build dist "$VERSION" "image/vcon-server-$VERSION-image.tar"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ needs.version.outputs.version }}
+          path: image/
+          if-no-files-found: error
+          retention-days: 30
+
+  # As a user runs it: volumes, a certificate, a tenant, then a vCon in and out.
+  image-try:
+    name: run the container image (${{ matrix.arch }})
+    needs: [version, image]
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-${{ needs.version.outputs.version }}
+          path: image
+      - name: Start it, and store and read a vCon
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The binary names the version of Cargo.toml, without the commit
+          # of a run that is no release.
+          scripts/server-image.sh load "image/vcon-server-$VERSION-image.tar" vcon-server:tried
+          scripts/server-image.sh try vcon-server:tried "${VERSION%%-dev.*}"
+
   attest:
     name: SBOM, checksums and attestations
-    needs: [version, build, smoke, reproduced]
+    needs: [version, build, smoke, reproduced, image-try]
     # In the run that built the files, so that the provenance names the run
     # that made them.
     if: github.event_name != 'pull_request'
@@ -421,6 +489,11 @@ jobs:
           pattern: build-*
           path: dist
           merge-multiple: true
+      # Beside dist, whose files become the files of the GitHub release.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-${{ env.VERSION }}
+          path: image
       - name: Write the SBOM
         run: |
           set -euo pipefail
@@ -456,6 +529,7 @@ jobs:
             dist/*.deb
             dist/*.cdx.json
             dist/SHA256SUMS.txt
+            image/*.tar
       - name: Attest the SBOM to each archive
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
@@ -640,6 +714,102 @@ jobs:
           gh release create "v${VERSION}" dist/* --repo "$GITHUB_REPOSITORY" \
             --title "vcon-server ${VERSION}" --verify-tag \
             --notes-file "$RUNNER_TEMP/release-notes.md"
+
+  # The image that main's run tried, in the registry without a tag: nobody
+  # finds it by a version yet. The attestation is the registry's own copy, so
+  # a user asks for it by the image's name.
+  image-push:
+    name: image without a tag
+    needs: [version, sign]
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.sign.result == 'success' }}
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # To take the image from main's run.
+      actions: read
+      packages: write
+      # As in the job `attest`.
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-${{ needs.version.outputs.version }}
+          path: image
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.version.outputs.built_run || github.run_id }}
+      - name: The image was made and attested by this workflow, of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          BUILT_REF: ${{ needs.version.outputs.built_run != '' && 'refs/heads/main' || github.ref }}
+        run: |
+          scripts/retry.sh gh attestation verify "image/vcon-server-$VERSION-image.tar" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-digest "$GITHUB_SHA" --source-ref "$BUILT_REF" --deny-self-hosted-runners
+      - name: Upload it
+        id: push
+        env:
+          TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          digest="$(scripts/server-image.sh push "image/vcon-server-$VERSION-image.tar" "$IMAGE")"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "$IMAGE@$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      # The command of website/content/docs/container.md.
+      - name: Verify what was attested
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          scripts/retry.sh gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+      - name: Log out of the registry
+        if: always()
+        run: docker logout ghcr.io
+
+  # The image's name, last: when it is there, everything of the release is.
+  image-tag:
+    name: tag of the image
+    needs: [version, image-push, publish, crates-io]
+    if: >-
+      ${{ !cancelled() && needs.image-push.result == 'success' &&
+          needs.publish.result == 'success' && needs.crates-io.result == 'success' }}
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Name the image by its version
+        env:
+          TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.image-push.outputs.digest }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          scripts/server-image.sh tag "$IMAGE" "$DIGEST" "$VERSION"
+      - name: Log out of the registry
+        if: always()
+        run: docker logout ghcr.io
 
   crates-io:
     name: crates.io

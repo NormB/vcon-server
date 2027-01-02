@@ -1,6 +1,6 @@
 +++
 title = "Run it in a container"
-description = "Run vcon-server with Docker Compose: build an image from a checked release, keep the data in volumes, make the first keys, start it, back it up, and update it. Plain docker run works too."
+description = "Run vcon-server with Docker Compose: take the image or build one from a checked release, keep the data in volumes, make the first keys, start it, back it up, and update it. Plain docker run works too."
 weight = 29
 
 [extra]
@@ -35,7 +35,50 @@ Work in a new directory:
 mkdir vcon-container && cd vcon-container
 ```
 
-## Build the image
+## Get the image
+
+Say which release you want. `export` is for Compose, which reads `VERSION` later:
+
+```sh
+VERSION=0.7.7
+export VERSION
+```
+
+Then take the published image, or build one yourself. Both hold the same program.
+
+### Take the published image
+
+From 0.7.8 on, each release has its image on GitHub's registry, `ghcr.io/normb/vcon-server`, for amd64 and arm64. For an
+older release, [build it](#build-the-image). Name a version always, because there is no tag `latest`:
+
+<!-- docs-test: since 0.7.8 -->
+```sh
+docker pull -q ghcr.io/normb/vcon-server:$VERSION
+docker tag ghcr.io/normb/vcon-server:$VERSION vcon-server:$VERSION
+```
+
+The second name is the one this page uses, so go on with [the volumes](#make-the-volumes). To check that the release
+workflow of this project made the image, ask GitHub, with its program `gh` and your account there:
+
+<!-- docs-test: skip it needs an account at GitHub -->
+```sh
+gh attestation verify oci://ghcr.io/normb/vcon-server:$VERSION --repo NormB/vcon-server \
+  --signer-workflow NormB/vcon-server/.github/workflows/release.yml
+```
+
+It holds the same as the image below, and a health check: `docker ps` says `healthy` when the port takes connections.
+The check asks port 8443. If `listen` has another one, give the service `environment: {VCON_HEALTH_PORT: "<port>"}`.
+
+The image needs nothing that Docker gives beyond the memory lock, and each release is tried so. You can take the rest away
+in `compose.yaml`:
+
+```yaml
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+```
+
+### Build the image
 
 Save this as `Dockerfile`. The first stage downloads the release for the
 build host's CPU and checks it against `SHA256SUMS.txt`. The build stops if
@@ -67,11 +110,9 @@ ENTRYPOINT ["vcon-server"]
 CMD ["serve", "--config", "/etc/vcon-server/vcon-server.toml"]
 ```
 
-Build it, naming the version. `export` is for Compose, which reads `VERSION` later:
+Build it, naming the version:
 
 ```sh
-VERSION=0.7.7
-export VERSION
 docker build -q --build-arg VERSION=$VERSION -t vcon-server:$VERSION . >/dev/null
 docker run --rm vcon-server:$VERSION -V
 ```
@@ -323,8 +364,8 @@ ask https://vcon.example.com:8443/health -H "Authorization: Bearer $MONITOR"
 
 ## Move to a new release
 
-Read [what is different](@/docs/upgrading.md) in it, and make a backup. Then set the new number, build the image, and
-start the service again. The volumes stay as they are:
+Read [what is different](@/docs/upgrading.md) in it, and make a backup. Then set the new number, build the image or
+[take the published one](#take-the-published-image), and start the service again. The volumes stay as they are:
 
 <!-- docs-test: skip there is one version on this page -->
 ```sh
@@ -413,6 +454,7 @@ a server you are trying out:
 docker compose down >/dev/null 2>&1
 docker rm -f vcon-server >/dev/null 2>&1
 docker volume rm vcon-etc vcon-data vcon-backup >/dev/null
+docker image rm ghcr.io/normb/vcon-server:$VERSION >/dev/null 2>&1 || true
 docker image rm vcon-server:$VERSION >/dev/null
 sudo rm -f /usr/local/share/vcon-server/container-ca.pem
 cd .. && rm -r vcon-container

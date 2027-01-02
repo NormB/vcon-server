@@ -46,8 +46,8 @@ const HEADINGS: [&str; 6] = [
 const ROLES: [&str; 3] = ["Maintainer", "Committer", "Contributor"];
 
 /// The release.yml jobs that put a release somewhere: the GitHub release,
-/// the crates on crates.io, and the site.
-const RELEASE_JOBS: [&str; 3] = ["publish", "crates-io", "site"];
+/// the crates on crates.io, the container image, and the site.
+const RELEASE_JOBS: [&str; 4] = ["publish", "crates-io", "image-tag", "site"];
 
 /// The issue form for a starter task, and the fields it requires.
 const FORM: &str = ".github/ISSUE_TEMPLATE/starter_task.yml";
@@ -1134,12 +1134,13 @@ fn a_release_place_left_out_is_found() {
     let jobs = vec![
         "publish".to_string(),
         "crates-io".to_string(),
+        "image-tag".to_string(),
         "site".to_string(),
     ];
     let findings = destination_findings(&named, &jobs, &RELEASE_JOBS);
     assert_eq!(
         findings.len(),
-        2,
+        3,
         "each place left out is found: {findings:?}"
     );
 }

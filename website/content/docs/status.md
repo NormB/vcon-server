@@ -902,6 +902,15 @@ once, for every entry here:
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
 
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.7.7 does not have this:
+
+- **A container image of each release:** `ghcr.io/normb/vcon-server`, for
+  amd64 and arm64. See
+  [take the published image](@/docs/container.md#take-the-published-image).
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,
