@@ -855,7 +855,7 @@ fn items(value: Option<&Value>) -> &[Value] {
 /// Whether `part`, an element of the array `name`, points at no party and at
 /// nothing that has one: then `erase-party` leaves it as it is.
 fn of_nobody(vcon: &Map<String, Value>, name: &str, part: &Value) -> bool {
-    let sessions = vcon.get("vcon").and_then(Value::as_str) == Some("0.5.0");
+    let sessions = vcon::rules::stored_version(vcon) == vcon::rules::Version::V0_5_0;
     let links: &[&str] = match (name, sessions) {
         ("analysis", false) => &["dialog"],
         ("analysis", true) => &["dialog", "sessions", "attachment", "analysis"],
@@ -864,7 +864,8 @@ fn of_nobody(vcon: &Map<String, Value>, name: &str, part: &Value) -> bool {
         _ => return false,
     };
     !links.iter().any(|link| match part.get(link) {
-        Some(Value::Array(of)) => of.iter().any(Value::is_u64),
+        // A `party` is one index; the erasure reads no list there.
+        Some(Value::Array(of)) => *link != "party" && of.iter().any(Value::is_u64),
         Some(of) => of.is_u64(),
         None => false,
     })

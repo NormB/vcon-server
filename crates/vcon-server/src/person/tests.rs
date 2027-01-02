@@ -308,9 +308,10 @@ fn a_mention_outside_the_parties_says_where() {
 #[test]
 fn a_mention_that_belongs_to_nobody_is_named_apart() {
     let said = "call +15555550101";
-    let parts = |version: &str| {
+    let parts = |version: Value| {
         json!({
             "vcon": version,
+            "sessions": [{"parties": [0]}],
             "parties": [{"name": "Agent"}],
             "analysis": [
                 {"type": "summary", "dialog": [0], "encoding": "none", "body": said},
@@ -322,18 +323,31 @@ fn a_mention_that_belongs_to_nobody_is_named_apart() {
                 {"purpose": "tags", "encoding": "json", "body": [said]},
                 {"purpose": "tags", "party": 0, "encoding": "json", "body": [said]},
                 {"purpose": "tags", "session": 0, "encoding": "json", "body": [said]},
+                {"purpose": "tags", "party": [0], "encoding": "json", "body": [said]},
             ],
         })
     };
-    // A 0.4.0 vCon has no sessions, so a member of that name ties nothing.
+    // A 0.4.0 vCon has no sessions, so a member of that name ties nothing. One
+    // that names no version and has sessions is read as 0.5.0. A list of
+    // parties ties nothing either: the erasure reads one index.
     for (version, nobodys) in [
-        ("0.4.0", json!({"analysis": [1, 2], "attachments": [0, 2]})),
-        ("0.5.0", json!({"analysis": [1], "attachments": [0]})),
+        (
+            json!("0.4.0"),
+            json!({"analysis": [1, 2], "attachments": [0, 2, 3]}),
+        ),
+        (
+            json!("0.5.0"),
+            json!({"analysis": [1], "attachments": [0, 3]}),
+        ),
+        (Value::Null, json!({"analysis": [1], "attachments": [0, 3]})),
     ] {
-        let seen = look(&person(&json!({"tel": ["+15555550101"]})), &parts(version));
+        let seen = look(
+            &person(&json!({"tel": ["+15555550101"]})),
+            &parts(version.clone()),
+        );
         assert_eq!(
             Value::Object(seen.mentioned),
-            json!({"analysis": [0, 1, 2], "attachments": [0, 1, 2]}),
+            json!({"analysis": [0, 1, 2], "attachments": [0, 1, 2, 3]}),
             "{version}: each mention"
         );
         assert_eq!(Value::Object(seen.not_attributed), nobodys, "{version}");

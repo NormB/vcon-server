@@ -343,19 +343,22 @@ fn look(
 }
 
 impl Store {
-    fn person_fingerprint(&self, person: &Person) -> Result<String, StoreError> {
+    /// The keyed fingerprint of `text`, which is JSON.
+    fn person_fingerprint(&self, text: &str) -> Result<String, StoreError> {
         let key = envelope::fingerprint_key(&self.tenant_key).map_err(|_| StoreError::Io)?;
-        erasure::fingerprint(&key, &person.asked()).ok_or(StoreError::Io)
+        erasure::fingerprint(&key, text).ok_or(StoreError::Io)
     }
 
     /// A short keyed mark of who is looked for: the place where a run goes
-    /// on carries it, so that it is no place of a run for somebody else.
+    /// on carries it, so that it is no place of a run for somebody else. It
+    /// shares nothing with the fingerprint in the audit log.
     ///
     /// # Errors
     ///
     /// [`StoreError::Io`] when the key cannot be derived.
     pub fn person_mark(&self, person: &Person) -> Result<String, StoreError> {
-        let mut mark = self.person_fingerprint(person)?;
+        let text = serde_json::json!({ "person_mark": person.asked() }).to_string();
+        let mut mark = self.person_fingerprint(&text)?;
         // The key's id, a colon, and the start of the HMAC.
         Ok(mark.split_off(17).chars().take(16).collect())
     }
@@ -377,7 +380,7 @@ impl Store {
         after: Option<Place>,
         bounds: &Bounds,
     ) -> Result<Walked, StoreError> {
-        let fingerprint = self.person_fingerprint(person)?;
+        let fingerprint = self.person_fingerprint(&person.asked())?;
         let detail = Detail {
             fingerprint: Some(&fingerprint),
             ..Detail::NONE

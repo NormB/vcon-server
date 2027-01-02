@@ -484,4 +484,6 @@ fn the_log_holds_a_fingerprint_and_numbers_and_nobody() {
         !log.contains("5550101") && !log.contains("555-0101"),
         "no number"
     );
+    let mark = f.store.person_mark(&person()).expect("a mark");
+    assert!(!log.contains(&mark), "the mark of a run is not in the log");
 }
