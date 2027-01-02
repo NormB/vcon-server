@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # The image of vcon-server, ghcr.io/normb/vcon-server: the program of the
 # release archive on Debian's small base. scripts/server-image.sh builds it for
 # linux/amd64 and linux/arm64 from the archives of release.yml, so nothing is
